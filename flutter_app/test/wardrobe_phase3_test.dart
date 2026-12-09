@@ -75,6 +75,20 @@ class MockWardrobeCaptureRepository implements WardrobeCaptureRepository {
   }
 
   @override
+  Future<GarmentCandidate> replaceCandidateImage(
+      String candidateId, List<int> imageBytes, String filename) async {
+    final idx = mockCandidates.indexWhere((c) => c.id == candidateId);
+    if (idx != -1) {
+      final updated = mockCandidates[idx].copyWith(
+        processedImageRef: '/api/v1/wardrobe/capture/images/u1/processed/$filename',
+      );
+      mockCandidates[idx] = updated;
+      return updated;
+    }
+    throw Exception('Candidate not found');
+  }
+
+  @override
   Future<CaptureJob> retryJob(String jobId) async {
     return uploadAndProcessCapture([1, 2, 3], 'retry.jpg');
   }
@@ -477,6 +491,25 @@ void main() {
 
       // Should show success snackbar
       expect(find.text('Successfully registered 2 garments to My Wardrobe!'), findsOneWidget);
+    });
+
+    testWidgets('replaces candidate image and rejects candidate cleanly', (tester) async {
+      final repo = MockWardrobeCaptureRepository();
+      repo.mockCandidates = [testCandidate1, testCandidate2];
+      final controller = WardrobeCaptureController(repository: repo);
+      controller.setImageBytesDirectly(List.filled(2000, 1), 'test.jpg');
+      await controller.startCaptureJob();
+
+      final replaced = await controller.replaceCandidateImage(
+        testCandidate1.id,
+        List.filled(1000, 7),
+        'custom_blazer.jpg',
+      );
+      expect(replaced, isTrue);
+      expect(controller.candidates.first.processedImageRef, contains('custom_blazer.jpg'));
+
+      await controller.rejectCandidate(testCandidate2.id);
+      expect(controller.includedCount, 1);
     });
   });
 }

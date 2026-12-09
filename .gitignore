@@ -29,6 +29,7 @@ backups/
 
 # Local media storage
 backend/app/media/
+wardrobe_import/
 *.sqlite3*
 backend/app/data/*.sqlite3*
 

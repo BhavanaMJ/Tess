@@ -9,6 +9,7 @@ class GarmentCandidateCard extends StatelessWidget {
   final GarmentCandidate candidate;
   final VoidCallback onToggleInclude;
   final VoidCallback onEdit;
+  final VoidCallback? onReplaceImage;
   final String? qualityState;
 
   const GarmentCandidateCard({
@@ -16,6 +17,7 @@ class GarmentCandidateCard extends StatelessWidget {
     required this.candidate,
     required this.onToggleInclude,
     required this.onEdit,
+    this.onReplaceImage,
     this.qualityState,
   });
 
@@ -312,20 +314,35 @@ class GarmentCandidateCard extends StatelessWidget {
 
                   const SizedBox(height: 8),
 
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton.icon(
-                      onPressed: onEdit,
-                      icon: Icon(Icons.tune_rounded,
-                          size: 14, color: WardrobeTheme.electricCyan),
-                      label: Text(
-                        'Refine Details',
-                        style: TextStyle(
-                            color: WardrobeTheme.electricCyan,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      if (onReplaceImage != null)
+                        TextButton.icon(
+                          onPressed: onReplaceImage,
+                          icon: Icon(Icons.photo_library_outlined,
+                              size: 14, color: WardrobeTheme.textSecondary),
+                          label: Text(
+                            'Replace Image',
+                            style: TextStyle(
+                                color: WardrobeTheme.textSecondary,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      TextButton.icon(
+                        onPressed: onEdit,
+                        icon: Icon(Icons.tune_rounded,
+                            size: 14, color: WardrobeTheme.electricCyan),
+                        label: Text(
+                          'Refine Details',
+                          style: TextStyle(
+                              color: WardrobeTheme.electricCyan,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700),
+                        ),
                       ),
-                    ),
+                    ],
                   ),
                 ],
               ),

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import '../../domain/entities/garment_candidate.dart';
 import '../controllers/wardrobe_capture_controller.dart';
 import '../theme/wardrobe_theme.dart';
@@ -20,6 +21,33 @@ class CaptureReviewScreen extends StatefulWidget {
 }
 
 class _CaptureReviewScreenState extends State<CaptureReviewScreen> {
+  final ImagePicker _imagePicker = ImagePicker();
+
+  Future<void> _handleReplaceImage(GarmentCandidate candidate) async {
+    final file = await _imagePicker.pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 1600,
+      maxHeight: 1600,
+      imageQuality: 90,
+    );
+    if (file == null) return;
+    final bytes = await file.readAsBytes();
+    final ok = await widget.controller
+        .replaceCandidateImage(candidate.id, bytes, file.name);
+    if (!mounted) return;
+    if (ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: WardrobeTheme.elevatedSurface,
+          content: Text(
+            'Updated catalogue image for ${candidate.suggestedName}',
+            style: TextStyle(color: WardrobeTheme.textPrimary),
+          ),
+        ),
+      );
+    }
+  }
+
   void _openAttributeEditor(GarmentCandidate candidate) {
     showModalBottomSheet(
       context: context,
@@ -234,26 +262,78 @@ class _CaptureReviewScreenState extends State<CaptureReviewScreen> {
                 ),
               ],
 
-              // Candidate List
+              // Candidate Review Grid
               Expanded(
                 child: candidates.isEmpty
                     ? Center(
-                        child: Text(
-                          'No garment candidates available.',
-                          style: TextStyle(color: WardrobeTheme.textMuted),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'No garment candidates detected.',
+                              style: TextStyle(
+                                  color: WardrobeTheme.textMuted, fontSize: 14),
+                            ),
+                            const SizedBox(height: 12),
+                            if (widget.controller.activeJob != null)
+                              OutlinedButton.icon(
+                                onPressed: () =>
+                                    widget.controller.retryCapture(),
+                                icon: Icon(Icons.refresh_rounded,
+                                    color: WardrobeTheme.electricCyan),
+                                label: Text(
+                                  'Retry Detection',
+                                  style: TextStyle(
+                                      color: WardrobeTheme.electricCyan),
+                                ),
+                              ),
+                          ],
                         ),
                       )
-                    : ListView.builder(
-                        padding: const EdgeInsets.all(16.0),
-                        itemCount: candidates.length,
-                        itemBuilder: (ctx, i) {
-                          final cand = candidates[i];
-                          return GarmentCandidateCard(
-                            candidate: cand,
-                            qualityState: widget.controller.activeJob?.qualityState,
-                            onToggleInclude: () => widget.controller
-                                .toggleCandidateInclusion(cand.id),
-                            onEdit: () => _openAttributeEditor(cand),
+                    : LayoutBuilder(
+                        builder: (ctx, constraints) {
+                          if (constraints.maxWidth >= 680 &&
+                              candidates.length > 1) {
+                            return GridView.builder(
+                              padding: const EdgeInsets.all(16.0),
+                              gridDelegate:
+                                  const SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: 2,
+                                crossAxisSpacing: 16,
+                                mainAxisSpacing: 16,
+                                mainAxisExtent: 520,
+                              ),
+                              itemCount: candidates.length,
+                              itemBuilder: (ctx, i) {
+                                final cand = candidates[i];
+                                return GarmentCandidateCard(
+                                  candidate: cand,
+                                  qualityState:
+                                      widget.controller.activeJob?.qualityState,
+                                  onToggleInclude: () => widget.controller
+                                      .toggleCandidateInclusion(cand.id),
+                                  onEdit: () => _openAttributeEditor(cand),
+                                  onReplaceImage: () =>
+                                      _handleReplaceImage(cand),
+                                );
+                              },
+                            );
+                          }
+                          return ListView.builder(
+                            padding: const EdgeInsets.all(16.0),
+                            itemCount: candidates.length,
+                            itemBuilder: (ctx, i) {
+                              final cand = candidates[i];
+                              return GarmentCandidateCard(
+                                candidate: cand,
+                                qualityState:
+                                    widget.controller.activeJob?.qualityState,
+                                onToggleInclude: () => widget.controller
+                                    .toggleCandidateInclusion(cand.id),
+                                onEdit: () => _openAttributeEditor(cand),
+                                onReplaceImage: () => _handleReplaceImage(cand),
+                              );
+                            },
                           );
                         },
                       ),

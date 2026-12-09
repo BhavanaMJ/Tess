@@ -66,6 +66,25 @@ class WardrobeCaptureApiService {
         statusCode: 500, message: 'Invalid response updating candidate');
   }
 
+  /// POST /api/v1/wardrobe/capture/candidates/{id}/image
+  Future<GarmentCandidateModel> replaceCandidateImage(
+    String candidateId,
+    List<int> fileBytes,
+    String filename,
+  ) async {
+    final response = await _apiClient.postMultipart(
+      '/api/v1/wardrobe/capture/candidates/$candidateId/image',
+      fileBytes: fileBytes,
+      filename: filename,
+      fieldName: 'image',
+    );
+    if (response is Map<String, dynamic>) {
+      return GarmentCandidateModel.fromJson(response);
+    }
+    throw ApiException(
+        statusCode: 500, message: 'Invalid response replacing candidate image');
+  }
+
   /// POST /api/v1/wardrobe/capture/jobs/{id}/retry
   Future<CaptureJobModel> retryJob(String jobId) async {
     final response =
@@ -91,6 +110,50 @@ class WardrobeCaptureApiService {
     throw ApiException(
         statusCode: 500,
         message: 'Invalid response confirming capture garments');
+  }
+
+  /// POST /api/v1/wardrobe/capture/bulk-import
+  Future<Map<String, dynamic>> startBulkImport({
+    String folderPath = 'wardrobe_import',
+    String? batchId,
+  }) async {
+    final body = <String, dynamic>{'folder_path': folderPath};
+    if (batchId != null) body['batch_id'] = batchId;
+    final response = await _apiClient.post(
+      '/api/v1/wardrobe/capture/bulk-import',
+      body: body,
+    );
+    if (response is Map<String, dynamic>) {
+      return response;
+    }
+    throw ApiException(
+        statusCode: 500, message: 'Invalid response starting bulk import');
+  }
+
+  /// GET /api/v1/wardrobe/capture/bulk-import
+  Future<List<Map<String, dynamic>>> listBulkImports() async {
+    final response = await _apiClient.get('/api/v1/wardrobe/capture/bulk-import');
+    if (response is List) {
+      return response.cast<Map<String, dynamic>>();
+    }
+    return [];
+  }
+
+  /// POST /api/v1/wardrobe/capture/bulk-import/{batchId}/confirm
+  Future<Map<String, dynamic>> confirmBulkImport(
+    String batchId, {
+    List<String>? candidateIds,
+  }) async {
+    final body = candidateIds != null ? {'candidate_ids': candidateIds} : {};
+    final response = await _apiClient.post(
+      '/api/v1/wardrobe/capture/bulk-import/$batchId/confirm',
+      body: body,
+    );
+    if (response is Map<String, dynamic>) {
+      return response;
+    }
+    throw ApiException(
+        statusCode: 500, message: 'Invalid response confirming bulk import');
   }
 
   /// GET /api/v1/wardrobe/capture/jobs/{id}/diagnostic

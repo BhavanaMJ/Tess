@@ -55,6 +55,7 @@ class _GarmentFormScreenState extends State<GarmentFormScreen> {
     'Footwear',
     'Accessories',
     'Activewear',
+    'Innerwear',
     'Sleepwear',
   ];
 

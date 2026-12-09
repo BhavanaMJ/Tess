@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import '../../domain/entities/capture_job.dart';
 import '../../domain/entities/garment_candidate.dart';
 import '../../domain/repositories/wardrobe_capture_repository.dart';
@@ -17,83 +16,11 @@ class WardrobeCaptureRepositoryImpl implements WardrobeCaptureRepository {
   @override
   Future<CaptureJob> uploadAndProcessCapture(
       List<int> imageBytes, String filename) async {
-    try {
-      final model = await _apiService.createJob(imageBytes, filename);
-      final entity = model.toDomain();
-      _jobsCache[entity.id] = entity;
-      _candidatesCache[entity.id] = entity.candidates;
-      return entity;
-    } catch (e) {
-      debugPrint(
-          '[WardrobeCaptureRepo] Remote capture API call failed: $e. Falling back to local offline simulation.');
-      // Local offline fallback simulation
-      final now = DateTime.now();
-      final jobId = 'job_${now.millisecondsSinceEpoch}';
-
-      final candidates = [
-        GarmentCandidate(
-          id: 'cand_${now.millisecondsSinceEpoch}_1',
-          jobId: jobId,
-          suggestedName: 'Navy Blue Casual Shirt',
-          mainCategory: 'Tops',
-          subcategory: 'Shirt',
-          primaryColor: 'Navy Blue',
-          secondaryColors: const ['White'],
-          pattern: 'Solid',
-          fabricMaterial: 'Cotton appearance',
-          sleeveLength: 'Full Sleeves',
-          neckline: 'Collared',
-          fit: 'Regular Fit',
-          confidenceScores: const {
-            'category': 'HIGH',
-            'primary_color': 'HIGH',
-            'pattern': 'HIGH',
-            'sleeve_length': 'MEDIUM',
-            'fabric_material': 'LOW',
-          },
-          isIncluded: true,
-          isApproved: false,
-        ),
-        GarmentCandidate(
-          id: 'cand_${now.millisecondsSinceEpoch}_2',
-          jobId: jobId,
-          suggestedName: 'Black Slim Chinos',
-          mainCategory: 'Bottoms',
-          subcategory: 'Trousers',
-          primaryColor: 'Black',
-          secondaryColors: const [],
-          pattern: 'Solid',
-          fabricMaterial: 'Cotton Blend appearance',
-          fit: 'Slim Fit',
-          confidenceScores: const {
-            'category': 'HIGH',
-            'primary_color': 'HIGH',
-            'pattern': 'HIGH',
-            'fabric_material': 'LOW',
-          },
-          isIncluded: true,
-          isApproved: false,
-        ),
-      ];
-
-      final job = CaptureJob(
-        id: jobId,
-        userId: 'dev_user',
-        originalImageRef: 'local://originals/$jobId.jpg',
-        status: 'AWAITING_APPROVAL',
-        currentStage: 'Awaiting user approval',
-        progressPercent: 100,
-        totalDetected: candidates.length,
-        providerType: 'DEVELOPMENT_LOCAL_OFFLINE',
-        candidates: candidates,
-        createdAt: now,
-        updatedAt: now,
-      );
-
-      _jobsCache[jobId] = job;
-      _candidatesCache[jobId] = candidates;
-      return job;
-    }
+    final model = await _apiService.createJob(imageBytes, filename);
+    final entity = model.toDomain();
+    _jobsCache[entity.id] = entity;
+    _candidatesCache[entity.id] = entity.candidates;
+    return entity;
   }
 
   @override
@@ -172,43 +99,35 @@ class WardrobeCaptureRepositoryImpl implements WardrobeCaptureRepository {
   }
 
   @override
-  Future<CaptureJob> retryJob(String jobId) async {
-    try {
-      final model = await _apiService.retryJob(jobId);
-      final entity = model.toDomain();
-      _jobsCache[jobId] = entity;
-      _candidatesCache[jobId] = entity.candidates;
-      return entity;
-    } catch (e) {
-      if (_jobsCache.containsKey(jobId)) {
-        return _jobsCache[jobId]!;
+  Future<GarmentCandidate> replaceCandidateImage(
+      String candidateId, List<int> imageBytes, String filename) async {
+    final model = await _apiService.replaceCandidateImage(
+        candidateId, imageBytes, filename);
+    final entity = model.toDomain();
+    for (final jobId in _candidatesCache.keys) {
+      final list = _candidatesCache[jobId]!;
+      final idx = list.indexWhere((c) => c.id == candidateId);
+      if (idx != -1) {
+        list[idx] = entity;
+        break;
       }
-      rethrow;
     }
+    return entity;
+  }
+
+  @override
+  Future<CaptureJob> retryJob(String jobId) async {
+    final model = await _apiService.retryJob(jobId);
+    final entity = model.toDomain();
+    _jobsCache[jobId] = entity;
+    _candidatesCache[jobId] = entity.candidates;
+    return entity;
   }
 
   @override
   Future<Map<String, dynamic>> confirmJob(String jobId,
       {List<String>? candidateIds}) async {
-    try {
-      return await _apiService.confirmJob(jobId, candidateIds: candidateIds);
-    } catch (e) {
-      // Offline fallback confirmation
-      final candidates = _candidatesCache[jobId] ?? [];
-      final registeredIds = <String>[];
-      int count = 19;
-      for (final c in candidates) {
-        if (!c.isIncluded) continue;
-        if (candidateIds != null && !candidateIds.contains(c.id)) continue;
-        registeredIds.add('CLO-${count++}');
-      }
-      return {
-        'success': true,
-        'job_id': jobId,
-        'registered_count': registeredIds.length,
-        'registered_garment_ids': registeredIds,
-      };
-    }
+    return await _apiService.confirmJob(jobId, candidateIds: candidateIds);
   }
 
   @override

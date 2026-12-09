@@ -201,6 +201,46 @@ class WardrobeCaptureController extends ChangeNotifier {
     }
   }
 
+  Future<void> rejectCandidate(String candidateId) async {
+    final idx = _candidates.indexWhere((c) => c.id == candidateId);
+    if (idx == -1) return;
+
+    _candidates[idx] = _candidates[idx].copyWith(isIncluded: false);
+    notifyListeners();
+
+    try {
+      await _repository.updateCandidate(candidateId, {'is_included': false});
+    } catch (e) {
+      debugPrint('[WardrobeCaptureController] Reject candidate failed: $e');
+    }
+  }
+
+  Future<bool> replaceCandidateImage(
+      String candidateId, List<int> bytes, String filename) async {
+    final validationError = validateImageBytes(bytes);
+    if (validationError != null) {
+      _errorMessage = validationError;
+      notifyListeners();
+      return false;
+    }
+
+    try {
+      final updated =
+          await _repository.replaceCandidateImage(candidateId, bytes, filename);
+      final idx = _candidates.indexWhere((c) => c.id == candidateId);
+      if (idx != -1) {
+        _candidates[idx] = updated;
+      }
+      _errorMessage = null;
+      notifyListeners();
+      return true;
+    } catch (e) {
+      _errorMessage = 'Failed to replace image: $e';
+      notifyListeners();
+      return false;
+    }
+  }
+
   Future<void> updateCandidate(GarmentCandidate updated) async {
     final idx = _candidates.indexWhere((c) => c.id == updated.id);
     if (idx != -1) {
@@ -270,6 +310,10 @@ class WardrobeCaptureController extends ChangeNotifier {
       final result = await _repository.confirmJob(_activeJob!.id,
           candidateIds: selectedIds);
       _isConfirming = false;
+      if (result['success'] != true) {
+        _errorMessage = result['message']?.toString() ??
+            'Some garments failed to register. Please retry.';
+      }
       notifyListeners();
       return result;
     } catch (e) {

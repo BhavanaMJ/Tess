@@ -34,6 +34,22 @@ class BoundingBox(BaseModel):
     width: float = 1.0
     height: float = 1.0
 
+
+class AIMetadataSuggestion(BaseModel):
+    """Structured AI metadata suggestion allowing unknown fields to remain null."""
+    suggested_name: Optional[str] = None
+    main_category: Optional[str] = None
+    subcategory: Optional[str] = None
+    garment_type: Optional[str] = None
+    primary_color: Optional[str] = None
+    secondary_colors: List[str] = Field(default_factory=list)
+    pattern: Optional[str] = None
+    sleeve_length: Optional[str] = None
+    neckline: Optional[str] = None
+    style: Optional[str] = None
+    occasion_suitability: List[str] = Field(default_factory=list)
+    confidence_scores: Dict[str, str] = Field(default_factory=dict)
+
 class GarmentCandidateResponse(BaseModel):
     id: str
     job_id: str
@@ -121,5 +137,53 @@ class CaptureJobConfirmResponse(BaseModel):
     job_id: str
     registered_count: int
     registered_garment_ids: List[str]
+    failed_count: int = 0
+    failed_candidates: List[Dict[str, str]] = Field(default_factory=list)
+    message: str
+
+
+class BulkImportStartRequest(BaseModel):
+    folder_path: str = "wardrobe_import"
+    batch_id: Optional[str] = None  # Optional: resume an existing interrupted batch
+
+
+class BulkImportFileResponse(BaseModel):
+    id: str
+    batch_id: str
+    relative_path: str
+    content_hash: Optional[str] = None
+    perceptual_hash: Optional[str] = None
+    status: str
+    job_id: Optional[str] = None
+    error_message: Optional[str] = None
+
+
+class BulkImportBatchResponse(BaseModel):
+    id: str
+    user_id: str
+    source_folder: str
+    status: str
+    current_stage: str
+    total_discovered: int = 0
+    images_processed: int = 0
+    images_failed: int = 0
+    garments_detected: int = 0
+    duplicates_flagged: int = 0
+    candidates_approved: int = 0
+    candidates_registered: int = 0
+    error_details: List[Dict[str, str]] = Field(default_factory=list)
+    files: List[BulkImportFileResponse] = Field(default_factory=list)
+    candidates: List[GarmentCandidateResponse] = Field(default_factory=list)
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+
+class BulkImportConfirmResponse(BaseModel):
+    success: bool
+    batch_id: str
+    registered_count: int
+    registered_garment_ids: List[str]
+    failed_count: int = 0
+    failed_candidates: List[Dict[str, str]] = Field(default_factory=list)
     message: str
 

@@ -14,7 +14,8 @@ import numpy as np
 from app.services.wardrobe.segmentation_service import GarmentSegmentationService, GarmentInstance
 from app.services.wardrobe.color_analyzer import GarmentColorAnalyzer, match_color_rgb
 from app.services.wardrobe.catalogue_generator import CatalogueGenerator
-from app.schemas.wardrobe_capture import CaptureJobQualityStateEnum
+from app.schemas.wardrobe_capture import CaptureJobQualityStateEnum, AIMetadataSuggestion
+from app.schemas.wardrobe_import import normalize_category
 
 logger = logging.getLogger(__name__)
 
@@ -200,10 +201,10 @@ class LocalNeuralVisionProvider(GarmentVisionProvider):
                     primary_color=primary_col,
                     secondary_colors=secondary_cols,
                     pattern=pattern,
-                    fabric_material="Cotton appearance",
+                    fabric_material=None,
                     sleeve_length=sleeve_length,
                     neckline=neckline,
-                    fit=fit,
+                    fit=None,
                     confidence_scores={
                         "category": "HIGH",
                         "primary_color": "HIGH",
@@ -274,14 +275,60 @@ class OllamaVisionProvider(GarmentVisionProvider):
             return None, "EXCEPTION"
 
     def _parse_vlm_attributes(self, description: str, primary_col: str, fallback_subcat: str) -> Dict[str, Any]:
-        """Extracts structured attributes from multimodal text output."""
+        """Extracts structured attributes from Ollama JSON or text output, leaving unknowns as None."""
+        # Try structured JSON extraction first
+        json_match = re.search(r"\{.*\}", description, re.DOTALL)
+        if json_match:
+            try:
+                raw_obj = json.loads(json_match.group(0))
+                if isinstance(raw_obj, dict):
+                    raw_cat = raw_obj.get("main_category") or raw_obj.get("category")
+                    norm_cat = None
+                    if raw_cat and isinstance(raw_cat, str):
+                        try:
+                            norm_cat = normalize_category(raw_cat)
+                        except ValueError:
+                            norm_cat = None
+                    suggestion = AIMetadataSuggestion(
+                        suggested_name=raw_obj.get("suggested_name") or raw_obj.get("name"),
+                        main_category=norm_cat,
+                        subcategory=raw_obj.get("subcategory"),
+                        garment_type=raw_obj.get("garment_type"),
+                        primary_color=raw_obj.get("primary_color") or primary_col,
+                        secondary_colors=raw_obj.get("secondary_colors") or [],
+                        pattern=raw_obj.get("pattern"),
+                        sleeve_length=raw_obj.get("sleeve_length"),
+                        neckline=raw_obj.get("neckline"),
+                        style=raw_obj.get("style"),
+                        occasion_suitability=raw_obj.get("occasion_suitability") or [],
+                    )
+                    subcat = suggestion.subcategory or fallback_subcat
+                    main_cat = suggestion.main_category or "Tops"
+                    pattern = suggestion.pattern or "Solid"
+                    pattern_prefix = f"{pattern} " if pattern not in ["Solid", None] else ""
+                    name = suggestion.suggested_name or f"{primary_col} {pattern_prefix}{subcat}".strip()
+                    return {
+                        "suggested_name": name,
+                        "main_category": main_cat,
+                        "subcategory": subcat,
+                        "sleeve_length": suggestion.sleeve_length if main_cat not in ["Bottoms", "Footwear", "Accessories"] else None,
+                        "neckline": suggestion.neckline if main_cat not in ["Bottoms", "Footwear", "Accessories"] else None,
+                        "pattern": pattern,
+                        "fabric_material": None,  # Never invent fabric composition from photo
+                        "fit": None,
+                        "style": suggestion.style,
+                        "occasion_suitability": suggestion.occasion_suitability,
+                    }
+            except Exception as e:
+                logger.debug(f"[OllamaVision] Structured JSON parse fallback to keyword parser: {e}")
+
         desc_lower = description.lower()
 
         # Category and Subcategory
         main_cat = "Tops"
         subcat = fallback_subcat
 
-        if any(w in desc_lower for w in ["kurta", "kurti", "tunic", "ethnic", "sherwani", "salwar", "kameez"]):
+        if any(w in desc_lower for w in ["kurta", "kurti", "tunic", "ethnic", "sherwani", "salwar", "kameez", "saree", "lehenga"]):
             main_cat = "Ethnic Wear"
             subcat = "Kurta"
         elif any(w in desc_lower for w in ["dress", "gown", "frock", "maxi"]):
@@ -295,6 +342,8 @@ class OllamaVisionProvider(GarmentVisionProvider):
                 subcat = "Skirt"
             elif "shorts" in desc_lower:
                 subcat = "Shorts"
+            elif "legging" in desc_lower:
+                subcat = "Leggings"
             else:
                 subcat = "Trousers"
         elif any(w in desc_lower for w in ["jacket", "coat", "blazer", "cardigan", "hoodie", "sweater"]):
@@ -312,8 +361,8 @@ class OllamaVisionProvider(GarmentVisionProvider):
             main_cat = "Tops"
             subcat = "Shirt"
 
-        # Sleeve Length
-        sleeve = "Full Sleeves"
+        # Sleeve Length (leave None if not mentioned)
+        sleeve = None
         if any(w in desc_lower for w in ["sleeveless", "no sleeves", "tank"]):
             sleeve = "Sleeveless"
         elif any(w in desc_lower for w in ["short sleeve", "short-sleeved", "half sleeve"]):
@@ -323,10 +372,10 @@ class OllamaVisionProvider(GarmentVisionProvider):
         elif any(w in desc_lower for w in ["long sleeve", "full sleeve", "long-sleeved"]):
             sleeve = "Full Sleeves"
 
-        # Neckline / Collar
-        neckline = "Standard Collar"
+        # Neckline / Collar (leave None if not mentioned)
+        neckline = None
         if any(w in desc_lower for w in ["embroider", "yoke", "round neck"]):
-            neckline = "Round Neck with Embroidered Yoke"
+            neckline = "Round Neck"
         elif any(w in desc_lower for w in ["mandarin", "chinese collar", "band collar", "nehru"]):
             neckline = "Mandarin Collar"
         elif any(w in desc_lower for w in ["crew neck", "circle neck"]):
@@ -339,7 +388,7 @@ class OllamaVisionProvider(GarmentVisionProvider):
             neckline = "Square Neck"
 
         # Pattern
-        pattern = "Solid"
+        pattern = None
         if any(w in desc_lower for w in ["floral", "flower"]):
             pattern = "Floral"
         elif any(w in desc_lower for w in ["strip"]):
@@ -349,27 +398,9 @@ class OllamaVisionProvider(GarmentVisionProvider):
         elif any(w in desc_lower for w in ["embroider"]):
             pattern = "Embroidered"
         elif any(w in desc_lower for w in ["print", "pattern", "polka", "geometric"]):
-            pattern = "Printed / Patterned"
-
-        # Fabric Material
-        fabric = "Cotton appearance"
-        if "linen" in desc_lower:
-            fabric = "Linen appearance"
-        elif "silk" in desc_lower:
-            fabric = "Silk appearance"
-        elif "denim" in desc_lower:
-            fabric = "Denim"
-        elif "wool" in desc_lower:
-            fabric = "Wool / Knit"
-        elif "cotton" in desc_lower:
-            fabric = "Cotton appearance"
-
-        # Fit
-        fit = "Regular Fit"
-        if any(w in desc_lower for w in ["slim", "tight", "fitted"]):
-            fit = "Slim Fit"
-        elif any(w in desc_lower for w in ["loose", "relaxed", "oversized"]):
-            fit = "Relaxed Fit"
+            pattern = "Printed"
+        elif "solid" in desc_lower or "plain" in desc_lower:
+            pattern = "Solid"
 
         pattern_prefix = f"{pattern} " if pattern not in ["Solid", None] else ""
         suggested_name = f"{primary_col} {pattern_prefix}{subcat}".strip()
@@ -381,8 +412,10 @@ class OllamaVisionProvider(GarmentVisionProvider):
             "sleeve_length": sleeve if main_cat not in ["Bottoms"] else None,
             "neckline": neckline if main_cat not in ["Bottoms"] else None,
             "pattern": pattern,
-            "fabric_material": fabric,
-            "fit": fit,
+            "fabric_material": None,  # Never fabricate fabric composition from photo
+            "fit": None,
+            "style": None,
+            "occasion_suitability": [],
         }
 
     async def detect_and_segment(
@@ -416,8 +449,10 @@ class OllamaVisionProvider(GarmentVisionProvider):
 
             # Step 4: Multimodal attribute extraction on catalogue image
             prompt = (
-                "Describe this clothing item in detail, including category (kurta/dress/shirt/trousers), "
-                "sleeve length, collar or neckline, fabric appearance, and pattern."
+                "Analyze this single garment image and return JSON with keys: "
+                "main_category, subcategory, garment_type, primary_color, pattern, "
+                "sleeve_length, neckline, style, occasion_suitability. "
+                "Set unknown fields to null. Do not invent brand or fabric."
             )
             vlm_text, vlm_status = self._query_vlm(cat_bytes, prompt)
 
@@ -428,39 +463,29 @@ class OllamaVisionProvider(GarmentVisionProvider):
 
             warnings: List[str] = []
 
-            # Check for white embroidered yoke
-            np_crop = np.array(inst.rgba_crop)
-            upper_crop = np_crop[:int(h * 0.25), :, :3]
-            upper_alpha = np_crop[:int(h * 0.25), :, 3]
-            has_white_yoke = False
-            if np.sum(upper_alpha > 50) > 100:
-                upper_lum = np.mean(upper_crop, axis=-1)[upper_alpha > 50]
-                if np.percentile(upper_lum, 90) > 180:
-                    has_white_yoke = True
-
             if vlm_status == "SUCCESS" and vlm_text:
                 attrs = self._parse_vlm_attributes(vlm_text, primary_col, fallback_subcat)
-                if detected_pattern != "Solid" and attrs["pattern"] == "Solid":
+                if detected_pattern and detected_pattern != "Solid" and attrs.get("pattern") in (None, "Solid"):
                     attrs["pattern"] = detected_pattern
                 confidence = "HIGH"
                 quality_state = CaptureJobQualityStateEnum.FULL_AI_PROCESSING.value
-                notes = f"Analyzed with {self.model_name}. Please verify fabric details."
+                notes = f"Suggested by Ollama ({self.model_name}). Review and edit before approval."
             else:
-                # Honest fallback state reporting
-                warnings.append(f"VLM query {vlm_status.lower()}; applied Local Neural matting & CIELAB analysis.")
+                # Honest fallback state reporting: retain candidate with null uncertain fields
+                warnings.append(f"Ollama VLM {vlm_status.lower()}; retained candidate for manual review.")
                 attrs = {
-                    "suggested_name": f"{primary_col} {detected_pattern if detected_pattern != 'Solid' else ''} {fallback_subcat}".strip(),
+                    "suggested_name": f"{primary_col} {detected_pattern if detected_pattern not in (None, 'Solid') else ''} {fallback_subcat}".strip(),
                     "main_category": "Ethnic Wear" if aspect_ratio >= 1.25 else "Tops",
                     "subcategory": fallback_subcat,
-                    "sleeve_length": "Full Sleeves" if aspect_ratio >= 1.25 else "Short Sleeves",
-                    "neckline": "Round Neck with Embroidered Yoke" if has_white_yoke else ("Mandarin Collar" if aspect_ratio >= 1.25 else "Collared"),
-                    "pattern": "Embroidered" if has_white_yoke else detected_pattern,
-                    "fabric_material": "Cotton appearance",
-                    "fit": "Regular Fit",
+                    "sleeve_length": None,
+                    "neckline": None,
+                    "pattern": detected_pattern,
+                    "fabric_material": None,
+                    "fit": None,
                 }
-                confidence = "MEDIUM"
-                quality_state = CaptureJobQualityStateEnum.LOCAL_NEURAL_PROCESSING.value
-                notes = "VLM response unavailable/timed out. Analyzed via neural matting & CIELAB color clustering. Please verify attributes."
+                confidence = "LOW"
+                quality_state = CaptureJobQualityStateEnum.NEEDS_MANUAL_REVIEW.value
+                notes = "Ollama unavailable or timed out. Uncertain fields left blank for manual review."
 
             crop_buf = io.BytesIO()
             inst.original_crop.convert("RGB").save(crop_buf, format="JPEG", quality=88)

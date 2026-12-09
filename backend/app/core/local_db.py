@@ -90,6 +90,104 @@ class LocalWardrobeDB:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_wardrobe_items_category ON wardrobe_items(user_id, main_category);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_wardrobe_items_laundry ON wardrobe_items(user_id, laundry_status);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_wardrobe_items_archived ON wardrobe_items(user_id, is_archived);")
+
+            # Durable Smart Capture Jobs & Candidates
+            conn.execute("""
+            CREATE TABLE IF NOT EXISTS wardrobe_capture_jobs (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                original_image_ref TEXT NOT NULL,
+                content_hash TEXT,
+                status TEXT NOT NULL DEFAULT 'PENDING',
+                current_stage TEXT NOT NULL DEFAULT 'Validating photograph',
+                progress_percent INTEGER NOT NULL DEFAULT 0,
+                total_detected INTEGER NOT NULL DEFAULT 0,
+                provider_type TEXT NOT NULL DEFAULT 'LOCAL_NEURAL_U2NET',
+                quality_state TEXT DEFAULT 'LOCAL_NEURAL_PROCESSING',
+                processing_time_ms INTEGER DEFAULT 0,
+                diagnostic_info TEXT,
+                error_message TEXT,
+                created_at TEXT,
+                updated_at TEXT
+            );
+            """)
+
+            conn.execute("""
+            CREATE TABLE IF NOT EXISTS wardrobe_garment_candidates (
+                id TEXT PRIMARY KEY,
+                job_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                suggested_name TEXT NOT NULL,
+                main_category TEXT NOT NULL,
+                subcategory TEXT,
+                primary_color TEXT NOT NULL,
+                secondary_colors TEXT DEFAULT '[]',
+                pattern TEXT,
+                fabric_material TEXT,
+                sleeve_length TEXT,
+                neckline TEXT,
+                fit TEXT,
+                silhouette TEXT,
+                garment_length TEXT,
+                size TEXT,
+                brand TEXT,
+                confidence_scores TEXT DEFAULT '{}',
+                bounding_box TEXT DEFAULT '{}',
+                processed_image_ref TEXT,
+                original_crop_ref TEXT,
+                is_included INTEGER NOT NULL DEFAULT 1,
+                is_approved INTEGER NOT NULL DEFAULT 0,
+                registered_garment_id TEXT,
+                uncertainty_notes TEXT,
+                created_at TEXT,
+                updated_at TEXT
+            );
+            """)
+
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_capture_jobs_user ON wardrobe_capture_jobs(user_id, created_at DESC);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_capture_jobs_hash ON wardrobe_capture_jobs(user_id, content_hash);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_capture_candidates_job ON wardrobe_garment_candidates(job_id, user_id);")
+
+            # Durable Bulk Import Batches & Per-File Tracking
+            conn.execute("""
+            CREATE TABLE IF NOT EXISTS wardrobe_bulk_import_batches (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                source_folder TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'PENDING',
+                current_stage TEXT NOT NULL DEFAULT 'Scanning folder',
+                total_discovered INTEGER NOT NULL DEFAULT 0,
+                images_processed INTEGER NOT NULL DEFAULT 0,
+                images_failed INTEGER NOT NULL DEFAULT 0,
+                garments_detected INTEGER NOT NULL DEFAULT 0,
+                duplicates_flagged INTEGER NOT NULL DEFAULT 0,
+                candidates_approved INTEGER NOT NULL DEFAULT 0,
+                candidates_registered INTEGER NOT NULL DEFAULT 0,
+                error_details TEXT DEFAULT '[]',
+                created_at TEXT,
+                updated_at TEXT
+            );
+            """)
+
+            conn.execute("""
+            CREATE TABLE IF NOT EXISTS wardrobe_bulk_import_files (
+                id TEXT PRIMARY KEY,
+                batch_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                relative_path TEXT NOT NULL,
+                content_hash TEXT,
+                perceptual_hash TEXT,
+                status TEXT NOT NULL DEFAULT 'PENDING',
+                job_id TEXT,
+                error_message TEXT,
+                created_at TEXT,
+                updated_at TEXT
+            );
+            """)
+
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_bulk_batches_user ON wardrobe_bulk_import_batches(user_id, created_at DESC);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_bulk_files_batch ON wardrobe_bulk_import_files(batch_id, user_id);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_bulk_files_hash ON wardrobe_bulk_import_files(user_id, content_hash);")
             conn.commit()
 
     def _migrate_legacy_json(self) -> None:
@@ -290,3 +388,260 @@ class LocalWardrobeDB:
         d["is_archived"] = bool(d.get("is_archived", 0))
 
         return d
+
+    # ------------------------------------------------------------------
+    # Durable Capture Jobs & Candidates Persistence
+    # ------------------------------------------------------------------
+
+    def save_capture_job(self, job: Dict[str, Any]) -> None:
+        rec = dict(job)
+        diag = rec.get("diagnostic_info")
+        if isinstance(diag, dict):
+            rec["diagnostic_info"] = json.dumps(diag)
+        elif diag is not None and not isinstance(diag, str):
+            rec["diagnostic_info"] = json.dumps(diag)
+
+        columns = [
+            "id", "user_id", "original_image_ref", "content_hash",
+            "status", "current_stage", "progress_percent", "total_detected",
+            "provider_type", "quality_state", "processing_time_ms",
+            "diagnostic_info", "error_message", "created_at", "updated_at",
+        ]
+        values = [rec.get(col) for col in columns]
+        placeholders = ", ".join(["?"] * len(columns))
+        col_names = ", ".join(columns)
+        update_clauses = ", ".join([f"{col} = excluded.{col}" for col in columns if col != "id"])
+
+        sql = f"""
+        INSERT INTO wardrobe_capture_jobs ({col_names})
+        VALUES ({placeholders})
+        ON CONFLICT(id) DO UPDATE SET {update_clauses};
+        """
+        with self._get_connection() as conn:
+            conn.execute(sql, values)
+            conn.commit()
+
+    def _job_row_to_dict(self, row: sqlite3.Row) -> Dict[str, Any]:
+        d = dict(row)
+        diag = d.get("diagnostic_info")
+        if isinstance(diag, str) and diag:
+            try:
+                d["diagnostic_info"] = json.loads(diag)
+            except Exception:
+                d["diagnostic_info"] = None
+        return d
+
+    def get_capture_job(self, job_id: str, user_id: str) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            cursor = conn.execute(
+                "SELECT * FROM wardrobe_capture_jobs WHERE id = ? AND user_id = ? LIMIT 1;",
+                (job_id, user_id),
+            )
+            row = cursor.fetchone()
+            return self._job_row_to_dict(row) if row else None
+
+    def list_capture_jobs(self, user_id: str, limit: int = 20) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            cursor = conn.execute(
+                "SELECT * FROM wardrobe_capture_jobs WHERE user_id = ? ORDER BY created_at DESC LIMIT ?;",
+                (user_id, limit),
+            )
+            return [self._job_row_to_dict(r) for r in cursor.fetchall()]
+
+    def find_capture_job_by_hash(self, user_id: str, content_hash: str) -> Optional[Dict[str, Any]]:
+        if not content_hash:
+            return None
+        with self._get_connection() as conn:
+            cursor = conn.execute(
+                "SELECT * FROM wardrobe_capture_jobs WHERE user_id = ? AND content_hash = ? AND status != 'FAILED' ORDER BY created_at DESC LIMIT 1;",
+                (user_id, content_hash),
+            )
+            row = cursor.fetchone()
+            return self._job_row_to_dict(row) if row else None
+
+    def save_capture_candidate(self, cand: Dict[str, Any]) -> None:
+        rec = dict(cand)
+        sec = rec.get("secondary_colors")
+        rec["secondary_colors"] = json.dumps(list(sec)) if isinstance(sec, (list, tuple)) else (sec if isinstance(sec, str) else "[]")
+
+        for json_field in ("confidence_scores", "bounding_box"):
+            val = rec.get(json_field)
+            if isinstance(val, dict):
+                rec[json_field] = json.dumps(val)
+            elif val is None:
+                rec[json_field] = "{}"
+
+        rec["is_included"] = 1 if rec.get("is_included", True) else 0
+        rec["is_approved"] = 1 if rec.get("is_approved", False) else 0
+
+        columns = [
+            "id", "job_id", "user_id", "suggested_name", "main_category", "subcategory",
+            "primary_color", "secondary_colors", "pattern", "fabric_material",
+            "sleeve_length", "neckline", "fit", "silhouette", "garment_length",
+            "size", "brand", "confidence_scores", "bounding_box",
+            "processed_image_ref", "original_crop_ref", "is_included", "is_approved",
+            "registered_garment_id", "uncertainty_notes", "created_at", "updated_at",
+        ]
+        values = [rec.get(col) for col in columns]
+        placeholders = ", ".join(["?"] * len(columns))
+        col_names = ", ".join(columns)
+        update_clauses = ", ".join([f"{col} = excluded.{col}" for col in columns if col != "id"])
+
+        sql = f"""
+        INSERT INTO wardrobe_garment_candidates ({col_names})
+        VALUES ({placeholders})
+        ON CONFLICT(id) DO UPDATE SET {update_clauses};
+        """
+        with self._get_connection() as conn:
+            conn.execute(sql, values)
+            conn.commit()
+
+    def _cand_row_to_dict(self, row: sqlite3.Row) -> Dict[str, Any]:
+        d = dict(row)
+        sec = d.get("secondary_colors")
+        if isinstance(sec, str):
+            try:
+                d["secondary_colors"] = json.loads(sec)
+            except Exception:
+                d["secondary_colors"] = []
+        elif sec is None:
+            d["secondary_colors"] = []
+
+        for json_field in ("confidence_scores", "bounding_box"):
+            val = d.get(json_field)
+            if isinstance(val, str):
+                try:
+                    d[json_field] = json.loads(val)
+                except Exception:
+                    d[json_field] = {}
+            elif val is None:
+                d[json_field] = {}
+
+        d["is_included"] = bool(d.get("is_included", 1))
+        d["is_approved"] = bool(d.get("is_approved", 0))
+        return d
+
+    def get_capture_candidates(self, job_id: str, user_id: str) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            cursor = conn.execute(
+                "SELECT * FROM wardrobe_garment_candidates WHERE job_id = ? AND user_id = ? ORDER BY created_at ASC;",
+                (job_id, user_id),
+            )
+            return [self._cand_row_to_dict(r) for r in cursor.fetchall()]
+
+    def get_capture_candidate(self, candidate_id: str, user_id: str) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            cursor = conn.execute(
+                "SELECT * FROM wardrobe_garment_candidates WHERE id = ? AND user_id = ? LIMIT 1;",
+                (candidate_id, user_id),
+            )
+            row = cursor.fetchone()
+            return self._cand_row_to_dict(row) if row else None
+
+    def delete_capture_candidates_for_job(self, job_id: str, user_id: str) -> None:
+        with self._get_connection() as conn:
+            conn.execute(
+                "DELETE FROM wardrobe_garment_candidates WHERE job_id = ? AND user_id = ?;",
+                (job_id, user_id),
+            )
+            conn.commit()
+
+    # ------------------------------------------------------------------
+    # Durable Bulk Import Batches & Files Persistence
+    # ------------------------------------------------------------------
+
+    def save_bulk_batch(self, batch: Dict[str, Any]) -> None:
+        rec = dict(batch)
+        err = rec.get("error_details")
+        if isinstance(err, list):
+            rec["error_details"] = json.dumps(err)
+        elif err is None:
+            rec["error_details"] = "[]"
+
+        columns = [
+            "id", "user_id", "source_folder", "status", "current_stage",
+            "total_discovered", "images_processed", "images_failed",
+            "garments_detected", "duplicates_flagged", "candidates_approved",
+            "candidates_registered", "error_details", "created_at", "updated_at",
+        ]
+        values = [rec.get(col) for col in columns]
+        placeholders = ", ".join(["?"] * len(columns))
+        col_names = ", ".join(columns)
+        update_clauses = ", ".join([f"{col} = excluded.{col}" for col in columns if col != "id"])
+
+        sql = f"""
+        INSERT INTO wardrobe_bulk_import_batches ({col_names})
+        VALUES ({placeholders})
+        ON CONFLICT(id) DO UPDATE SET {update_clauses};
+        """
+        with self._get_connection() as conn:
+            conn.execute(sql, values)
+            conn.commit()
+
+    def _batch_row_to_dict(self, row: sqlite3.Row) -> Dict[str, Any]:
+        d = dict(row)
+        err = d.get("error_details")
+        if isinstance(err, str):
+            try:
+                d["error_details"] = json.loads(err)
+            except Exception:
+                d["error_details"] = []
+        elif err is None:
+            d["error_details"] = []
+        return d
+
+    def get_bulk_batch(self, batch_id: str, user_id: str) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            cursor = conn.execute(
+                "SELECT * FROM wardrobe_bulk_import_batches WHERE id = ? AND user_id = ? LIMIT 1;",
+                (batch_id, user_id),
+            )
+            row = cursor.fetchone()
+            return self._batch_row_to_dict(row) if row else None
+
+    def list_bulk_batches(self, user_id: str, limit: int = 20) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            cursor = conn.execute(
+                "SELECT * FROM wardrobe_bulk_import_batches WHERE user_id = ? ORDER BY created_at DESC LIMIT ?;",
+                (user_id, limit),
+            )
+            return [self._batch_row_to_dict(r) for r in cursor.fetchall()]
+
+    def save_bulk_file(self, f_rec: Dict[str, Any]) -> None:
+        columns = [
+            "id", "batch_id", "user_id", "relative_path", "content_hash",
+            "perceptual_hash", "status", "job_id", "error_message",
+            "created_at", "updated_at",
+        ]
+        values = [f_rec.get(col) for col in columns]
+        placeholders = ", ".join(["?"] * len(columns))
+        col_names = ", ".join(columns)
+        update_clauses = ", ".join([f"{col} = excluded.{col}" for col in columns if col != "id"])
+
+        sql = f"""
+        INSERT INTO wardrobe_bulk_import_files ({col_names})
+        VALUES ({placeholders})
+        ON CONFLICT(id) DO UPDATE SET {update_clauses};
+        """
+        with self._get_connection() as conn:
+            conn.execute(sql, values)
+            conn.commit()
+
+    def get_bulk_files(self, batch_id: str, user_id: str) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            cursor = conn.execute(
+                "SELECT * FROM wardrobe_bulk_import_files WHERE batch_id = ? AND user_id = ? ORDER BY relative_path ASC;",
+                (batch_id, user_id),
+            )
+            return [dict(r) for r in cursor.fetchall()]
+
+    def find_processed_bulk_file_by_hash(self, user_id: str, content_hash: str) -> Optional[Dict[str, Any]]:
+        if not content_hash:
+            return None
+        with self._get_connection() as conn:
+            cursor = conn.execute(
+                "SELECT * FROM wardrobe_bulk_import_files WHERE user_id = ? AND content_hash = ? AND status = 'PROCESSED' AND job_id IS NOT NULL ORDER BY created_at DESC LIMIT 1;",
+                (user_id, content_hash),
+            )
+            row = cursor.fetchone()
+            return dict(row) if row else None

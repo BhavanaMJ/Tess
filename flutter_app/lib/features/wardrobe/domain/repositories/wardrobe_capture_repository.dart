@@ -8,6 +8,8 @@ abstract class WardrobeCaptureRepository {
   Future<List<GarmentCandidate>> getJobCandidates(String jobId);
   Future<GarmentCandidate> updateCandidate(
       String candidateId, Map<String, dynamic> delta);
+  Future<GarmentCandidate> replaceCandidateImage(
+      String candidateId, List<int> imageBytes, String filename);
   Future<CaptureJob> retryJob(String jobId);
   Future<Map<String, dynamic>> confirmJob(String jobId,
       {List<String>? candidateIds});

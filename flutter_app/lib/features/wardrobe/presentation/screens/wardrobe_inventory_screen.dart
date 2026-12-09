@@ -585,10 +585,10 @@ class _WardrobeInventoryScreenState extends State<WardrobeInventoryScreen> {
                                   children: [
                                     // Clean Studio Photography Placeholder Card
                                     GarmentImagePlaceholder(
-                                      imageUrl: garment.displayImageRef,
+                                      imageUrl: garment.thumbnailRef ?? garment.displayImageRef,
                                       category: garment.mainCategory,
-                                      width: 64,
-                                      height: 64,
+                                      width: 104,
+                                      height: 104,
                                     ),
                                     const SizedBox(width: 14),
                                     Expanded(

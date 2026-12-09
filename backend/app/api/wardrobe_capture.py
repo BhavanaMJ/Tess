@@ -12,8 +12,12 @@ from app.schemas.wardrobe_capture import (
     CaptureJobConfirmRequest,
     CaptureJobConfirmResponse,
     CaptureJobDiagnosticResponse,
+    BulkImportStartRequest,
+    BulkImportBatchResponse,
+    BulkImportConfirmResponse,
 )
 from app.services.wardrobe.capture_service import WardrobeCaptureService, MEDIA_ROOT
+from app.services.wardrobe.bulk_import_service import BulkWardrobeImportService
 
 router = APIRouter(tags=["wardrobe_capture"])
 
@@ -63,7 +67,11 @@ async def create_capture_job(
         content = await image.read()
         if not content:
             raise HTTPException(status_code=400, detail="Empty photograph uploaded")
-        job = await service.create_capture_job(content, image.filename or "capture.jpg")
+        job = await service.create_capture_job(
+            content,
+            image.filename or "capture.jpg",
+            content_type=image.content_type,
+        )
         return job
     except HTTPException:
         raise
@@ -71,6 +79,18 @@ async def create_capture_job(
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to process capture: {str(e)}")
+
+@router.get("/jobs", response_model=List[CaptureJobResponse])
+def list_capture_jobs(
+    limit: int = Query(20, ge=1, le=100),
+    service: WardrobeCaptureService = Depends(get_capture_service),
+):
+    """Lists durable Smart Capture jobs for the authenticated user."""
+    try:
+        return service.list_capture_jobs(limit=limit)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 
 @router.get("/jobs/{job_id}", response_model=CaptureJobResponse)
 def get_capture_job(
@@ -111,6 +131,29 @@ def update_candidate(
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+@router.post("/candidates/{candidate_id}/image", response_model=GarmentCandidateResponse)
+async def replace_candidate_image(
+    candidate_id: str,
+    image: UploadFile = File(...),
+    service: WardrobeCaptureService = Depends(get_capture_service),
+):
+    """Replaces the catalogue image for a detected garment candidate."""
+    try:
+        content = await image.read()
+        return service.replace_candidate_image(
+            candidate_id,
+            content,
+            filename=image.filename,
+            content_type=image.content_type,
+        )
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 
 @router.post("/jobs/{job_id}/retry", response_model=CaptureJobResponse)
 async def retry_capture_job(
@@ -159,6 +202,71 @@ def get_job_diagnostic(
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+def get_bulk_import_service(
+    user: Any = Depends(get_current_user),
+    supabase: Client = Depends(get_supabase_client),
+) -> BulkWardrobeImportService:
+    user_id = get_user_id(user)
+    return BulkWardrobeImportService(supabase, user_id)
+
+
+@router.post("/bulk-import", response_model=BulkImportBatchResponse, status_code=status.HTTP_201_CREATED)
+async def start_bulk_import(
+    req: BulkImportStartRequest = BulkImportStartRequest(),
+    service: BulkWardrobeImportService = Depends(get_bulk_import_service),
+):
+    """Scans wardrobe_import/ (or specified folder) and processes all eligible garment images."""
+    try:
+        return await service.start_or_resume_batch(folder_path=req.folder_path, batch_id=req.batch_id)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Bulk import failed: {str(e)}")
+
+
+@router.get("/bulk-import", response_model=List[BulkImportBatchResponse])
+def list_bulk_import_batches(
+    limit: int = Query(20, ge=1, le=50),
+    service: BulkWardrobeImportService = Depends(get_bulk_import_service),
+):
+    """Lists durable bulk import batches for the authenticated user."""
+    try:
+        return service.list_batches(limit=limit)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/bulk-import/{batch_id}", response_model=BulkImportBatchResponse)
+def get_bulk_import_batch(
+    batch_id: str,
+    service: BulkWardrobeImportService = Depends(get_bulk_import_service),
+):
+    """Retrieves bulk import batch status, file results, and detected candidates."""
+    try:
+        return service.get_batch(batch_id)
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/bulk-import/{batch_id}/confirm", response_model=BulkImportConfirmResponse)
+def confirm_bulk_import_batch(
+    batch_id: str,
+    req: CaptureJobConfirmRequest = CaptureJobConfirmRequest(),
+    service: BulkWardrobeImportService = Depends(get_bulk_import_service),
+):
+    """Bulk-approves and registers selected candidates from a bulk import batch into My Wardrobe."""
+    try:
+        return service.confirm_batch(batch_id, candidate_ids=req.candidate_ids)
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.get("/images/{user_id}/{folder}/{filename}")
 def serve_capture_image(
     user_id: str,
@@ -174,13 +282,27 @@ def serve_capture_image(
     - Local development authentication tokens
     """
     auth_uid = get_optional_user_id(authorization=authorization, token=token)
-    if auth_uid and auth_uid != user_id:
+    if not auth_uid:
+        raise HTTPException(status_code=401, detail="Authentication required to access private wardrobe images.")
+    if auth_uid != user_id:
         raise HTTPException(status_code=403, detail="Forbidden: You do not have permission to view this image.")
 
-    file_path = os.path.join(MEDIA_ROOT, user_id, folder, filename)
+    allowed_folders = {"originals", "processed", "crops", "masks", "cutouts"}
+    if folder not in allowed_folders or ".." in filename or "/" in filename or "\\" in filename:
+        raise HTTPException(status_code=400, detail="Invalid image path.")
+
+    user_root = os.path.realpath(os.path.join(MEDIA_ROOT, user_id))
+    file_path = os.path.realpath(os.path.join(user_root, folder, filename))
+    if not file_path.startswith(user_root + os.sep):
+        raise HTTPException(status_code=400, detail="Invalid image path.")
     if not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail="Image not found")
 
-    media_type = "image/png" if filename.endswith(".png") else "image/jpeg"
-    headers = {"Cache-Control": "public, max-age=3600"}
+    if filename.lower().endswith(".png"):
+        media_type = "image/png"
+    elif filename.lower().endswith(".webp"):
+        media_type = "image/webp"
+    else:
+        media_type = "image/jpeg"
+    headers = {"Cache-Control": "private, max-age=3600"}
     return FileResponse(file_path, media_type=media_type, headers=headers)

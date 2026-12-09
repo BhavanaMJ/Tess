@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../../core/config/app_config.dart';
 import '../theme/wardrobe_theme.dart';
 
@@ -50,14 +51,28 @@ class GarmentImagePlaceholder extends StatelessWidget {
   String? _resolveImageUrl(String? url) {
     if (url == null || url.trim().isEmpty) return null;
     final trimmed = url.trim();
+    String? resolved;
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
-      return trimmed;
-    }
-    if (trimmed.startsWith('/')) {
+      resolved = trimmed;
+    } else if (trimmed.startsWith('/')) {
       final base = AppConfig.resolveDefaultBackendUrl().replaceAll(RegExp(r'/+$'), '');
-      return '$base$trimmed';
+      resolved = '$base$trimmed';
     }
-    return null;
+    if (resolved == null) return null;
+
+    if (resolved.contains('/api/v1/wardrobe/capture/images/') &&
+        !resolved.contains('token=')) {
+      String? token;
+      try {
+        token = Supabase.instance.client.auth.currentSession?.accessToken;
+      } catch (_) {
+        token = null;
+      }
+      token ??= 'dev-token';
+      final sep = resolved.contains('?') ? '&' : '?';
+      resolved = '$resolved${sep}token=${Uri.encodeQueryComponent(token)}';
+    }
+    return resolved;
   }
 
   @override

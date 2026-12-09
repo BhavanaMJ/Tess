@@ -4,6 +4,7 @@ import 'package:image_picker/image_picker.dart';
 import '../controllers/wardrobe_capture_controller.dart';
 import '../theme/wardrobe_theme.dart';
 import 'capture_processing_screen.dart';
+import 'bulk_import_screen.dart';
 
 /// Screen allowing the user to capture or select a photo of single or multiple garments.
 /// Includes client-side image validation (size, resolution, format, brightness) and preview.
@@ -40,6 +41,26 @@ class _SmartCaptureScreenState extends State<SmartCaptureScreen> {
             letterSpacing: -0.4,
           ),
         ),
+        actions: [
+          TextButton.icon(
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const BulkImportScreen(),
+                ),
+              );
+            },
+            icon: Icon(Icons.folder_copy_outlined,
+                size: 16, color: WardrobeTheme.electricCyan),
+            label: Text(
+              'Bulk Import',
+              style: TextStyle(
+                  color: WardrobeTheme.electricCyan,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
       ),
       body: AnimatedBuilder(
         animation: widget.controller,
