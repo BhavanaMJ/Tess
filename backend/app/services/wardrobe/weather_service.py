@@ -44,14 +44,27 @@ class WeatherService:
         self,
         target_date_str: str,
         location: str = "Current Location",
-        latitude: float = 37.7749,
-        longitude: float = -122.4194,
+        latitude: Optional[float] = None,
+        longitude: Optional[float] = None,
     ) -> WeatherSummary:
         """
         Retrieves weather summary for a specific date (YYYY-MM-DD).
         Supports up to 14 days forecast horizon.
-        For dates beyond 14 days, returns is_forecast_available=False.
+        For dates beyond 14 days or missing coordinates, returns is_forecast_available=False.
         """
+        if latitude is None or longitude is None:
+            return WeatherSummary(
+                location=location,
+                date=target_date_str,
+                temperature_c=0.0,
+                feels_like_c=None,
+                condition_code="LOCATION_UNAVAILABLE",
+                condition_text="Location not configured",
+                rain_probability=0,
+                styling_suggestion="Configure your location in settings to see weather-based styling suggestions.",
+                is_forecast_available=False,
+                message="Location coordinates are not configured.",
+            )
         try:
             target_date = datetime.strptime(target_date_str, "%Y-%m-%d").date()
         except ValueError:

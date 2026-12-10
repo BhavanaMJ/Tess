@@ -91,6 +91,13 @@ class LocalWardrobeDB:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_wardrobe_items_laundry ON wardrobe_items(user_id, laundry_status);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_wardrobe_items_archived ON wardrobe_items(user_id, is_archived);")
 
+            # Safe additive columns for wear tracking on existing wardrobe_items tables
+            existing_cols = {r[1] for r in conn.execute("PRAGMA table_info(wardrobe_items);").fetchall()}
+            if "wear_count" not in existing_cols:
+                conn.execute("ALTER TABLE wardrobe_items ADD COLUMN wear_count INTEGER DEFAULT 0;")
+            if "last_worn_date" not in existing_cols:
+                conn.execute("ALTER TABLE wardrobe_items ADD COLUMN last_worn_date TEXT;")
+
             # Durable Smart Capture Jobs & Candidates
             conn.execute("""
             CREATE TABLE IF NOT EXISTS wardrobe_capture_jobs (
@@ -188,6 +195,45 @@ class LocalWardrobeDB:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_bulk_batches_user ON wardrobe_bulk_import_batches(user_id, created_at DESC);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_bulk_files_batch ON wardrobe_bulk_import_files(batch_id, user_id);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_bulk_files_hash ON wardrobe_bulk_import_files(user_id, content_hash);")
+
+            # Durable Outfit Calendar Plans & Actual Wear Records
+            conn.execute("""
+            CREATE TABLE IF NOT EXISTS outfit_plans (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                outfit_id TEXT NOT NULL,
+                outfit_name TEXT NOT NULL,
+                planned_date TEXT NOT NULL,
+                occasion TEXT NOT NULL DEFAULT 'Casual',
+                notes TEXT,
+                is_worn INTEGER NOT NULL DEFAULT 0,
+                is_available INTEGER NOT NULL DEFAULT 1,
+                repetition_warning TEXT,
+                created_at TEXT,
+                updated_at TEXT
+            );
+            """)
+
+            conn.execute("""
+            CREATE TABLE IF NOT EXISTS outfit_calendar_wear_records (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                outfit_id TEXT NOT NULL,
+                outfit_name TEXT NOT NULL,
+                plan_id TEXT,
+                actual_worn_date TEXT NOT NULL,
+                worn_at TEXT NOT NULL,
+                idempotency_key TEXT,
+                garments_updated TEXT DEFAULT '[]',
+                wear_count INTEGER NOT NULL DEFAULT 1,
+                notes TEXT,
+                created_at TEXT
+            );
+            """)
+
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_cal_plans_user_date ON outfit_plans(user_id, planned_date);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_cal_wear_user_date ON outfit_calendar_wear_records(user_id, actual_worn_date);")
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_cal_wear_idempotency ON outfit_calendar_wear_records(user_id, idempotency_key) WHERE idempotency_key IS NOT NULL;")
             conn.commit()
 
     def _migrate_legacy_json(self) -> None:
@@ -254,7 +300,7 @@ class LocalWardrobeDB:
             "primary_color", "secondary_colors", "pattern", "fabric_material",
             "neckline", "sleeve_length", "fit", "silhouette", "garment_length",
             "size", "brand", "purchase_date", "purchase_price", "purchase_currency",
-            "occasions", "seasons", "laundry_status", "is_favorite", "notes",
+            "occasions", "seasons", "laundry_status", "wear_count", "last_worn_date", "is_favorite", "notes",
             "is_archived", "metadata_payload", "metadata_version", "import_provenance",
             "created_at", "updated_at"
         ]
@@ -645,3 +691,126 @@ class LocalWardrobeDB:
             )
             row = cursor.fetchone()
             return dict(row) if row else None
+
+    # ------------------------------------------------------------------
+    # Durable Outfit Calendar Plans & Actual Wear Records
+    # ------------------------------------------------------------------
+
+    def save_outfit_plan(self, plan: Dict[str, Any]) -> None:
+        rec = dict(plan)
+        rec["is_worn"] = 1 if rec.get("is_worn") else 0
+        rec["is_available"] = 1 if rec.get("is_available", True) else 0
+        for dt_col in ("created_at", "updated_at"):
+            val = rec.get(dt_col)
+            if isinstance(val, datetime):
+                rec[dt_col] = val.isoformat()
+
+        columns = [
+            "id", "user_id", "outfit_id", "outfit_name", "planned_date",
+            "occasion", "notes", "is_worn", "is_available", "repetition_warning",
+            "created_at", "updated_at",
+        ]
+        values = [rec.get(col) for col in columns]
+        placeholders = ", ".join(["?"] * len(columns))
+        col_names = ", ".join(columns)
+        update_clauses = ", ".join([f"{col} = excluded.{col}" for col in columns if col != "id"])
+
+        sql = f"""
+        INSERT INTO outfit_plans ({col_names})
+        VALUES ({placeholders})
+        ON CONFLICT(id) DO UPDATE SET {update_clauses};
+        """
+        with self._get_connection() as conn:
+            conn.execute(sql, values)
+            conn.commit()
+
+    def _plan_row_to_dict(self, row: sqlite3.Row) -> Dict[str, Any]:
+        d = dict(row)
+        d["is_worn"] = bool(d.get("is_worn", 0))
+        d["is_available"] = bool(d.get("is_available", 1))
+        return d
+
+    def get_outfit_plan(self, plan_id: str, user_id: str) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            cursor = conn.execute(
+                "SELECT * FROM outfit_plans WHERE id = ? AND user_id = ? LIMIT 1;",
+                (plan_id, user_id),
+            )
+            row = cursor.fetchone()
+            return self._plan_row_to_dict(row) if row else None
+
+    def list_outfit_plans(self, user_id: str) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            cursor = conn.execute(
+                "SELECT * FROM outfit_plans WHERE user_id = ? ORDER BY planned_date ASC, created_at ASC;",
+                (user_id,),
+            )
+            return [self._plan_row_to_dict(r) for r in cursor.fetchall()]
+
+    def delete_outfit_plan(self, plan_id: str, user_id: str) -> bool:
+        with self._get_connection() as conn:
+            cursor = conn.execute(
+                "DELETE FROM outfit_plans WHERE id = ? AND user_id = ?;",
+                (plan_id, user_id),
+            )
+            conn.commit()
+            return cursor.rowcount > 0
+
+    def save_calendar_wear(self, wear: Dict[str, Any]) -> None:
+        rec = dict(wear)
+        gu = rec.get("garments_updated")
+        rec["garments_updated"] = json.dumps(list(gu)) if isinstance(gu, (list, tuple)) else (gu if isinstance(gu, str) else "[]")
+        for dt_col in ("worn_at", "created_at"):
+            val = rec.get(dt_col)
+            if isinstance(val, datetime):
+                rec[dt_col] = val.isoformat()
+
+        columns = [
+            "id", "user_id", "outfit_id", "outfit_name", "plan_id",
+            "actual_worn_date", "worn_at", "idempotency_key",
+            "garments_updated", "wear_count", "notes", "created_at",
+        ]
+        values = [rec.get(col) for col in columns]
+        placeholders = ", ".join(["?"] * len(columns))
+        col_names = ", ".join(columns)
+        update_clauses = ", ".join([f"{col} = excluded.{col}" for col in columns if col != "id"])
+
+        sql = f"""
+        INSERT INTO outfit_calendar_wear_records ({col_names})
+        VALUES ({placeholders})
+        ON CONFLICT(id) DO UPDATE SET {update_clauses};
+        """
+        with self._get_connection() as conn:
+            conn.execute(sql, values)
+            conn.commit()
+
+    def _wear_row_to_dict(self, row: sqlite3.Row) -> Dict[str, Any]:
+        d = dict(row)
+        gu = d.get("garments_updated")
+        if isinstance(gu, str):
+            try:
+                d["garments_updated"] = json.loads(gu)
+            except Exception:
+                d["garments_updated"] = []
+        elif gu is None:
+            d["garments_updated"] = []
+        return d
+
+    def get_calendar_wear_by_idempotency(self, user_id: str, idempotency_key: str) -> Optional[Dict[str, Any]]:
+        if not idempotency_key:
+            return None
+        with self._get_connection() as conn:
+            cursor = conn.execute(
+                "SELECT * FROM outfit_calendar_wear_records WHERE user_id = ? AND idempotency_key = ? LIMIT 1;",
+                (user_id, idempotency_key),
+            )
+            row = cursor.fetchone()
+            return self._wear_row_to_dict(row) if row else None
+
+    def list_calendar_wears(self, user_id: str) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            cursor = conn.execute(
+                "SELECT * FROM outfit_calendar_wear_records WHERE user_id = ? ORDER BY actual_worn_date DESC, worn_at DESC;",
+                (user_id,),
+            )
+            return [self._wear_row_to_dict(r) for r in cursor.fetchall()]

@@ -19,14 +19,16 @@ from app.schemas.calendar import (
     RepetitionCheckResponse,
 )
 from app.schemas.outfit import OutfitResponse, OutfitWearRequest
+from app.core.local_db import LocalWardrobeDB
 from app.services.wardrobe.outfit_service import OutfitService
 from app.services.wardrobe.weather_service import WeatherService
 
 logger = logging.getLogger(__name__)
 
-# Session store for in-memory and fallback execution
+# Deprecated: retained only for backward-compatible import in insights_service / tests
 _SESSION_PLANS_STORE: Dict[str, Dict[str, Dict[str, Any]]] = {}
 _SESSION_CALENDAR_WEAR_STORE: Dict[str, Dict[str, Dict[str, Any]]] = {}
+
 
 class CalendarService:
     def __init__(
@@ -40,17 +42,7 @@ class CalendarService:
         self.user_id = user_id
         self.outfit_service = outfit_service
         self.weather_service = weather_service
-
-        if self.user_id not in _SESSION_PLANS_STORE:
-            _SESSION_PLANS_STORE[self.user_id] = {}
-        if self.user_id not in _SESSION_CALENDAR_WEAR_STORE:
-            _SESSION_CALENDAR_WEAR_STORE[self.user_id] = {}
-
-    def _get_plans_store(self) -> Dict[str, Dict[str, Any]]:
-        return _SESSION_PLANS_STORE[self.user_id]
-
-    def _get_wear_store(self) -> Dict[str, Dict[str, Any]]:
-        return _SESSION_CALENDAR_WEAR_STORE[self.user_id]
+        self.local_db = LocalWardrobeDB.get_instance()
 
     # --- 1. OUTFIT PLANNING ---
     def create_plan(self, req: OutfitPlanCreate) -> OutfitPlanResponse:
@@ -80,8 +72,8 @@ class CalendarService:
             "updated_at": now,
         }
 
-        # Save to local session store
-        self._get_plans_store()[plan_id] = plan_data
+        # Persist durably in SQLite + best-effort Supabase
+        self.local_db.save_outfit_plan(plan_data)
 
         # Save to Supabase
         try:
@@ -104,8 +96,7 @@ class CalendarService:
         return self._to_plan_response(plan_data, outfit)
 
     def update_plan(self, plan_id: str, req: OutfitPlanUpdate) -> OutfitPlanResponse:
-        plans = self._get_plans_store()
-        plan_data = plans.get(plan_id)
+        plan_data = self.local_db.get_outfit_plan(plan_id, self.user_id)
         if not plan_data:
             raise ValueError(f"Plan {plan_id} not found.")
 
@@ -123,6 +114,7 @@ class CalendarService:
         if req.notes is not None:
             plan_data["notes"] = req.notes
         plan_data["updated_at"] = now
+        self.local_db.save_outfit_plan(plan_data)
 
         try:
             update_payload = {"updated_at": now.isoformat()}
@@ -140,10 +132,9 @@ class CalendarService:
         return self._to_plan_response(plan_data, outfit)
 
     def delete_plan(self, plan_id: str) -> bool:
-        plans = self._get_plans_store()
-        if plan_id not in plans:
+        deleted = self.local_db.delete_outfit_plan(plan_id, self.user_id)
+        if not deleted:
             raise ValueError(f"Plan {plan_id} not found.")
-        del plans[plan_id]
 
         try:
             self.supabase.table("outfit_plans").delete().eq("id", plan_id).execute()
@@ -152,8 +143,7 @@ class CalendarService:
         return True
 
     def get_plan(self, plan_id: str) -> Optional[OutfitPlanResponse]:
-        plans = self._get_plans_store()
-        plan_data = plans.get(plan_id)
+        plan_data = self.local_db.get_outfit_plan(plan_id, self.user_id)
         if not plan_data:
             return None
         outfit = self.outfit_service.get_outfit(plan_data["outfit_id"])
@@ -167,48 +157,68 @@ class CalendarService:
         if not outfit:
             raise ValueError(f"Outfit {req.outfit_id} not found.")
 
-        # Check idempotency in calendar wears
-        wear_store = self._get_wear_store()
+        # Check durable idempotency in SQLite calendar wears
         if req.idempotency_key:
-            for w in wear_store.values():
-                if w.get("idempotency_key") == req.idempotency_key:
-                    logger.info(f"[CalendarService] Idempotent calendar wear hit: {req.idempotency_key}")
-                    return self._to_wear_response(w, outfit)
+            existing_wear = self.local_db.get_calendar_wear_by_idempotency(self.user_id, req.idempotency_key)
+            if existing_wear:
+                logger.info(f"[CalendarService] Idempotent calendar wear hit: {req.idempotency_key}")
+                return self._to_wear_response(existing_wear, outfit)
 
-        # Trigger outfit wear lifecycle through OutfitService (which updates LaundryService & garment wear counts)
+        # Trigger outfit wear lifecycle through OutfitService
         wear_req = OutfitWearRequest(
             notes=req.notes,
             idempotency_key=req.idempotency_key,
         )
         wear_res = self.outfit_service.wear_outfit(req.outfit_id, wear_req)
 
-        # If linked to a plan, mark plan as is_worn
+        # Ensure constituent garments are durably updated in LocalWardrobeDB (WORN + wear_count + last_worn_date)
+        now = datetime.now(timezone.utc)
+        updated_garment_ids = list(wear_res.garments_updated or [])
+        if not updated_garment_ids and outfit.garments:
+            updated_garment_ids = [g.garment_id for g in outfit.garments]
+        for gid in updated_garment_ids:
+            g_row = self.local_db.get_item(gid, self.user_id)
+            if g_row:
+                self.local_db.update_item_fields(
+                    gid,
+                    self.user_id,
+                    {
+                        "laundry_status": "WORN",
+                        "wear_count": int(g_row.get("wear_count") or 0) + 1,
+                        "last_worn_date": wear_res.worn_at.isoformat(),
+                    },
+                )
+
+        # Workflow A vs Workflow B: Only mark plan as worn if plan belongs to user AND matches worn outfit
+        effective_plan_id = None
         if req.plan_id:
-            plans = self._get_plans_store()
-            if req.plan_id in plans:
-                plans[req.plan_id]["is_worn"] = True
+            plan_row = self.local_db.get_outfit_plan(req.plan_id, self.user_id)
+            if plan_row and plan_row["outfit_id"] == req.outfit_id:
+                effective_plan_id = req.plan_id
+                plan_row["is_worn"] = True
+                plan_row["updated_at"] = now.isoformat()
+                self.local_db.save_outfit_plan(plan_row)
                 try:
                     self.supabase.table("outfit_plans").update({"is_worn": True}).eq("id", req.plan_id).execute()
                 except Exception as e:
                     logger.warning(f"[CalendarService] Plan is_worn update fallback: {e}")
 
         record_id = f"cwear_{uuid.uuid4().hex[:10]}"
-        now = datetime.now(timezone.utc)
         record_data = {
             "id": record_id,
             "user_id": self.user_id,
             "outfit_id": req.outfit_id,
             "outfit_name": outfit.name,
-            "plan_id": req.plan_id,
+            "plan_id": effective_plan_id,
             "actual_worn_date": req.actual_worn_date,
             "worn_at": wear_res.worn_at,
-            "garments_updated": wear_res.garments_updated,
+            "garments_updated": updated_garment_ids,
             "wear_count": wear_res.wear_count,
             "notes": req.notes,
             "idempotency_key": req.idempotency_key,
             "created_at": now,
         }
-        wear_store[record_id] = record_data
+        self.local_db.save_calendar_wear(record_data)
 
         try:
             self.supabase.table("outfit_calendar_wear_records").insert(
@@ -235,14 +245,14 @@ class CalendarService:
     def get_day_detail(self, date_str: str) -> CalendarDayDetailResponse:
         plans = [
             self._to_plan_response(p, self.outfit_service.get_outfit(p["outfit_id"]))
-            for p in self._get_plans_store().values()
+            for p in self.local_db.list_outfit_plans(self.user_id)
             if p["planned_date"] == date_str
             and self.outfit_service.get_outfit(p["outfit_id"]) is not None
         ]
 
         actuals = [
             self._to_wear_response(w, self.outfit_service.get_outfit(w["outfit_id"]))
-            for w in self._get_wear_store().values()
+            for w in self.local_db.list_calendar_wears(self.user_id)
             if w["actual_worn_date"] == date_str
             and self.outfit_service.get_outfit(w["outfit_id"]) is not None
         ]
@@ -305,7 +315,7 @@ class CalendarService:
             target_date = datetime.now(timezone.utc).date()
 
         recent_wears = []
-        for w in self._get_wear_store().values():
+        for w in self.local_db.list_calendar_wears(self.user_id):
             if w.get("outfit_id") == outfit_id:
                 try:
                     w_date = datetime.strptime(w["actual_worn_date"], "%Y-%m-%d").date()
@@ -369,9 +379,9 @@ class CalendarService:
                 RecentlyWornGarmentItem(
                     garment_id=g["id"],
                     garment_name=g.get("name") or "Garment",
-                    main_category=g.get("category") or "top",
+                    main_category=g.get("main_category") or g.get("category") or "Tops",
                     primary_color=g.get("primary_color") or "Unknown",
-                    thumbnail_ref=g.get("image_url"),
+                    thumbnail_ref=g.get("thumbnail_ref") or g.get("processed_image_ref") or g.get("image_url"),
                     last_worn_date=lw_dt,
                     wear_count=g.get("wear_count", 0),
                 )
@@ -398,15 +408,21 @@ class CalendarService:
                     pass
 
             if wear_count == 0 or days_since >= days_threshold:
+                if wear_count == 0 and not lw:
+                    status_cat = "NEVER_WORN"
+                elif wear_count > 0 and not lw:
+                    status_cat = "MISSING_DATA"
+                else:
+                    status_cat = "INACTIVE_LONG_TERM"
                 unused.append(
                     UnusedGarmentItem(
                         garment_id=g["id"],
                         garment_name=g.get("name") or "Garment",
-                        main_category=g.get("category") or "top",
+                        main_category=g.get("main_category") or g.get("category") or "Tops",
                         primary_color=g.get("primary_color") or "Unknown",
-                        thumbnail_ref=g.get("image_url"),
+                        thumbnail_ref=g.get("thumbnail_ref") or g.get("processed_image_ref") or g.get("image_url"),
                         wear_count=wear_count,
-                        days_unused=days_since if wear_count > 0 else 999,
+                        status_category=status_cat,
                     )
                 )
 
@@ -416,7 +432,7 @@ class CalendarService:
         today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         plans = [
             self._to_plan_response(p, self.outfit_service.get_outfit(p["outfit_id"]))
-            for p in self._get_plans_store().values()
+            for p in self.local_db.list_outfit_plans(self.user_id)
             if p["planned_date"] >= today_str
             and self.outfit_service.get_outfit(p["outfit_id"]) is not None
         ]
@@ -426,7 +442,7 @@ class CalendarService:
     def get_outfit_history(self, limit: int = 50) -> List[ActualWearResponse]:
         history = [
             self._to_wear_response(w, self.outfit_service.get_outfit(w["outfit_id"]))
-            for w in self._get_wear_store().values()
+            for w in self.local_db.list_calendar_wears(self.user_id)
             if self.outfit_service.get_outfit(w["outfit_id"]) is not None
         ]
         history.sort(key=lambda x: (x.actual_worn_date, x.worn_at), reverse=True)

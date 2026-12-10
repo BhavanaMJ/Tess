@@ -1,6 +1,5 @@
 import '../../domain/entities/actual_wear_record.dart';
 import '../../domain/entities/calendar_intelligence.dart';
-import '../../domain/entities/outfit.dart';
 import '../../domain/entities/outfit_calendar_entry.dart';
 import '../../domain/entities/outfit_plan.dart';
 import '../../domain/entities/weather_context.dart';
@@ -10,7 +9,6 @@ import '../services/calendar_api_service.dart';
 
 class CalendarRepositoryImpl implements CalendarRepository {
   final CalendarApiService _apiService;
-  final OutfitRepository? _outfitRepository;
 
   // In-memory offline fallback caches
   final Map<String, OutfitPlan> _localPlans = {};
@@ -19,8 +17,7 @@ class CalendarRepositoryImpl implements CalendarRepository {
   CalendarRepositoryImpl({
     CalendarApiService? apiService,
     OutfitRepository? outfitRepository,
-  })  : _apiService = apiService ?? CalendarApiService(),
-        _outfitRepository = outfitRepository;
+  })  : _apiService = apiService ?? CalendarApiService();
 
   String _formatDate(DateTime dt) {
     return '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
@@ -103,44 +100,9 @@ class CalendarRepositoryImpl implements CalendarRepository {
       if (notes != null) 'notes': notes,
     };
 
-    try {
-      final plan = await _apiService.createPlan(payload);
-      _localPlans[plan.id] = plan;
-      return plan;
-    } catch (_) {
-      // Offline fallback plan creation
-      Outfit? outfit;
-      if (_outfitRepository != null) {
-        try {
-          outfit = await _outfitRepository!.getOutfit(outfitId);
-        } catch (_) {}
-      }
-      final now = DateTime.now();
-      final fallbackPlan = OutfitPlan(
-        id: 'plan_local_${DateTime.now().millisecondsSinceEpoch}',
-        userId: 'current_user',
-        outfitId: outfitId,
-        outfitName: outfit?.name ?? 'Planned Look',
-        outfit: outfit ??
-            Outfit(
-              id: outfitId,
-              userId: 'current_user',
-              name: 'Planned Look',
-              occasion: occasion,
-              createdAt: now,
-              updatedAt: now,
-            ),
-        plannedDate: dateStr,
-        occasion: occasion,
-        notes: notes,
-        isWorn: false,
-        isAvailable: outfit?.isAvailable ?? true,
-        createdAt: now,
-        updatedAt: now,
-      );
-      _localPlans[fallbackPlan.id] = fallbackPlan;
-      return fallbackPlan;
-    }
+    final plan = await _apiService.createPlan(payload);
+    _localPlans[plan.id] = plan;
+    return plan;
   }
 
   @override
@@ -155,31 +117,14 @@ class CalendarRepositoryImpl implements CalendarRepository {
     if (occasion != null) payload['occasion'] = occasion;
     if (notes != null) payload['notes'] = notes;
 
-    try {
-      final plan = await _apiService.updatePlan(planId, payload);
-      _localPlans[plan.id] = plan;
-      return plan;
-    } catch (_) {
-      final existing = _localPlans[planId];
-      if (existing != null) {
-        final updated = existing.copyWith(
-          plannedDate: plannedDate != null ? _formatDate(plannedDate) : null,
-          occasion: occasion,
-          notes: notes,
-          updatedAt: DateTime.now(),
-        );
-        _localPlans[planId] = updated;
-        return updated;
-      }
-      rethrow;
-    }
+    final plan = await _apiService.updatePlan(planId, payload);
+    _localPlans[plan.id] = plan;
+    return plan;
   }
 
   @override
   Future<void> deletePlan(String planId) async {
-    try {
-      await _apiService.deletePlan(planId);
-    } catch (_) {}
+    await _apiService.deletePlan(planId);
     _localPlans.remove(planId);
   }
 
@@ -200,48 +145,12 @@ class CalendarRepositoryImpl implements CalendarRepository {
       if (idempotencyKey != null) 'idempotency_key': idempotencyKey,
     };
 
-    try {
-      final wear = await _apiService.recordActualWear(payload);
-      _localActualWears[wear.id] = wear;
-      if (planId != null && _localPlans.containsKey(planId)) {
-        _localPlans[planId] = _localPlans[planId]!.copyWith(isWorn: true);
-      }
-      return wear;
-    } catch (_) {
-      Outfit? outfit;
-      if (_outfitRepository != null) {
-        try {
-          outfit = await _outfitRepository!.getOutfit(outfitId);
-        } catch (_) {}
-      }
-      final now = DateTime.now();
-      final wearRecord = ActualWearRecord(
-        id: 'cwear_local_${now.millisecondsSinceEpoch}',
-        userId: 'current_user',
-        outfitId: outfitId,
-        outfitName: outfit?.name ?? 'Worn Look',
-        outfit: outfit ??
-            Outfit(
-              id: outfitId,
-              userId: 'current_user',
-              name: 'Worn Look',
-              occasion: 'Casual',
-              createdAt: now,
-              updatedAt: now,
-            ),
-        planId: planId,
-        actualWornDate: dateStr,
-        wornAt: now,
-        wearCount: 1,
-        notes: notes,
-        createdAt: now,
-      );
-      _localActualWears[wearRecord.id] = wearRecord;
-      if (planId != null && _localPlans.containsKey(planId)) {
-        _localPlans[planId] = _localPlans[planId]!.copyWith(isWorn: true);
-      }
-      return wearRecord;
+    final wear = await _apiService.recordActualWear(payload);
+    _localActualWears[wear.id] = wear;
+    if (wear.planId != null && _localPlans.containsKey(wear.planId)) {
+      _localPlans[wear.planId!] = _localPlans[wear.planId!]!.copyWith(isWorn: true);
     }
+    return wear;
   }
 
   @override

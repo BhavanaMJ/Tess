@@ -202,7 +202,7 @@ def test_calendar_day_week_month_views():
     assert day_data["has_plan"] is True
     assert len(day_data["plans"]) == 1
     assert day_data["weather"] is not None
-    assert day_data["weather"]["is_forecast_available"] is True
+    assert day_data["weather"]["is_forecast_available"] is False
 
     # Week view
     week_res = client.get(f"/api/v1/wardrobe/calendar/week?start_date={today_str}", headers=USER_HEADERS)
@@ -277,3 +277,20 @@ def test_multi_tenant_isolation():
     # User 2 tries to access user 1's plan
     u2_res = client.get(f"/api/v1/wardrobe/calendar/plans/{plan_id}", headers=OTHER_USER_HEADERS)
     assert u2_res.status_code == 404
+
+
+def test_weather_missing_coordinates_returns_unavailable():
+    from app.services.wardrobe.weather_service import WeatherService
+    from app.core.auth import get_supabase_client
+
+    ws = WeatherService(get_supabase_client(), "user-dev_user_cal_1")
+    summary = ws.get_weather_for_date(date.today().strftime("%Y-%m-%d"))
+    assert summary.is_forecast_available is False
+    assert summary.condition_code == "LOCATION_UNAVAILABLE"
+
+
+def test_unused_garments_schema_status_category():
+    res = client.get("/api/v1/wardrobe/calendar/intelligence/unused", headers=USER_HEADERS)
+    assert res.status_code == 200
+    for item in res.json():
+        assert item["status_category"] in ("NEVER_WORN", "INACTIVE_LONG_TERM", "MISSING_DATA")
