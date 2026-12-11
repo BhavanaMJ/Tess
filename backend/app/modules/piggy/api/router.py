@@ -1,0 +1,506 @@
+from datetime import date
+from typing import Any, List, Optional
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
+
+from app.core.auth import get_current_user, get_user_id
+from app.platform.events import InProcessEventBus
+from app.platform.notifications import NotificationCategory, PlatformNotificationService
+
+from ..repositories.sqlite_repo import PiggySQLiteRepository
+from ..schemas.models import (
+    AccountCreate,
+    AccountResponse,
+    AttachmentResponse,
+    BillCreate,
+    BillResponse,
+    BillUpdate,
+    BudgetRecordResponse,
+    BudgetUpsert,
+    CategoryCreate,
+    CategoryResponse,
+    CategoryUpdate,
+    DashboardResponse,
+    ReportingPeriod,
+    SavingsJarCreate,
+    SavingsJarResponse,
+    SavingsJarUpdate,
+    SubcategoryCreate,
+    SubcategoryResponse,
+    TransactionCreate,
+    TransactionResponse,
+    TransactionSortBy,
+    TransactionUpdate,
+)
+from ..services.dashboard_service import PiggyDashboardService
+
+router = APIRouter(tags=["piggy"])
+
+_default_repo: Optional[PiggySQLiteRepository] = None
+_default_event_bus = InProcessEventBus()
+_default_notifications = PlatformNotificationService()
+
+
+def get_piggy_repository() -> PiggySQLiteRepository:
+    global _default_repo
+    if _default_repo is None:
+        _default_repo = PiggySQLiteRepository()
+    return _default_repo
+
+
+def get_piggy_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+) -> PiggyDashboardService:
+    return PiggyDashboardService(
+        repository=repo,
+        event_bus=_default_event_bus,
+        notification_service=_default_notifications,
+    )
+
+
+@router.get("/health")
+def module_health() -> dict:
+    return {"module": "piggy", "status": "ok"}
+
+
+@router.get("/dashboard", response_model=DashboardResponse)
+def get_dashboard(
+    period: ReportingPeriod = Query(default=ReportingPeriod.THIS_MONTH),
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> DashboardResponse:
+    return service.get_dashboard(
+        user_id=get_user_id(user),
+        period=period,
+        reference_date=reference_date,
+    )
+
+
+# ── Accounts ─────────────────────────────────────────────────────────────────
+
+
+@router.get("/accounts", response_model=List[AccountResponse])
+def list_accounts(
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> List[AccountResponse]:
+    return service.list_accounts(get_user_id(user))
+
+
+@router.post("/accounts", response_model=AccountResponse, status_code=status.HTTP_201_CREATED)
+def create_account(
+    payload: AccountCreate,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> AccountResponse:
+    try:
+        return service.create_account(get_user_id(user), payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+# ── Transactions ─────────────────────────────────────────────────────────────
+
+
+@router.get("/transactions", response_model=List[TransactionResponse])
+def list_transactions(
+    q: Optional[str] = Query(default=None),
+    transaction_type: Optional[str] = Query(default=None),
+    category: Optional[str] = Query(default=None),
+    category_id: Optional[str] = Query(default=None),
+    subcategory: Optional[str] = Query(default=None),
+    payment_method: Optional[str] = Query(default=None),
+    start_date: Optional[str] = Query(default=None),
+    end_date: Optional[str] = Query(default=None),
+    sort_by: TransactionSortBy = Query(default=TransactionSortBy.NEWEST),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> List[TransactionResponse]:
+    return service.list_transactions(
+        user_id=get_user_id(user),
+        q=q,
+        tx_type=transaction_type,
+        category=category,
+        category_id=category_id,
+        subcategory=subcategory,
+        payment_method=payment_method,
+        start_date=start_date,
+        end_date=end_date,
+        sort_by=sort_by.value,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/transactions/export")
+def export_transactions_csv(
+    q: Optional[str] = Query(default=None),
+    transaction_type: Optional[str] = Query(default=None),
+    category: Optional[str] = Query(default=None),
+    category_id: Optional[str] = Query(default=None),
+    subcategory: Optional[str] = Query(default=None),
+    payment_method: Optional[str] = Query(default=None),
+    start_date: Optional[str] = Query(default=None),
+    end_date: Optional[str] = Query(default=None),
+    sort_by: TransactionSortBy = Query(default=TransactionSortBy.NEWEST),
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> Response:
+    csv_text = service.export_transactions_csv(
+        user_id=get_user_id(user),
+        q=q,
+        tx_type=transaction_type,
+        category=category,
+        category_id=category_id,
+        subcategory=subcategory,
+        payment_method=payment_method,
+        start_date=start_date,
+        end_date=end_date,
+        sort_by=sort_by.value,
+    )
+    filename = f"piggy_transactions_{date.today().isoformat()}.csv"
+    return Response(
+        content=csv_text.encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.post("/transactions", response_model=TransactionResponse, status_code=status.HTTP_201_CREATED)
+def create_transaction(
+    payload: TransactionCreate,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> TransactionResponse:
+    try:
+        return service.create_transaction(get_user_id(user), payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.get("/transactions/{tx_id}", response_model=TransactionResponse)
+def get_transaction(
+    tx_id: str,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> TransactionResponse:
+    tx = service.get_transaction(get_user_id(user), tx_id)
+    if not tx:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
+    return tx
+
+
+@router.patch("/transactions/{tx_id}", response_model=TransactionResponse)
+def update_transaction(
+    tx_id: str,
+    payload: TransactionUpdate,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> TransactionResponse:
+    try:
+        tx = service.update_transaction(get_user_id(user), tx_id, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not tx:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
+    return tx
+
+
+@router.delete("/transactions/{tx_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_transaction(
+    tx_id: str,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> None:
+    deleted = service.delete_transaction(get_user_id(user), tx_id)
+    if not deleted:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
+
+
+# ── Savings Jars ─────────────────────────────────────────────────────────────
+
+
+@router.get("/savings-jars", response_model=List[SavingsJarResponse])
+def list_savings_jars(
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> List[SavingsJarResponse]:
+    return service.list_savings_jars(get_user_id(user))
+
+
+@router.post("/savings-jars", response_model=SavingsJarResponse, status_code=status.HTTP_201_CREATED)
+def create_savings_jar(
+    payload: SavingsJarCreate,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> SavingsJarResponse:
+    try:
+        return service.create_savings_jar(get_user_id(user), payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.patch("/savings-jars/{jar_id}", response_model=SavingsJarResponse)
+def update_savings_jar(
+    jar_id: str,
+    payload: SavingsJarUpdate,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> SavingsJarResponse:
+    try:
+        jar = service.update_savings_jar(get_user_id(user), jar_id, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not jar:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Savings jar not found")
+    return jar
+
+
+@router.delete("/savings-jars/{jar_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_savings_jar(
+    jar_id: str,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> None:
+    deleted = service.delete_savings_jar(get_user_id(user), jar_id)
+    if not deleted:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Savings jar not found")
+
+
+# ── Budgets ──────────────────────────────────────────────────────────────────
+
+
+@router.get("/budgets", response_model=List[BudgetRecordResponse])
+def list_budgets(
+    period_month: Optional[str] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> List[BudgetRecordResponse]:
+    return service.list_budgets(get_user_id(user), period_month=period_month)
+
+
+@router.post("/budgets", response_model=BudgetRecordResponse, status_code=status.HTTP_201_CREATED)
+def upsert_budget(
+    payload: BudgetUpsert,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> BudgetRecordResponse:
+    try:
+        return service.upsert_budget(get_user_id(user), payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+# ── Bills ────────────────────────────────────────────────────────────────────
+
+
+@router.get("/bills", response_model=List[BillResponse])
+def list_bills(
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> List[BillResponse]:
+    return service.list_bills(get_user_id(user))
+
+
+@router.post("/bills", response_model=BillResponse, status_code=status.HTTP_201_CREATED)
+def create_bill(
+    payload: BillCreate,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> BillResponse:
+    try:
+        return service.create_bill(get_user_id(user), payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.patch("/bills/{bill_id}", response_model=BillResponse)
+def update_bill(
+    bill_id: str,
+    payload: BillUpdate,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> BillResponse:
+    try:
+        bill = service.update_bill(get_user_id(user), bill_id, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not bill:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Bill not found")
+    return bill
+
+
+# ── Notifications ────────────────────────────────────────────────────────────
+
+
+@router.get("/notifications")
+def list_notifications(user: Any = Depends(get_current_user)) -> dict:
+    uid = get_user_id(user)
+    items = [
+        n.model_dump()
+        for n in _default_notifications.list_for_user(uid)
+        if n.category == NotificationCategory.FINANCE
+    ]
+    return {"notifications": items}
+
+
+# ── Categories & Subcategories ───────────────────────────────────────────────
+
+
+@router.get("/categories", response_model=List[CategoryResponse])
+def list_categories(
+    transaction_type: Optional[str] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> List[CategoryResponse]:
+    return service.list_categories(get_user_id(user), tx_type=transaction_type)
+
+
+@router.post("/categories", response_model=CategoryResponse, status_code=status.HTTP_201_CREATED)
+def create_category(
+    payload: CategoryCreate,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> CategoryResponse:
+    return service.create_category(get_user_id(user), payload)
+
+
+@router.patch("/categories/{category_id}", response_model=CategoryResponse)
+def update_category(
+    category_id: str,
+    payload: CategoryUpdate,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> CategoryResponse:
+    cat = service.update_category(get_user_id(user), category_id, payload)
+    if not cat:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Custom category not found")
+    return cat
+
+
+@router.delete("/categories/{category_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_category(
+    category_id: str,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> None:
+    result = service.delete_category(get_user_id(user), category_id)
+    if result == "BUILTIN":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Built-in categories cannot be deleted",
+        )
+    if result == "NOT_FOUND":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Category not found")
+
+
+@router.post(
+    "/categories/{category_id}/subcategories",
+    response_model=SubcategoryResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_subcategory(
+    category_id: str,
+    payload: SubcategoryCreate,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> SubcategoryResponse:
+    sub = service.create_subcategory(get_user_id(user), category_id, payload)
+    if not sub:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Category not found")
+    return sub
+
+
+@router.patch("/subcategories/{sub_id}", response_model=SubcategoryResponse)
+def update_subcategory(
+    sub_id: str,
+    payload: SubcategoryCreate,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> SubcategoryResponse:
+    sub = service.update_subcategory(get_user_id(user), sub_id, payload)
+    if not sub:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Subcategory not found")
+    return sub
+
+
+@router.delete("/subcategories/{sub_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_subcategory(
+    sub_id: str,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> None:
+    if not service.delete_subcategory(get_user_id(user), sub_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Subcategory not found")
+
+
+# ── Attachments ──────────────────────────────────────────────────────────────
+
+
+@router.post(
+    "/transactions/{tx_id}/attachments",
+    response_model=AttachmentResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def upload_attachment(
+    tx_id: str,
+    file: UploadFile = File(...),
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> AttachmentResponse:
+    data = await file.read()
+    try:
+        att = service.upload_attachment(
+            user_id=get_user_id(user),
+            tx_id=tx_id,
+            filename=file.filename or "receipt.jpg",
+            content_type=file.content_type or "application/octet-stream",
+            data=data,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not att:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
+    return att
+
+
+@router.get("/transactions/{tx_id}/attachments", response_model=List[AttachmentResponse])
+def list_attachments(
+    tx_id: str,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> List[AttachmentResponse]:
+    atts = service.list_attachments(get_user_id(user), tx_id)
+    if atts is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
+    return atts
+
+
+@router.get("/attachments/{att_id}/content")
+def get_attachment_content(
+    att_id: str,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> Response:
+    res = service.get_attachment_content(get_user_id(user), att_id)
+    if not res:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Attachment not found")
+    meta, data = res
+    return Response(
+        content=data,
+        media_type=meta["content_type"],
+        headers={"Content-Disposition": f'inline; filename="{meta["filename"]}"'},
+    )
+
+
+@router.delete("/attachments/{att_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_attachment(
+    att_id: str,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> None:
+    if not service.delete_attachment(get_user_id(user), att_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Attachment not found")

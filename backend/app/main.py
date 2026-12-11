@@ -18,6 +18,8 @@ from app.api.wardrobe_calendar import router as wardrobe_calendar_router, weathe
 from app.api.wardrobe_insights import router as wardrobe_insights_router
 from app.api.wardrobe_wishlist import wishlist_router, shopping_intel_router
 from app.core.config import settings
+from app.modules.piggy import module_descriptor as piggy_module
+from app.platform.module_registry import ModuleRegistry
 
 # Initialize robust rotating logging with sensitive data masking
 setup_logging()
@@ -54,3 +56,7 @@ app.include_router(weather_router)
 app.include_router(wardrobe_insights_router)
 app.include_router(wishlist_router)
 app.include_router(shopping_intel_router)
+
+_module_registry = ModuleRegistry()
+_module_registry.register(piggy_module)
+_module_registry.mount_all(app)

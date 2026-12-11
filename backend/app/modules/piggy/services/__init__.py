@@ -1,0 +1,2 @@
+"""Piggy application services."""
+

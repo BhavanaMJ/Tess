@@ -1,0 +1,878 @@
+"""SQLite Repository for Piggy Financial Module.
+
+Local-first persistence with strict user_id isolation and idempotent migration loading.
+"""
+
+from datetime import datetime, timezone
+import os
+from pathlib import Path
+import sqlite3
+from typing import Any, Dict, List, Optional
+import uuid
+
+from ..config import piggy_settings
+from ..domain.calculations import format_decimal_str, to_decimal
+
+_MIGRATION_PATH = (
+    Path(__file__).resolve().parent.parent.parent.parent.parent
+    / "migrations"
+    / "009_piggy_dashboard.sql"
+)
+_MIGRATION_010_PATH = (
+    Path(__file__).resolve().parent.parent.parent.parent.parent
+    / "migrations"
+    / "010_piggy_expense_manager.sql"
+)
+
+_BUILTIN_EXPENSE_CATEGORIES = [
+    ("cat_exp_food", "Food & Dining", "restaurant", "#ED8298"),
+    ("cat_exp_groceries", "Groceries", "shopping_cart", "#269B78"),
+    ("cat_exp_transport", "Transportation", "directions_car", "#5689C7"),
+    ("cat_exp_shopping", "Shopping", "shopping_bag", "#F4A6B7"),
+    ("cat_exp_bills", "Bills & Utilities", "receipt_long", "#D99532"),
+    ("cat_exp_rent", "Rent", "home", "#82777C"),
+    ("cat_exp_health", "Healthcare", "medical_services", "#D96570"),
+    ("cat_exp_edu", "Education", "school", "#5689C7"),
+    ("cat_exp_ent", "Entertainment", "movie", "#DCD2F5"),
+    ("cat_exp_travel", "Travel", "flight", "#FFD6C2"),
+    ("cat_exp_care", "Personal Care", "spa", "#F4A6B7"),
+    ("cat_exp_home", "Home", "chair", "#FFE7A3"),
+    ("cat_exp_subs", "Subscriptions", "autorenew", "#DCD2F5"),
+    ("cat_exp_gifts", "Gifts & Donations", "card_giftcard", "#ED8298"),
+    ("cat_exp_other", "Other", "category", "#82777C"),
+]
+
+_BUILTIN_INCOME_CATEGORIES = [
+    ("cat_inc_salary", "Salary", "payments", "#269B78"),
+    ("cat_inc_freelance", "Freelance", "laptop_mac", "#5689C7"),
+    ("cat_inc_business", "Business", "storefront", "#D99532"),
+    ("cat_inc_interest", "Interest", "trending_up", "#269B78"),
+    ("cat_inc_refund", "Refund", "replay", "#5689C7"),
+    ("cat_inc_gift", "Gift", "redeem", "#ED8298"),
+    ("cat_inc_other", "Other Income", "attach_money", "#269B78"),
+]
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+class PiggySQLiteRepository:
+    def __init__(self, db_path: Optional[str] = None) -> None:
+        self.db_path = db_path or piggy_settings.sqlite_db_path
+        os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
+        self._init_schema()
+
+    def _get_connection(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.db_path, timeout=30.0)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
+        return conn
+
+    def _init_schema(self) -> None:
+        sql = _MIGRATION_PATH.read_text(encoding="utf-8")
+        sql_010 = _MIGRATION_010_PATH.read_text(encoding="utf-8")
+        with self._get_connection() as conn:
+            conn.executescript(sql)
+            conn.executescript(sql_010)
+            cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(piggy_transactions)").fetchall()
+            }
+            for col_name, col_def in (
+                ("category_id", "TEXT"),
+                ("subcategory_id", "TEXT"),
+                ("subcategory", "TEXT"),
+                ("transaction_time", "TEXT"),
+            ):
+                if col_name not in cols:
+                    conn.execute(f"ALTER TABLE piggy_transactions ADD COLUMN {col_name} {col_def};")
+            self._seed_builtin_categories(conn)
+
+    def _seed_builtin_categories(self, conn: sqlite3.Connection) -> None:
+        now = _now_iso()
+        for cid, name, icon, color in _BUILTIN_EXPENSE_CATEGORIES:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO piggy_categories (
+                    id, user_id, name, transaction_type, icon_name, color_hex,
+                    is_builtin, created_at, updated_at
+                ) VALUES (?, '__BUILTIN__', ?, 'EXPENSE', ?, ?, 1, ?, ?)
+                """,
+                (cid, name, icon, color, now, now),
+            )
+        for cid, name, icon, color in _BUILTIN_INCOME_CATEGORIES:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO piggy_categories (
+                    id, user_id, name, transaction_type, icon_name, color_hex,
+                    is_builtin, created_at, updated_at
+                ) VALUES (?, '__BUILTIN__', ?, 'INCOME', ?, ?, 1, ?, ?)
+                """,
+                (cid, name, icon, color, now, now),
+            )
+
+    # ── Accounts ─────────────────────────────────────────────────────────────
+
+    def list_accounts(self, user_id: str) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_accounts
+                WHERE user_id = ? AND is_active = 1
+                ORDER BY is_emergency_fund ASC, created_at ASC
+                """,
+                (user_id,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def create_account(self, user_id: str, data: Dict[str, Any]) -> Dict[str, Any]:
+        now = _now_iso()
+        acc_id = f"acc_{uuid.uuid4().hex[:12]}"
+        opening = format_decimal_str(to_decimal(data.get("opening_balance")))
+        is_emg = 1 if (data.get("is_emergency_fund") or data.get("account_type") == "EMERGENCY_FUND") else 0
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_accounts (
+                    id, user_id, name, account_type, opening_balance,
+                    currency, decimal_places, is_emergency_fund, is_active,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                """,
+                (
+                    acc_id,
+                    user_id,
+                    data["name"].strip(),
+                    data.get("account_type", "CHECKING"),
+                    opening,
+                    data.get("currency", "INR"),
+                    int(data.get("decimal_places", 2)),
+                    is_emg,
+                    now,
+                    now,
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM piggy_accounts WHERE id = ? AND user_id = ?",
+                (acc_id, user_id),
+            ).fetchone()
+            return dict(row)
+
+    # ── Transactions ─────────────────────────────────────────────────────────
+
+    def list_all_transactions(self, user_id: str, include_deleted: bool = False) -> List[Dict[str, Any]]:
+        where_deleted = "" if include_deleted else "AND is_deleted = 0"
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT * FROM piggy_transactions
+                WHERE user_id = ? {where_deleted}
+                ORDER BY transaction_date DESC, created_at DESC
+                """,
+                (user_id,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def query_transactions(
+        self,
+        user_id: str,
+        q: Optional[str] = None,
+        tx_type: Optional[str] = None,
+        category: Optional[str] = None,
+        category_id: Optional[str] = None,
+        subcategory: Optional[str] = None,
+        payment_method: Optional[str] = None,
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
+        sort_by: str = "newest",
+        limit: int = 50,
+        offset: int = 0,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["t.user_id = ?", "t.is_deleted = 0"]
+        params: List[Any] = [user_id]
+        if q and q.strip():
+            like = f"%{q.strip()}%"
+            clauses.append(
+                "(t.title LIKE ? OR COALESCE(t.notes, '') LIKE ? OR t.category LIKE ? OR COALESCE(t.subcategory, '') LIKE ?)"
+            )
+            params.extend([like, like, like, like])
+        if tx_type:
+            clauses.append("t.transaction_type = ?")
+            params.append(tx_type)
+        if category:
+            clauses.append("t.category = ?")
+            params.append(category)
+        if category_id:
+            clauses.append("t.category_id = ?")
+            params.append(category_id)
+        if subcategory:
+            clauses.append("t.subcategory = ?")
+            params.append(subcategory)
+        if payment_method:
+            clauses.append("t.payment_method = ?")
+            params.append(payment_method)
+        if start_date:
+            clauses.append("t.transaction_date >= ?")
+            params.append(start_date)
+        if end_date:
+            clauses.append("t.transaction_date <= ?")
+            params.append(end_date)
+
+        order_clause = {
+            "newest": "t.transaction_date DESC, t.created_at DESC",
+            "oldest": "t.transaction_date ASC, t.created_at ASC",
+            "highest_amount": "CAST(t.amount AS REAL) DESC, t.transaction_date DESC",
+            "lowest_amount": "CAST(t.amount AS REAL) ASC, t.transaction_date DESC",
+        }.get(sort_by, "t.transaction_date DESC, t.created_at DESC")
+
+        sql = (
+            "SELECT t.*, "
+            "(SELECT COUNT(*) FROM piggy_transaction_attachments a WHERE a.transaction_id = t.id AND a.user_id = t.user_id) AS attachment_count "
+            "FROM piggy_transactions t WHERE "
+            + " AND ".join(clauses)
+            + f" ORDER BY {order_clause} LIMIT ? OFFSET ?"
+        )
+        params.extend([limit, offset])
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_transaction(self, user_id: str, tx_id: str) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_transactions WHERE id = ? AND user_id = ? AND is_deleted = 0",
+                (tx_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_transaction(self, user_id: str, data: Dict[str, Any]) -> Dict[str, Any]:
+        now = _now_iso()
+        tx_id = f"tx_{uuid.uuid4().hex[:12]}"
+        amt = format_decimal_str(to_decimal(data["amount"]))
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_transactions (
+                    id, user_id, account_id, target_account_id, title,
+                    amount, currency, decimal_places, transaction_type,
+                    category, category_id, subcategory_id, subcategory,
+                    payment_method, transaction_date, transaction_time, notes,
+                    is_simulated, is_reversed, is_deleted, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
+                """,
+                (
+                    tx_id,
+                    user_id,
+                    data.get("account_id"),
+                    data.get("target_account_id"),
+                    data["title"].strip(),
+                    amt,
+                    data.get("currency", "INR"),
+                    int(data.get("decimal_places", 2)),
+                    data["transaction_type"],
+                    data["category"].strip(),
+                    data.get("category_id"),
+                    data.get("subcategory_id"),
+                    data.get("subcategory"),
+                    data.get("payment_method"),
+                    data["transaction_date"],
+                    data.get("transaction_time"),
+                    data.get("notes"),
+                    1 if data.get("is_simulated") else 0,
+                    now,
+                    now,
+                ),
+            )
+            row = conn.execute(
+                "SELECT *, 0 AS attachment_count FROM piggy_transactions WHERE id = ? AND user_id = ?",
+                (tx_id, user_id),
+            ).fetchone()
+            return dict(row)
+
+    def update_transaction(
+        self, user_id: str, tx_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        existing = self.get_transaction(user_id, tx_id)
+        if not existing:
+            return None
+
+        allowed = {
+            "title",
+            "amount",
+            "transaction_type",
+            "category",
+            "category_id",
+            "subcategory_id",
+            "subcategory",
+            "payment_method",
+            "transaction_date",
+            "transaction_time",
+            "account_id",
+            "target_account_id",
+            "notes",
+            "is_reversed",
+        }
+        fields: List[str] = []
+        values: List[Any] = []
+        for k, v in updates.items():
+            if k not in allowed or v is None:
+                continue
+            if k == "amount":
+                v = format_decimal_str(to_decimal(v))
+            elif k == "is_reversed":
+                v = 1 if v else 0
+            elif isinstance(v, str):
+                v = v.strip()
+            fields.append(f"{k} = ?")
+            values.append(v)
+
+        if not fields:
+            return existing
+
+        fields.append("updated_at = ?")
+        values.append(_now_iso())
+        values.extend([tx_id, user_id])
+
+        with self._get_connection() as conn:
+            conn.execute(
+                f"UPDATE piggy_transactions SET {', '.join(fields)} WHERE id = ? AND user_id = ?",
+                tuple(values),
+            )
+            row = conn.execute(
+                "SELECT * FROM piggy_transactions WHERE id = ? AND user_id = ?",
+                (tx_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def soft_delete_transaction(self, user_id: str, tx_id: str) -> bool:
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                """
+                UPDATE piggy_transactions
+                SET is_deleted = 1, updated_at = ?
+                WHERE id = ? AND user_id = ? AND is_deleted = 0
+                """,
+                (_now_iso(), tx_id, user_id),
+            )
+            return cur.rowcount > 0
+
+    # ── Savings Jars ─────────────────────────────────────────────────────────
+
+    def list_savings_jars(self, user_id: str) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_savings_jars
+                WHERE user_id = ?
+                ORDER BY CASE status WHEN 'ACTIVE' THEN 0 WHEN 'PAUSED' THEN 1 ELSE 2 END, created_at DESC
+                """,
+                (user_id,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def create_savings_jar(self, user_id: str, data: Dict[str, Any]) -> Dict[str, Any]:
+        now = _now_iso()
+        jar_id = f"jar_{uuid.uuid4().hex[:12]}"
+        target = format_decimal_str(to_decimal(data["target_amount"]))
+        saved = format_decimal_str(to_decimal(data.get("saved_amount", "0.00")))
+        status = "COMPLETED" if to_decimal(saved) >= to_decimal(target) and to_decimal(target) > 0 else "ACTIVE"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_savings_jars (
+                    id, user_id, name, target_amount, saved_amount, currency,
+                    decimal_places, target_date, color_hex, icon_name, status,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    jar_id,
+                    user_id,
+                    data["name"].strip(),
+                    target,
+                    saved,
+                    data.get("currency", "INR"),
+                    int(data.get("decimal_places", 2)),
+                    data.get("target_date"),
+                    data.get("color_hex"),
+                    data.get("icon_name"),
+                    status,
+                    now,
+                    now,
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM piggy_savings_jars WHERE id = ? AND user_id = ?",
+                (jar_id, user_id),
+            ).fetchone()
+            return dict(row)
+
+    def get_savings_jar(self, user_id: str, jar_id: str) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_savings_jars WHERE id = ? AND user_id = ?",
+                (jar_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def update_savings_jar(
+        self, user_id: str, jar_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        existing = self.get_savings_jar(user_id, jar_id)
+        if not existing:
+            return None
+
+        allowed = {"name", "target_amount", "saved_amount", "target_date", "status"}
+        fields: List[str] = []
+        values: List[Any] = []
+        for k, v in updates.items():
+            if k not in allowed or v is None:
+                continue
+            if k in ("target_amount", "saved_amount"):
+                v = format_decimal_str(to_decimal(v))
+            elif isinstance(v, str):
+                v = v.strip()
+            fields.append(f"{k} = ?")
+            values.append(v)
+
+        if not fields:
+            return existing
+
+        fields.append("updated_at = ?")
+        values.append(_now_iso())
+        values.extend([jar_id, user_id])
+
+        with self._get_connection() as conn:
+            conn.execute(
+                f"UPDATE piggy_savings_jars SET {', '.join(fields)} WHERE id = ? AND user_id = ?",
+                tuple(values),
+            )
+            row = conn.execute(
+                "SELECT * FROM piggy_savings_jars WHERE id = ? AND user_id = ?",
+                (jar_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def delete_savings_jar(self, user_id: str, jar_id: str) -> bool:
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                "DELETE FROM piggy_savings_jars WHERE id = ? AND user_id = ?",
+                (jar_id, user_id),
+            )
+            return cur.rowcount > 0
+
+    # ── Budgets ──────────────────────────────────────────────────────────────
+
+    def list_budgets(self, user_id: str, period_month: Optional[str] = None) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            if period_month:
+                rows = conn.execute(
+                    "SELECT * FROM piggy_budgets WHERE user_id = ? AND period_month = ? ORDER BY category ASC",
+                    (user_id, period_month),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM piggy_budgets WHERE user_id = ? ORDER BY period_month DESC, category ASC",
+                    (user_id,),
+                ).fetchall()
+            return [dict(r) for r in rows]
+
+    def upsert_budget(self, user_id: str, data: Dict[str, Any]) -> Dict[str, Any]:
+        now = _now_iso()
+        period_month = data["period_month"]
+        category = data.get("category", "OVERALL").strip()
+        amount = format_decimal_str(to_decimal(data["budget_amount"]))
+        threshold = int(data.get("warning_threshold_pct", 80))
+
+        with self._get_connection() as conn:
+            existing = conn.execute(
+                "SELECT id FROM piggy_budgets WHERE user_id = ? AND period_month = ? AND category = ?",
+                (user_id, period_month, category),
+            ).fetchone()
+            if existing:
+                budget_id = existing["id"]
+                conn.execute(
+                    """
+                    UPDATE piggy_budgets
+                    SET budget_amount = ?, warning_threshold_pct = ?, updated_at = ?
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (amount, threshold, now, budget_id, user_id),
+                )
+            else:
+                budget_id = f"bud_{uuid.uuid4().hex[:12]}"
+                conn.execute(
+                    """
+                    INSERT INTO piggy_budgets (
+                        id, user_id, period_month, category, budget_amount,
+                        currency, decimal_places, warning_threshold_pct,
+                        created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        budget_id,
+                        user_id,
+                        period_month,
+                        category,
+                        amount,
+                        data.get("currency", "INR"),
+                        int(data.get("decimal_places", 2)),
+                        threshold,
+                        now,
+                        now,
+                    ),
+                )
+            row = conn.execute(
+                "SELECT * FROM piggy_budgets WHERE id = ? AND user_id = ?",
+                (budget_id, user_id),
+            ).fetchone()
+            return dict(row)
+
+    # ── Bills ────────────────────────────────────────────────────────────────
+
+    def list_bills(self, user_id: str) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM piggy_bills WHERE user_id = ? ORDER BY due_date ASC, created_at DESC",
+                (user_id,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def create_bill(self, user_id: str, data: Dict[str, Any]) -> Dict[str, Any]:
+        now = _now_iso()
+        bill_id = f"bill_{uuid.uuid4().hex[:12]}"
+        amount = format_decimal_str(to_decimal(data["amount"]))
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_bills (
+                    id, user_id, name, amount, currency, decimal_places,
+                    due_date, status, category, notes, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    bill_id,
+                    user_id,
+                    data["name"].strip(),
+                    amount,
+                    data.get("currency", "INR"),
+                    int(data.get("decimal_places", 2)),
+                    data["due_date"],
+                    data.get("status", "SCHEDULED"),
+                    data.get("category"),
+                    data.get("notes"),
+                    now,
+                    now,
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM piggy_bills WHERE id = ? AND user_id = ?",
+                (bill_id, user_id),
+            ).fetchone()
+            return dict(row)
+
+    def update_bill(
+        self, user_id: str, bill_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            existing = conn.execute(
+                "SELECT * FROM piggy_bills WHERE id = ? AND user_id = ?",
+                (bill_id, user_id),
+            ).fetchone()
+            if not existing:
+                return None
+
+            allowed = {"name", "amount", "due_date", "status", "category", "notes"}
+            fields: List[str] = []
+            values: List[Any] = []
+            for k, v in updates.items():
+                if k not in allowed or v is None:
+                    continue
+                if k == "amount":
+                    v = format_decimal_str(to_decimal(v))
+                elif isinstance(v, str):
+                    v = v.strip()
+                fields.append(f"{k} = ?")
+                values.append(v)
+
+            if not fields:
+                return dict(existing)
+
+            fields.append("updated_at = ?")
+            values.append(_now_iso())
+            values.extend([bill_id, user_id])
+            conn.execute(
+                f"UPDATE piggy_bills SET {', '.join(fields)} WHERE id = ? AND user_id = ?",
+                tuple(values),
+            )
+            row = conn.execute(
+                "SELECT * FROM piggy_bills WHERE id = ? AND user_id = ?",
+                (bill_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+
+    # ── Categories & Subcategories ───────────────────────────────────────────
+
+    def list_categories(
+        self, user_id: str, tx_type: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            if tx_type:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM piggy_categories
+                    WHERE user_id IN ('__BUILTIN__', ?) AND transaction_type = ?
+                    ORDER BY is_builtin DESC, name ASC
+                    """,
+                    (user_id, tx_type),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM piggy_categories
+                    WHERE user_id IN ('__BUILTIN__', ?)
+                    ORDER BY transaction_type ASC, is_builtin DESC, name ASC
+                    """,
+                    (user_id,),
+                ).fetchall()
+            cats = [dict(r) for r in rows]
+            sub_rows = conn.execute(
+                """
+                SELECT * FROM piggy_subcategories
+                WHERE user_id IN ('__BUILTIN__', ?)
+                ORDER BY name ASC
+                """,
+                (user_id,),
+            ).fetchall()
+            subs_by_cat: Dict[str, List[Dict[str, Any]]] = {}
+            for sr in sub_rows:
+                d = dict(sr)
+                subs_by_cat.setdefault(d["category_id"], []).append(d)
+            for c in cats:
+                c["subcategories"] = subs_by_cat.get(c["id"], [])
+            return cats
+
+    def get_category(self, user_id: str, category_id: str) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                """
+                SELECT * FROM piggy_categories
+                WHERE id = ? AND user_id IN ('__BUILTIN__', ?)
+                """,
+                (category_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_category(self, user_id: str, data: Dict[str, Any]) -> Dict[str, Any]:
+        now = _now_iso()
+        cat_id = f"cat_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_categories (
+                    id, user_id, name, transaction_type, icon_name, color_hex,
+                    is_builtin, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
+                """,
+                (
+                    cat_id,
+                    user_id,
+                    data["name"].strip(),
+                    data["transaction_type"],
+                    data.get("icon_name", "category"),
+                    data.get("color_hex", "#F4A6B7"),
+                    now,
+                    now,
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM piggy_categories WHERE id = ?", (cat_id,)
+            ).fetchone()
+            res = dict(row)
+            res["subcategories"] = []
+            return res
+
+    def update_category(
+        self, user_id: str, category_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            existing = conn.execute(
+                "SELECT * FROM piggy_categories WHERE id = ? AND user_id = ? AND is_builtin = 0",
+                (category_id, user_id),
+            ).fetchone()
+            if not existing:
+                return None
+            allowed = {"name", "icon_name", "color_hex"}
+            fields: List[str] = []
+            values: List[Any] = []
+            for k, v in updates.items():
+                if k in allowed and v is not None:
+                    fields.append(f"{k} = ?")
+                    values.append(v.strip() if isinstance(v, str) else v)
+            if fields:
+                fields.append("updated_at = ?")
+                values.append(_now_iso())
+                values.extend([category_id, user_id])
+                conn.execute(
+                    f"UPDATE piggy_categories SET {', '.join(fields)} WHERE id = ? AND user_id = ?",
+                    tuple(values),
+                )
+            row = conn.execute(
+                "SELECT * FROM piggy_categories WHERE id = ?", (category_id,)
+            ).fetchone()
+            res = dict(row)
+            sub_rows = conn.execute(
+                "SELECT * FROM piggy_subcategories WHERE category_id = ? AND user_id IN ('__BUILTIN__', ?)",
+                (category_id, user_id),
+            ).fetchall()
+            res["subcategories"] = [dict(s) for s in sub_rows]
+            return res
+
+    def delete_category(self, user_id: str, category_id: str) -> str:
+        """Delete a custom category without orphaning existing transactions.
+
+        Returns 'DELETED', 'BUILTIN', or 'NOT_FOUND'.
+        """
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_categories WHERE id = ? AND user_id IN ('__BUILTIN__', ?)",
+                (category_id, user_id),
+            ).fetchone()
+            if not row:
+                return "NOT_FOUND"
+            if int(row["is_builtin"]) != 0:
+                return "BUILTIN"
+            # Preserve transaction category text; clear category_id reference
+            conn.execute(
+                "UPDATE piggy_transactions SET category_id = NULL WHERE category_id = ? AND user_id = ?",
+                (category_id, user_id),
+            )
+            conn.execute(
+                "DELETE FROM piggy_subcategories WHERE category_id = ? AND user_id = ?",
+                (category_id, user_id),
+            )
+            conn.execute(
+                "DELETE FROM piggy_categories WHERE id = ? AND user_id = ?",
+                (category_id, user_id),
+            )
+            return "DELETED"
+
+    def create_subcategory(
+        self, user_id: str, category_id: str, name: str
+    ) -> Optional[Dict[str, Any]]:
+        cat = self.get_category(user_id, category_id)
+        if not cat:
+            return None
+        sub_id = f"sub_{uuid.uuid4().hex[:12]}"
+        now = _now_iso()
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_subcategories (id, category_id, user_id, name, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (sub_id, category_id, user_id, name.strip(), now),
+            )
+            row = conn.execute(
+                "SELECT * FROM piggy_subcategories WHERE id = ?", (sub_id,)
+            ).fetchone()
+            return dict(row)
+
+    def update_subcategory(
+        self, user_id: str, sub_id: str, name: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            existing = conn.execute(
+                "SELECT * FROM piggy_subcategories WHERE id = ? AND user_id = ?",
+                (sub_id, user_id),
+            ).fetchone()
+            if not existing:
+                return None
+            conn.execute(
+                "UPDATE piggy_subcategories SET name = ? WHERE id = ? AND user_id = ?",
+                (name.strip(), sub_id, user_id),
+            )
+            row = conn.execute(
+                "SELECT * FROM piggy_subcategories WHERE id = ?", (sub_id,)
+            ).fetchone()
+            return dict(row) if row else None
+
+    def delete_subcategory(self, user_id: str, sub_id: str) -> bool:
+        with self._get_connection() as conn:
+            existing = conn.execute(
+                "SELECT id FROM piggy_subcategories WHERE id = ? AND user_id = ?",
+                (sub_id, user_id),
+            ).fetchone()
+            if not existing:
+                return False
+            conn.execute(
+                "UPDATE piggy_transactions SET subcategory_id = NULL WHERE subcategory_id = ? AND user_id = ?",
+                (sub_id, user_id),
+            )
+            conn.execute(
+                "DELETE FROM piggy_subcategories WHERE id = ? AND user_id = ?",
+                (sub_id, user_id),
+            )
+            return True
+
+    # ── Attachments ──────────────────────────────────────────────────────────
+
+    def create_attachment(
+        self,
+        user_id: str,
+        tx_id: str,
+        storage_key: str,
+        filename: str,
+        content_type: str,
+        size_bytes: int,
+    ) -> Dict[str, Any]:
+        att_id = f"att_{uuid.uuid4().hex[:12]}"
+        now = _now_iso()
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_transaction_attachments (
+                    id, transaction_id, user_id, storage_key, filename,
+                    content_type, size_bytes, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (att_id, tx_id, user_id, storage_key, filename, content_type, size_bytes, now),
+            )
+            row = conn.execute(
+                "SELECT * FROM piggy_transaction_attachments WHERE id = ?", (att_id,)
+            ).fetchone()
+            return dict(row)
+
+    def list_attachments(self, user_id: str, tx_id: str) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_transaction_attachments
+                WHERE transaction_id = ? AND user_id = ?
+                ORDER BY created_at DESC
+                """,
+                (tx_id, user_id),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_attachment(self, user_id: str, att_id: str) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_transaction_attachments WHERE id = ? AND user_id = ?",
+                (att_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def delete_attachment(self, user_id: str, att_id: str) -> Optional[Dict[str, Any]]:
+        existing = self.get_attachment(user_id, att_id)
+        if not existing:
+            return None
+        with self._get_connection() as conn:
+            conn.execute(
+                "DELETE FROM piggy_transaction_attachments WHERE id = ? AND user_id = ?",
+                (att_id, user_id),
+            )
+        return existing

@@ -1,0 +1,2 @@
+"""Piggy API schemas."""
+

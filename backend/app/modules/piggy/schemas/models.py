@@ -1,0 +1,360 @@
+from enum import Enum
+from typing import Dict, List, Optional
+from pydantic import BaseModel, Field
+
+
+class TransactionType(str, Enum):
+    INCOME = "INCOME"
+    EXPENSE = "EXPENSE"
+    SAVINGS_ALLOCATION = "SAVINGS_ALLOCATION"
+    INTERNAL_TRANSFER = "INTERNAL_TRANSFER"
+
+
+class AccountType(str, Enum):
+    CHECKING = "CHECKING"
+    SAVINGS = "SAVINGS"
+    WALLET = "WALLET"
+    EMERGENCY_FUND = "EMERGENCY_FUND"
+    CASH = "CASH"
+
+
+class ReportingPeriod(str, Enum):
+    THIS_MONTH = "this_month"
+    LAST_MONTH = "last_month"
+    LAST_3_MONTHS = "last_3_months"
+    LAST_6_MONTHS = "last_6_months"
+    THIS_YEAR = "this_year"
+
+
+class BillStatus(str, Enum):
+    SCHEDULED = "SCHEDULED"
+    CONFIRMED = "CONFIRMED"
+    PAID = "PAID"
+    CANCELLED = "CANCELLED"
+
+
+class AccountCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=100)
+    account_type: AccountType = AccountType.CHECKING
+    opening_balance: str = Field(default="0.00")
+    currency: str = Field(default="INR", min_length=3, max_length=3)
+    decimal_places: int = Field(default=2, ge=0, le=4)
+    is_emergency_fund: bool = False
+
+
+class AccountResponse(BaseModel):
+    id: str
+    user_id: str
+    name: str
+    account_type: AccountType
+    opening_balance: str
+    currency: str
+    decimal_places: int
+    is_emergency_fund: bool
+    is_active: bool
+    created_at: str
+    updated_at: str
+
+
+class TransactionSortBy(str, Enum):
+    NEWEST = "newest"
+    OLDEST = "oldest"
+    HIGHEST_AMOUNT = "highest_amount"
+    LOWEST_AMOUNT = "lowest_amount"
+
+
+class TransactionCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=160)
+    amount: str = Field(..., min_length=1)
+    currency: str = Field(default="INR", min_length=3, max_length=3)
+    decimal_places: int = Field(default=2, ge=0, le=4)
+    transaction_type: TransactionType
+    category: str = Field(..., min_length=1, max_length=80)
+    category_id: Optional[str] = None
+    subcategory_id: Optional[str] = None
+    subcategory: Optional[str] = Field(default=None, max_length=80)
+    payment_method: Optional[str] = Field(default=None, max_length=60)
+    transaction_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    transaction_time: Optional[str] = Field(default=None, max_length=20)
+    account_id: Optional[str] = None
+    target_account_id: Optional[str] = None
+    notes: Optional[str] = Field(default=None, max_length=500)
+    is_simulated: bool = False
+
+
+class TransactionUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    amount: Optional[str] = None
+    transaction_type: Optional[TransactionType] = None
+    category: Optional[str] = Field(default=None, min_length=1, max_length=80)
+    category_id: Optional[str] = None
+    subcategory_id: Optional[str] = None
+    subcategory: Optional[str] = Field(default=None, max_length=80)
+    payment_method: Optional[str] = Field(default=None, max_length=60)
+    transaction_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    transaction_time: Optional[str] = Field(default=None, max_length=20)
+    account_id: Optional[str] = None
+    target_account_id: Optional[str] = None
+    notes: Optional[str] = Field(default=None, max_length=500)
+    is_reversed: Optional[bool] = None
+
+
+class TransactionResponse(BaseModel):
+    id: str
+    user_id: str
+    account_id: Optional[str] = None
+    target_account_id: Optional[str] = None
+    title: str
+    amount: str
+    currency: str
+    decimal_places: int
+    transaction_type: TransactionType
+    category: str
+    category_id: Optional[str] = None
+    subcategory_id: Optional[str] = None
+    subcategory: Optional[str] = None
+    payment_method: Optional[str] = None
+    transaction_date: str
+    transaction_time: Optional[str] = None
+    notes: Optional[str] = None
+    attachment_count: int = 0
+    is_simulated: bool
+    is_reversed: bool
+    is_deleted: bool
+    created_at: str
+    updated_at: str
+
+
+class SubcategoryCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+
+
+class SubcategoryResponse(BaseModel):
+    id: str
+    category_id: str
+    user_id: str
+    name: str
+    created_at: str
+
+
+class CategoryCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    transaction_type: TransactionType
+    icon_name: str = Field(default="category", max_length=60)
+    color_hex: str = Field(default="#F4A6B7", max_length=16)
+
+
+class CategoryUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=80)
+    icon_name: Optional[str] = Field(default=None, max_length=60)
+    color_hex: Optional[str] = Field(default=None, max_length=16)
+
+
+class CategoryResponse(BaseModel):
+    id: str
+    user_id: str
+    name: str
+    transaction_type: TransactionType
+    icon_name: str
+    color_hex: str
+    is_builtin: bool
+    subcategories: List[SubcategoryResponse] = Field(default_factory=list)
+    created_at: str
+    updated_at: str
+
+
+class AttachmentResponse(BaseModel):
+    id: str
+    transaction_id: str
+    user_id: str
+    filename: str
+    content_type: str
+    size_bytes: int
+    created_at: str
+
+
+class SavingsJarCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=100)
+    target_amount: str = Field(..., min_length=1)
+    saved_amount: str = Field(default="0.00")
+    currency: str = Field(default="INR", min_length=3, max_length=3)
+    decimal_places: int = Field(default=2, ge=0, le=4)
+    target_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    color_hex: Optional[str] = None
+    icon_name: Optional[str] = None
+
+
+class SavingsJarUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    target_amount: Optional[str] = None
+    saved_amount: Optional[str] = None
+    add_amount: Optional[str] = None
+    target_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    status: Optional[str] = Field(default=None, pattern=r"^(ACTIVE|COMPLETED|PAUSED)$")
+
+
+class SavingsJarResponse(BaseModel):
+    id: str
+    user_id: str
+    name: str
+    target_amount: str
+    saved_amount: str
+    currency: str
+    decimal_places: int
+    progress_pct: str
+    estimated_completion_date: Optional[str] = None
+    target_date: Optional[str] = None
+    color_hex: Optional[str] = None
+    icon_name: Optional[str] = None
+    status: str
+    created_at: str
+    updated_at: str
+
+
+class BudgetUpsert(BaseModel):
+    period_month: str = Field(..., pattern=r"^\d{4}-\d{2}$")
+    category: str = Field(default="OVERALL", min_length=1, max_length=80)
+    budget_amount: str = Field(..., min_length=1)
+    currency: str = Field(default="INR", min_length=3, max_length=3)
+    decimal_places: int = Field(default=2, ge=0, le=4)
+    warning_threshold_pct: int = Field(default=80, ge=1, le=100)
+
+
+class BudgetRecordResponse(BaseModel):
+    id: str
+    user_id: str
+    period_month: str
+    category: str
+    budget_amount: str
+    currency: str
+    decimal_places: int
+    warning_threshold_pct: int
+    created_at: str
+    updated_at: str
+
+
+class BillCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    amount: str = Field(..., min_length=1)
+    currency: str = Field(default="INR", min_length=3, max_length=3)
+    decimal_places: int = Field(default=2, ge=0, le=4)
+    due_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    status: BillStatus = BillStatus.SCHEDULED
+    category: Optional[str] = Field(default=None, max_length=80)
+    notes: Optional[str] = Field(default=None, max_length=300)
+
+
+class BillUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    amount: Optional[str] = None
+    due_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    status: Optional[BillStatus] = None
+    category: Optional[str] = Field(default=None, max_length=80)
+    notes: Optional[str] = Field(default=None, max_length=300)
+
+
+class BillResponse(BaseModel):
+    id: str
+    user_id: str
+    name: str
+    amount: str
+    currency: str
+    decimal_places: int
+    due_date: str
+    status: BillStatus
+    effective_status: str
+    days_until_due: int
+    category: Optional[str] = None
+    notes: Optional[str] = None
+    created_at: str
+    updated_at: str
+
+
+class PeriodInfo(BaseModel):
+    key: ReportingPeriod
+    label: str
+    start_date: str
+    end_date: str
+
+
+class BalanceSummary(BaseModel):
+    available_balance: str
+    emergency_fund_balance: str
+    total_income_all_time: str
+    total_expense_all_time: str
+    opening_balance_total: str
+    currency: str = "INR"
+    decimal_places: int = 2
+
+
+class PeriodFinancialSummary(BaseModel):
+    income: str
+    expenses: str
+    net_savings: str
+    savings_rate: str
+    previous_period_income: str
+    previous_period_expenses: str
+    currency: str = "INR"
+    decimal_places: int = 2
+
+
+class MonthlyChartPoint(BaseModel):
+    month_key: str
+    label: str
+    income: str
+    expenses: str
+    net_savings: str
+
+
+class SavingsGoalsOverview(BaseModel):
+    active_count: int
+    total_saved: str
+    total_target: str
+    overall_progress_pct: str
+    jars: List[SavingsJarResponse]
+
+
+class BudgetCategoryHighlight(BaseModel):
+    category: str
+    budget_amount: Optional[str] = None
+    actual_spending: str
+    utilization_pct: Optional[str] = None
+    status: str  # NORMAL | WARNING | EXCEEDED | UNBUDGETED
+
+
+class BudgetOverview(BaseModel):
+    has_budget: bool
+    period_month: str
+    overall_budget: str
+    actual_spending: str
+    remaining_amount: str
+    utilization_pct: str
+    warning_state: str  # NORMAL | WARNING | EXCEEDED | UNSET
+    category_highlights: List[BudgetCategoryHighlight]
+
+
+class FinancialInsight(BaseModel):
+    id: str
+    title: str
+    description: str
+    severity: str  # INFO | POSITIVE | WARNING
+    category: str  # SAVINGS | BUDGET | SPENDING | CASHFLOW
+
+
+class DashboardResponse(BaseModel):
+    currency: str = "INR"
+    locale: str = "en-IN"
+    decimal_places: int = 2
+    reference_date: str
+    period: PeriodInfo
+    balance: BalanceSummary
+    summaries: PeriodFinancialSummary
+    chart_series: List[MonthlyChartPoint]
+    savings_goals: SavingsGoalsOverview
+    budget: BudgetOverview
+    upcoming_bills: List[BillResponse]
+    recent_transactions: List[TransactionResponse]
+    insights: List[FinancialInsight]
+    notifications_unread_count: int = 0
+    category_breakdown: Dict[str, str] = Field(default_factory=dict)
+

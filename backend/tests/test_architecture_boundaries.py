@@ -68,6 +68,15 @@ TABLE_OWNERS: Dict[str, str] = {
     "weather_cache": "wardrobe",
     "wardrobe_style_preferences": "wardrobe",
     "wishlist_items": "wardrobe",
+    # Piggy
+    "piggy_accounts": "piggy",
+    "piggy_transactions": "piggy",
+    "piggy_savings_jars": "piggy",
+    "piggy_budgets": "piggy",
+    "piggy_bills": "piggy",
+    "piggy_categories": "piggy",
+    "piggy_subcategories": "piggy",
+    "piggy_transaction_attachments": "piggy",
 }
 
 # Zero API-to-API imports allowed

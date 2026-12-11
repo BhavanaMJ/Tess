@@ -1,0 +1,2 @@
+"""Piggy domain layer."""
+

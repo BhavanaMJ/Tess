@@ -1,0 +1,338 @@
+import 'dart:convert';
+import 'dart:typed_data';
+import 'package:http/http.dart' as http;
+import '../../../../core/auth/auth_service.dart';
+import '../../../../core/network/api_client.dart';
+import '../models/dashboard_models.dart';
+
+/// Backend API service for Piggy Financial Dashboard.
+/// Communicates exclusively with `/api/v1/piggy/*` using TESS's reusable ApiClient.
+class PiggyApiService {
+  final ApiClient _apiClient;
+  final String _prefix;
+
+  PiggyApiService({
+    ApiClient? apiClient,
+    String prefix = '/api/v1/piggy',
+  })  : _apiClient = apiClient ?? ApiClient(),
+        _prefix = prefix;
+
+  Future<PiggyDashboardData> fetchDashboard({
+    ReportingPeriod period = ReportingPeriod.thisMonth,
+  }) async {
+    final resp = await _apiClient.get(
+      '$_prefix/dashboard',
+      queryParams: {'period': period.apiValue},
+    );
+    return PiggyDashboardData.fromJson(resp as Map<String, dynamic>);
+  }
+
+  Future<List<TransactionModel>> listTransactions({
+    String? q,
+    String? transactionType,
+    String? category,
+    String? categoryId,
+    String? subcategory,
+    String? paymentMethod,
+    String? startDate,
+    String? endDate,
+    String sortBy = 'newest',
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    final params = <String, String>{
+      'limit': limit.toString(),
+      'offset': offset.toString(),
+      'sort_by': sortBy,
+    };
+    if (q != null && q.trim().isNotEmpty) params['q'] = q.trim();
+    if (transactionType != null && transactionType.isNotEmpty) {
+      params['transaction_type'] = transactionType;
+    }
+    if (category != null && category.isNotEmpty) params['category'] = category;
+    if (categoryId != null && categoryId.isNotEmpty) params['category_id'] = categoryId;
+    if (subcategory != null && subcategory.isNotEmpty) params['subcategory'] = subcategory;
+    if (paymentMethod != null && paymentMethod.isNotEmpty) {
+      params['payment_method'] = paymentMethod;
+    }
+    if (startDate != null && startDate.isNotEmpty) params['start_date'] = startDate;
+    if (endDate != null && endDate.isNotEmpty) params['end_date'] = endDate;
+
+    final resp = await _apiClient.get('$_prefix/transactions', queryParams: params);
+    final list = resp as List<dynamic>;
+    return list
+        .map((e) => TransactionModel.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<String> exportTransactionsCsv({
+    String? q,
+    String? transactionType,
+    String? category,
+    String? paymentMethod,
+    String? startDate,
+    String? endDate,
+    String sortBy = 'newest',
+  }) async {
+    final params = <String, String>{'sort_by': sortBy};
+    if (q != null && q.trim().isNotEmpty) params['q'] = q.trim();
+    if (transactionType != null && transactionType.isNotEmpty) {
+      params['transaction_type'] = transactionType;
+    }
+    if (category != null && category.isNotEmpty) params['category'] = category;
+    if (paymentMethod != null && paymentMethod.isNotEmpty) {
+      params['payment_method'] = paymentMethod;
+    }
+    if (startDate != null && startDate.isNotEmpty) params['start_date'] = startDate;
+    if (endDate != null && endDate.isNotEmpty) params['end_date'] = endDate;
+
+    final uri = Uri.parse('${_apiClient.config.apiBaseUrl}$_prefix/transactions/export')
+        .replace(queryParameters: params);
+    final token = await AuthService().getAccessToken();
+    final headers = <String, String>{
+      if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+    };
+    final resp = await http.get(uri, headers: headers);
+    if (resp.statusCode >= 200 && resp.statusCode < 300) {
+      return utf8.decode(resp.bodyBytes);
+    }
+    throw ApiException(statusCode: resp.statusCode, message: 'CSV export failed');
+  }
+
+  Future<TransactionModel> createTransaction({
+    required String title,
+    required String amount,
+    required String transactionType,
+    required String category,
+    required String transactionDate,
+    String? categoryId,
+    String? subcategoryId,
+    String? subcategory,
+    String? transactionTime,
+    String? paymentMethod,
+    String? notes,
+  }) async {
+    final resp = await _apiClient.post(
+      '$_prefix/transactions',
+      body: {
+        'title': title,
+        'amount': amount,
+        'currency': 'INR',
+        'decimal_places': 2,
+        'transaction_type': transactionType,
+        'category': category,
+        if (categoryId != null) 'category_id': categoryId,
+        if (subcategoryId != null) 'subcategory_id': subcategoryId,
+        if (subcategory != null) 'subcategory': subcategory,
+        'transaction_date': transactionDate,
+        if (transactionTime != null) 'transaction_time': transactionTime,
+        'payment_method': paymentMethod,
+        'notes': notes,
+      },
+    );
+    return TransactionModel.fromJson(resp as Map<String, dynamic>);
+  }
+
+  Future<TransactionModel> updateTransaction(
+    String id, {
+    String? title,
+    String? amount,
+    String? transactionType,
+    String? category,
+    String? categoryId,
+    String? subcategoryId,
+    String? subcategory,
+    String? paymentMethod,
+    String? transactionDate,
+    String? transactionTime,
+    String? notes,
+  }) async {
+    final body = <String, dynamic>{};
+    if (title != null) body['title'] = title;
+    if (amount != null) body['amount'] = amount;
+    if (transactionType != null) body['transaction_type'] = transactionType;
+    if (category != null) body['category'] = category;
+    if (categoryId != null) body['category_id'] = categoryId;
+    if (subcategoryId != null) body['subcategory_id'] = subcategoryId;
+    if (subcategory != null) body['subcategory'] = subcategory;
+    if (paymentMethod != null) body['payment_method'] = paymentMethod;
+    if (transactionDate != null) body['transaction_date'] = transactionDate;
+    if (transactionTime != null) body['transaction_time'] = transactionTime;
+    if (notes != null) body['notes'] = notes;
+
+    final resp = await _apiClient.patch('$_prefix/transactions/$id', body: body);
+    return TransactionModel.fromJson(resp as Map<String, dynamic>);
+  }
+
+  Future<void> deleteTransaction(String id) async {
+    await _apiClient.delete('$_prefix/transactions/$id');
+  }
+
+  Future<List<SavingsJarModel>> listSavingsJars() async {
+    final resp = await _apiClient.get('$_prefix/savings-jars');
+    final list = resp as List<dynamic>;
+    return list
+        .map((e) => SavingsJarModel.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<SavingsJarModel> createSavingsJar({
+    required String name,
+    required String targetAmount,
+    String savedAmount = '0.00',
+    String? targetDate,
+  }) async {
+    final resp = await _apiClient.post(
+      '$_prefix/savings-jars',
+      body: {
+        'name': name,
+        'target_amount': targetAmount,
+        'saved_amount': savedAmount,
+        'currency': 'INR',
+        'decimal_places': 2,
+        'target_date': targetDate,
+      },
+    );
+    return SavingsJarModel.fromJson(resp as Map<String, dynamic>);
+  }
+
+  Future<SavingsJarModel> updateSavingsJar(
+    String jarId, {
+    String? name,
+    String? targetAmount,
+    String? savedAmount,
+    String? addAmount,
+    String? status,
+  }) async {
+    final body = <String, dynamic>{};
+    if (name != null) body['name'] = name;
+    if (targetAmount != null) body['target_amount'] = targetAmount;
+    if (savedAmount != null) body['saved_amount'] = savedAmount;
+    if (addAmount != null) body['add_amount'] = addAmount;
+    if (status != null) body['status'] = status;
+
+    final resp = await _apiClient.patch('$_prefix/savings-jars/$jarId', body: body);
+    return SavingsJarModel.fromJson(resp as Map<String, dynamic>);
+  }
+
+  Future<void> deleteSavingsJar(String jarId) async {
+    await _apiClient.delete('$_prefix/savings-jars/$jarId');
+  }
+
+  Future<void> upsertBudget({
+    required String periodMonth,
+    String category = 'OVERALL',
+    required String budgetAmount,
+  }) async {
+    await _apiClient.post(
+      '$_prefix/budgets',
+      body: {
+        'period_month': periodMonth,
+        'category': category,
+        'budget_amount': budgetAmount,
+        'currency': 'INR',
+        'decimal_places': 2,
+      },
+    );
+  }
+
+  Future<BillModel> updateBillStatus(String billId, String status) async {
+    final resp = await _apiClient.patch(
+      '$_prefix/bills/$billId',
+      body: {'status': status},
+    );
+    return BillModel.fromJson(resp as Map<String, dynamic>);
+  }
+
+  Future<List<Map<String, dynamic>>> listNotifications() async {
+    final resp = await _apiClient.get('$_prefix/notifications');
+    final map = resp as Map<String, dynamic>;
+    final list = map['notifications'] as List<dynamic>? ?? [];
+    return list.cast<Map<String, dynamic>>();
+  }
+
+  // ── Categories & Attachments ─────────────────────────────────────────────
+
+  Future<List<CategoryModel>> listCategories({String? transactionType}) async {
+    final params = <String, String>{};
+    if (transactionType != null && transactionType.isNotEmpty) {
+      params['transaction_type'] = transactionType;
+    }
+    final resp = await _apiClient.get('$_prefix/categories', queryParams: params);
+    final list = resp as List<dynamic>;
+    return list
+        .map((e) => CategoryModel.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<CategoryModel> createCategory({
+    required String name,
+    required String transactionType,
+    String iconName = 'category',
+    String colorHex = '#F4A6B7',
+  }) async {
+    final resp = await _apiClient.post(
+      '$_prefix/categories',
+      body: {
+        'name': name,
+        'transaction_type': transactionType,
+        'icon_name': iconName,
+        'color_hex': colorHex,
+      },
+    );
+    return CategoryModel.fromJson(resp as Map<String, dynamic>);
+  }
+
+  Future<void> deleteCategory(String categoryId) async {
+    await _apiClient.delete('$_prefix/categories/$categoryId');
+  }
+
+  Future<List<AttachmentModel>> listAttachments(String txId) async {
+    final resp = await _apiClient.get('$_prefix/transactions/$txId/attachments');
+    final list = resp as List<dynamic>;
+    return list
+        .map((e) => AttachmentModel.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<AttachmentModel> uploadAttachmentBytes(
+    String txId, {
+    required String filename,
+    required Uint8List bytes,
+  }) async {
+    final uri = Uri.parse(
+      '${_apiClient.config.apiBaseUrl}$_prefix/transactions/$txId/attachments',
+    );
+    final req = http.MultipartRequest('POST', uri);
+    final token = await AuthService().getAccessToken();
+    if (token != null && token.isNotEmpty) {
+      req.headers['Authorization'] = 'Bearer $token';
+    }
+    req.files.add(http.MultipartFile.fromBytes('file', bytes, filename: filename));
+    final streamed = await req.send();
+    final body = await streamed.stream.bytesToString();
+    if (streamed.statusCode >= 200 && streamed.statusCode < 300) {
+      return AttachmentModel.fromJson(jsonDecode(body) as Map<String, dynamic>);
+    }
+    throw ApiException(statusCode: streamed.statusCode, message: 'Attachment upload failed');
+  }
+
+  Future<void> deleteAttachment(String attId) async {
+    await _apiClient.delete('$_prefix/attachments/$attId');
+  }
+
+  Future<Uint8List> getAttachmentBytes(String attId) async {
+    final uri = Uri.parse(
+      '${_apiClient.config.apiBaseUrl}$_prefix/attachments/$attId/content',
+    );
+    final token = await AuthService().getAccessToken();
+    final headers = <String, String>{
+      if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+    };
+    final resp = await http.get(uri, headers: headers);
+    if (resp.statusCode >= 200 && resp.statusCode < 300) {
+      return resp.bodyBytes;
+    }
+    throw ApiException(statusCode: resp.statusCode, message: 'Could not load attachment');
+  }
+}
