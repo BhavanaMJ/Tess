@@ -1,3 +1,4 @@
+import logging
 from supabase import Client
 import uuid
 from typing import Dict, Any, List, Optional
@@ -9,6 +10,8 @@ from app.services.agent.executor import AgentExecutor
 from app.services.agent.confirmation import ConfirmationService
 from app.services.tools.permissions import ToolPermissions
 from app.platform.events import DomainEvent, event_bus
+
+logger = logging.getLogger(__name__)
 
 class AgentService:
     def __init__(self, supabase: Client, user_id: str):
@@ -172,7 +175,7 @@ class AgentService:
             }).eq("id", plan_id).execute()
             
             # Publish completion event instead of writing directly to productivity_events
-            event_bus.publish(
+            pub_res = event_bus.publish(
                 DomainEvent(
                     event_name="agent.plan.completed",
                     source_module="agent",
@@ -181,6 +184,13 @@ class AgentService:
                 ),
                 context={"supabase": self.supabase},
             )
+            if pub_res.handlers_failed > 0:
+                logger.error(
+                    "[AgentService] Plan %s completion event had %d handler failure(s): %s",
+                    plan_id,
+                    pub_res.handlers_failed,
+                    pub_res.errors,
+                )
             
             return {"status": "success", "results": results}
         except Exception as e:
@@ -192,7 +202,7 @@ class AgentService:
             }).eq("id", plan_id).execute()
 
             # Publish failure event instead of writing directly to productivity_events
-            event_bus.publish(
+            pub_res = event_bus.publish(
                 DomainEvent(
                     event_name="agent.plan.failed",
                     source_module="agent",
@@ -205,5 +215,12 @@ class AgentService:
                 ),
                 context={"supabase": self.supabase},
             )
+            if pub_res.handlers_failed > 0:
+                logger.error(
+                    "[AgentService] Plan %s failure event had %d handler failure(s): %s",
+                    plan_id,
+                    pub_res.handlers_failed,
+                    pub_res.errors,
+                )
 
             raise e
