@@ -228,19 +228,21 @@ class CalendarService:
                 updated_at=now,
             )
 
-        # Ensure constituent garments are durably updated in LocalWardrobeDB (WORN + wear_count + last_worn_date)
-        for gid in updated_garment_ids:
-            g_row = self.local_db.get_item(gid, self.user_id)
-            if g_row:
-                self.local_db.update_item_fields(
-                    gid,
-                    self.user_id,
-                    {
-                        "laundry_status": "WORN",
-                        "wear_count": int(g_row.get("wear_count") or 0) + 1,
-                        "last_worn_date": worn_at.isoformat(),
-                    },
-                )
+        # Ensure constituent garments are durably updated in LocalWardrobeDB for custom wear
+        # (outfit_service.wear_outfit already updates LocalWardrobeDB when req.outfit_id is set)
+        if not req.outfit_id:
+            for gid in updated_garment_ids:
+                g_row = self.local_db.get_item(gid, self.user_id)
+                if g_row:
+                    self.local_db.update_item_fields(
+                        gid,
+                        self.user_id,
+                        {
+                            "laundry_status": "WORN",
+                            "wear_count": int(g_row.get("wear_count") or 0) + 1,
+                            "last_worn_date": worn_at.isoformat(),
+                        },
+                    )
 
         # Workflow A vs Workflow B: Only mark plan as worn if plan belongs to user AND matches worn outfit
         effective_plan_id = None
