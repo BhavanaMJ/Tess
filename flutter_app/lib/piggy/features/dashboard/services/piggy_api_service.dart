@@ -434,4 +434,117 @@ class PiggyApiService {
     }
     throw ApiException(statusCode: resp.statusCode, message: 'Could not load attachment');
   }
+
+  // ── Feature 04: Budget Planner ───────────────────────────────────────────
+
+  Future<List<BudgetPlanModel>> listBudgetPlans() async {
+    final resp = await _apiClient.get('$_prefix/budget-plans');
+    final list = resp as List<dynamic>;
+    return list
+        .map((e) => BudgetPlanModel.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<BudgetPlanModel> createBudgetPlan({
+    required String name,
+    String budgetType = 'COMBINED',
+    String periodType = 'MONTHLY',
+    required String startDate,
+    required String endDate,
+    required String overallLimit,
+    String rolloverPolicy = 'NONE',
+    List<Map<String, dynamic>> categoryLimits = const [],
+  }) async {
+    final resp = await _apiClient.post(
+      '$_prefix/budget-plans',
+      body: {
+        'name': name,
+        'budget_type': budgetType,
+        'period_type': periodType,
+        'start_date': startDate,
+        'end_date': endDate,
+        'overall_limit': overallLimit,
+        'rollover_policy': rolloverPolicy,
+        'category_limits': categoryLimits,
+      },
+    );
+    return BudgetPlanModel.fromJson(resp as Map<String, dynamic>);
+  }
+
+  Future<BudgetPlanModel> pauseBudgetPlan(String id) async {
+    final resp = await _apiClient.post('$_prefix/budget-plans/$id/pause');
+    return BudgetPlanModel.fromJson(resp as Map<String, dynamic>);
+  }
+
+  Future<BudgetPlanModel> resumeBudgetPlan(String id) async {
+    final resp = await _apiClient.post('$_prefix/budget-plans/$id/resume');
+    return BudgetPlanModel.fromJson(resp as Map<String, dynamic>);
+  }
+
+  Future<BudgetPlanModel> archiveBudgetPlan(String id) async {
+    final resp = await _apiClient.post('$_prefix/budget-plans/$id/archive');
+    return BudgetPlanModel.fromJson(resp as Map<String, dynamic>);
+  }
+
+  Future<List<BudgetHistoryModel>> listBudgetHistory(String id) async {
+    final resp = await _apiClient.get('$_prefix/budget-plans/$id/history');
+    final list = resp as List<dynamic>;
+    return list
+        .map((e) => BudgetHistoryModel.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  // ── Feature 05: Financial Calendar ───────────────────────────────────────
+
+  Future<List<CalendarEventModel>> listCalendarEvents({
+    required String startDate,
+    required String endDate,
+    List<String>? eventTypes,
+  }) async {
+    final params = <String, String>{
+      'start_date': startDate,
+      'end_date': endDate,
+    };
+    if (eventTypes != null && eventTypes.isNotEmpty) {
+      params['event_types'] = eventTypes.join(',');
+    }
+    final resp = await _apiClient.get('$_prefix/calendar/events', queryParams: params);
+    final list = resp as List<dynamic>;
+    return list
+        .map((e) => CalendarEventModel.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<CalendarDaySummaryModel> getCalendarDaySummary(String targetDate) async {
+    final resp = await _apiClient.get(
+      '$_prefix/calendar/day-summary',
+      queryParams: {'target_date': targetDate},
+    );
+    return CalendarDaySummaryModel.fromJson(resp as Map<String, dynamic>);
+  }
+
+  Future<void> createReminder({
+    required String title,
+    String? description,
+    required String reminderDate,
+    String? reminderTime,
+  }) async {
+    await _apiClient.post(
+      '$_prefix/calendar/reminders',
+      body: {
+        'title': title,
+        if (description != null) 'description': description,
+        'reminder_date': reminderDate,
+        if (reminderTime != null) 'reminder_time': reminderTime,
+      },
+    );
+  }
+
+  Future<void> completeReminder(String id) async {
+    await _apiClient.post('$_prefix/calendar/reminders/$id/complete');
+  }
+
+  Future<void> deleteReminder(String id) async {
+    await _apiClient.delete('$_prefix/calendar/reminders/$id');
+  }
 }

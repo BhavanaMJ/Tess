@@ -4,6 +4,7 @@ Local-first persistence with strict user_id isolation and idempotent migration l
 """
 
 from datetime import datetime, timezone
+import json
 import os
 from pathlib import Path
 import sqlite3
@@ -27,6 +28,16 @@ _MIGRATION_011_PATH = (
     Path(__file__).resolve().parent.parent.parent.parent.parent
     / "migrations"
     / "011_piggy_savings_jars_v2.sql"
+)
+_MIGRATION_012_PATH = (
+    Path(__file__).resolve().parent.parent.parent.parent.parent
+    / "migrations"
+    / "012_piggy_budget_planner.sql"
+)
+_MIGRATION_013_PATH = (
+    Path(__file__).resolve().parent.parent.parent.parent.parent
+    / "migrations"
+    / "013_piggy_financial_calendar.sql"
 )
 
 _BUILTIN_EXPENSE_CATEGORIES = [
@@ -79,10 +90,14 @@ class PiggySQLiteRepository:
         sql = _MIGRATION_PATH.read_text(encoding="utf-8")
         sql_010 = _MIGRATION_010_PATH.read_text(encoding="utf-8")
         sql_011 = _MIGRATION_011_PATH.read_text(encoding="utf-8")
+        sql_012 = _MIGRATION_012_PATH.read_text(encoding="utf-8")
+        sql_013 = _MIGRATION_013_PATH.read_text(encoding="utf-8")
         with self._get_connection() as conn:
             conn.executescript(sql)
             conn.executescript(sql_010)
             conn.executescript(sql_011)
+            conn.executescript(sql_012)
+            conn.executescript(sql_013)
             cols = {
                 row["name"]
                 for row in conn.execute("PRAGMA table_info(piggy_transactions)").fetchall()
@@ -1390,3 +1405,440 @@ class PiggySQLiteRepository:
             raise
         finally:
             conn.close()
+
+    # ── Feature 04: Budget Planner ───────────────────────────────────────────
+
+    def list_budget_plans(self, user_id: str) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_budget_plans
+                WHERE user_id = ?
+                ORDER BY CASE status WHEN 'ACTIVE' THEN 0 WHEN 'PAUSED' THEN 1 ELSE 2 END, start_date DESC
+                """,
+                (user_id,),
+            ).fetchall()
+            plans = [dict(r) for r in rows]
+            cat_rows = conn.execute(
+                "SELECT * FROM piggy_budget_category_limits WHERE user_id = ?",
+                (user_id,),
+            ).fetchall()
+            cats_by_budget: Dict[str, List[Dict[str, Any]]] = {}
+            for cr in cat_rows:
+                d = dict(cr)
+                cats_by_budget.setdefault(d["budget_id"], []).append(d)
+            for p in plans:
+                p["category_limits"] = cats_by_budget.get(p["id"], [])
+            return plans
+
+    def get_budget_plan(self, user_id: str, budget_id: str) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_budget_plans WHERE id = ? AND user_id = ?",
+                (budget_id, user_id),
+            ).fetchone()
+            if not row:
+                return None
+            plan = dict(row)
+            cat_rows = conn.execute(
+                "SELECT * FROM piggy_budget_category_limits WHERE budget_id = ? AND user_id = ?",
+                (budget_id, user_id),
+            ).fetchall()
+            plan["category_limits"] = [dict(c) for c in cat_rows]
+            return plan
+
+    def create_budget_plan(
+        self,
+        user_id: str,
+        data: Dict[str, Any],
+        category_limits: List[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        budget_id = f"bplan_{uuid.uuid4().hex[:12]}"
+        thresholds_json = json.dumps(data.get("alert_thresholds", [50, 75, 90, 100]))
+        conn = self._get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            conn.execute(
+                """
+                INSERT INTO piggy_budget_plans (
+                    id, user_id, name, budget_type, period_type, period_month,
+                    start_date, end_date, overall_limit, rollover_policy,
+                    rollover_amount, alert_thresholds, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '0.00', ?, 'ACTIVE', ?, ?)
+                """,
+                (
+                    budget_id,
+                    user_id,
+                    data["name"].strip(),
+                    data["budget_type"],
+                    data["period_type"],
+                    data.get("period_month"),
+                    data["start_date"],
+                    data["end_date"],
+                    format_decimal_str(to_decimal(data.get("overall_limit", "0.00"))),
+                    data.get("rollover_policy", "NONE"),
+                    thresholds_json,
+                    now,
+                    now,
+                ),
+            )
+            for cl in category_limits:
+                cl_id = f"bcat_{uuid.uuid4().hex[:12]}"
+                conn.execute(
+                    """
+                    INSERT INTO piggy_budget_category_limits (
+                        id, budget_id, user_id, category_id, category,
+                        limit_amount, rollover_amount, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, '0.00', ?, ?)
+                    """,
+                    (
+                        cl_id,
+                        budget_id,
+                        user_id,
+                        cl.get("category_id"),
+                        cl["category"].strip(),
+                        format_decimal_str(to_decimal(cl["limit_amount"])),
+                        now,
+                        now,
+                    ),
+                )
+            conn.commit()
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
+        return self.get_budget_plan(user_id, budget_id)  # type: ignore[return-value]
+
+    def update_budget_plan(
+        self,
+        user_id: str,
+        budget_id: str,
+        updates: Dict[str, Any],
+        category_limits: Optional[List[Dict[str, Any]]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        existing = self.get_budget_plan(user_id, budget_id)
+        if not existing:
+            return None
+        now = _now_iso()
+        conn = self._get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            fields: List[str] = []
+            values: List[Any] = []
+            for k in ("name", "overall_limit", "rollover_policy", "alert_thresholds"):
+                if k in updates and updates[k] is not None:
+                    v = updates[k]
+                    if k == "overall_limit":
+                        v = format_decimal_str(to_decimal(v))
+                    elif k == "alert_thresholds":
+                        v = json.dumps(v)
+                    elif isinstance(v, str):
+                        v = v.strip()
+                    fields.append(f"{k} = ?")
+                    values.append(v)
+            if fields:
+                fields.append("updated_at = ?")
+                values.append(now)
+                values.extend([budget_id, user_id])
+                conn.execute(
+                    f"UPDATE piggy_budget_plans SET {', '.join(fields)} WHERE id = ? AND user_id = ?",
+                    tuple(values),
+                )
+            if category_limits is not None:
+                conn.execute(
+                    "DELETE FROM piggy_budget_category_limits WHERE budget_id = ? AND user_id = ?",
+                    (budget_id, user_id),
+                )
+                for cl in category_limits:
+                    cl_id = f"bcat_{uuid.uuid4().hex[:12]}"
+                    conn.execute(
+                        """
+                        INSERT INTO piggy_budget_category_limits (
+                            id, budget_id, user_id, category_id, category,
+                            limit_amount, rollover_amount, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, '0.00', ?, ?)
+                        """,
+                        (
+                            cl_id,
+                            budget_id,
+                            user_id,
+                            cl.get("category_id"),
+                            cl["category"].strip(),
+                            format_decimal_str(to_decimal(cl["limit_amount"])),
+                            now,
+                            now,
+                        ),
+                    )
+            conn.commit()
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
+        return self.get_budget_plan(user_id, budget_id)
+
+    def set_budget_plan_status(
+        self,
+        user_id: str,
+        budget_id: str,
+        status: str,
+        timestamp_col: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        now = _now_iso()
+        with self._get_connection() as conn:
+            if timestamp_col:
+                conn.execute(
+                    f"UPDATE piggy_budget_plans SET status = ?, {timestamp_col} = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+                    (status, now, now, budget_id, user_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE piggy_budget_plans SET status = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+                    (status, now, budget_id, user_id),
+                )
+        return self.get_budget_plan(user_id, budget_id)
+
+    def record_budget_alert(
+        self,
+        user_id: str,
+        budget_id: str,
+        category: str,
+        threshold_pct: int,
+        period_key: str,
+        message: str,
+    ) -> Optional[Dict[str, Any]]:
+        alert_id = f"balert_{uuid.uuid4().hex[:12]}"
+        now = _now_iso()
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                """
+                INSERT OR IGNORE INTO piggy_budget_alerts (
+                    id, budget_id, user_id, category, threshold_pct,
+                    period_key, message, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (alert_id, budget_id, user_id, category, threshold_pct, period_key, message, now),
+            )
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute(
+                "SELECT * FROM piggy_budget_alerts WHERE id = ?", (alert_id,)
+            ).fetchone()
+            return dict(row) if row else None
+
+    def list_budget_alerts(self, user_id: str, budget_id: str) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_budget_alerts
+                WHERE budget_id = ? AND user_id = ?
+                ORDER BY created_at DESC
+                """,
+                (budget_id, user_id),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def finalize_budget_period(
+        self,
+        user_id: str,
+        budget_id: str,
+        history_data: Dict[str, Any],
+        new_rollover_amount: str,
+        cat_rollovers: Dict[str, str],
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        hist_id = f"bhist_{uuid.uuid4().hex[:12]}"
+        conn = self._get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            plan_row = conn.execute(
+                "SELECT * FROM piggy_budget_plans WHERE id = ? AND user_id = ?",
+                (budget_id, user_id),
+            ).fetchone()
+            if not plan_row:
+                conn.rollback()
+                raise LookupError("Budget plan not found")
+            if plan_row["finalized_at"] is not None:
+                conn.rollback()
+                raise ValueError("Budget period has already been finalized.")
+
+            conn.execute(
+                """
+                INSERT INTO piggy_budget_history (
+                    id, budget_id, user_id, period_key, start_date, end_date,
+                    original_limit, rollover_amount, effective_limit,
+                    actual_spending, remaining_amount, overspending, status, finalized_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    hist_id,
+                    budget_id,
+                    user_id,
+                    history_data["period_key"],
+                    history_data["start_date"],
+                    history_data["end_date"],
+                    history_data["original_limit"],
+                    history_data["rollover_amount"],
+                    history_data["effective_limit"],
+                    history_data["actual_spending"],
+                    history_data["remaining_amount"],
+                    history_data["overspending"],
+                    history_data["status"],
+                    now,
+                ),
+            )
+            conn.execute(
+                """
+                UPDATE piggy_budget_plans
+                SET rollover_amount = ?, finalized_at = ?, updated_at = ?
+                WHERE id = ? AND user_id = ?
+                """,
+                (new_rollover_amount, now, now, budget_id, user_id),
+            )
+            for cat, r_amt in cat_rollovers.items():
+                conn.execute(
+                    """
+                    UPDATE piggy_budget_category_limits
+                    SET rollover_amount = ?, updated_at = ?
+                    WHERE budget_id = ? AND user_id = ? AND category = ?
+                    """,
+                    (r_amt, now, budget_id, user_id, cat),
+                )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_budget_history WHERE id = ?", (hist_id,)
+            ).fetchone()
+            return dict(row)
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def list_budget_history(self, user_id: str, budget_id: str) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_budget_history
+                WHERE budget_id = ? AND user_id = ?
+                ORDER BY finalized_at DESC
+                """,
+                (budget_id, user_id),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    # ── Feature 05: Financial Calendar Reminders ─────────────────────────────
+
+    def list_reminders(
+        self,
+        user_id: str,
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if start_date:
+            clauses.append("reminder_date >= ?")
+            params.append(start_date)
+        if end_date:
+            clauses.append("reminder_date <= ?")
+            params.append(end_date)
+        sql = (
+            "SELECT * FROM piggy_reminders WHERE "
+            + " AND ".join(clauses)
+            + " ORDER BY reminder_date ASC, created_at DESC"
+        )
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_reminder(self, user_id: str, reminder_id: str) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_reminders WHERE id = ? AND user_id = ?",
+                (reminder_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_reminder(self, user_id: str, data: Dict[str, Any]) -> Dict[str, Any]:
+        now = _now_iso()
+        rem_id = f"rem_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_reminders (
+                    id, user_id, title, description, reminder_date, reminder_time,
+                    reminder_type, related_entity_type, related_entity_id,
+                    notify_enabled, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)
+                """,
+                (
+                    rem_id,
+                    user_id,
+                    data["title"].strip(),
+                    data.get("description"),
+                    data["reminder_date"],
+                    data.get("reminder_time"),
+                    data.get("reminder_type", "CUSTOM"),
+                    data.get("related_entity_type"),
+                    data.get("related_entity_id"),
+                    1 if data.get("notify_enabled", True) else 0,
+                    now,
+                    now,
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM piggy_reminders WHERE id = ?", (rem_id,)
+            ).fetchone()
+            return dict(row)
+
+    def update_reminder(
+        self, user_id: str, reminder_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        existing = self.get_reminder(user_id, reminder_id)
+        if not existing:
+            return None
+        now = _now_iso()
+        allowed = {"title", "description", "reminder_date", "reminder_time", "status", "notify_enabled"}
+        fields: List[str] = []
+        values: List[Any] = []
+        for k, v in updates.items():
+            if k not in allowed or v is None:
+                continue
+            if k == "notify_enabled":
+                v = 1 if v else 0
+            elif isinstance(v, str):
+                v = v.strip()
+            fields.append(f"{k} = ?")
+            values.append(v)
+        if updates.get("status") == "COMPLETED":
+            fields.append("completed_at = ?")
+            values.append(now)
+        if not fields:
+            return existing
+        fields.append("updated_at = ?")
+        values.append(now)
+        values.extend([reminder_id, user_id])
+        with self._get_connection() as conn:
+            conn.execute(
+                f"UPDATE piggy_reminders SET {', '.join(fields)} WHERE id = ? AND user_id = ?",
+                tuple(values),
+            )
+            row = conn.execute(
+                "SELECT * FROM piggy_reminders WHERE id = ? AND user_id = ?",
+                (reminder_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def delete_reminder(self, user_id: str, reminder_id: str) -> bool:
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                "DELETE FROM piggy_reminders WHERE id = ? AND user_id = ?",
+                (reminder_id, user_id),
+            )
+            return cur.rowcount > 0

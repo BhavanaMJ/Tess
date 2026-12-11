@@ -640,3 +640,296 @@ class PiggyDashboardData {
   }
 }
 
+
+
+class BudgetCategorySummaryModel {
+  final String? categoryId;
+  final String category;
+  final String originalLimit;
+  final String rolloverAmount;
+  final String effectiveLimit;
+  final String actualSpending;
+  final String remainingAmount;
+  final String utilizationPct;
+  final int transactionCount;
+  final String status;
+
+  const BudgetCategorySummaryModel({
+    this.categoryId,
+    required this.category,
+    required this.originalLimit,
+    this.rolloverAmount = '0.00',
+    required this.effectiveLimit,
+    required this.actualSpending,
+    required this.remainingAmount,
+    required this.utilizationPct,
+    this.transactionCount = 0,
+    required this.status,
+  });
+
+  double get progressFraction =>
+      ((double.tryParse(utilizationPct) ?? 0.0) / 100.0).clamp(0.0, 1.0);
+
+  factory BudgetCategorySummaryModel.fromJson(Map<String, dynamic> json) {
+    return BudgetCategorySummaryModel(
+      categoryId: json['category_id'] as String?,
+      category: json['category'] as String? ?? '',
+      originalLimit: json['original_limit'] as String? ?? '0.00',
+      rolloverAmount: json['rollover_amount'] as String? ?? '0.00',
+      effectiveLimit: json['effective_limit'] as String? ?? '0.00',
+      actualSpending: json['actual_spending'] as String? ?? '0.00',
+      remainingAmount: json['remaining_amount'] as String? ?? '0.00',
+      utilizationPct: json['utilization_pct'] as String? ?? '0.00',
+      transactionCount: json['transaction_count'] as int? ?? 0,
+      status: json['status'] as String? ?? 'HEALTHY',
+    );
+  }
+}
+
+class BudgetAlertModel {
+  final String id;
+  final String category;
+  final int thresholdPct;
+  final String message;
+  final String createdAt;
+
+  const BudgetAlertModel({
+    required this.id,
+    required this.category,
+    required this.thresholdPct,
+    required this.message,
+    required this.createdAt,
+  });
+
+  factory BudgetAlertModel.fromJson(Map<String, dynamic> json) {
+    return BudgetAlertModel(
+      id: json['id'] as String? ?? '',
+      category: json['category'] as String? ?? 'OVERALL',
+      thresholdPct: json['threshold_pct'] as int? ?? 0,
+      message: json['message'] as String? ?? '',
+      createdAt: json['created_at'] as String? ?? '',
+    );
+  }
+}
+
+class BudgetHistoryModel {
+  final String id;
+  final String periodKey;
+  final String startDate;
+  final String endDate;
+  final String originalLimit;
+  final String rolloverAmount;
+  final String effectiveLimit;
+  final String actualSpending;
+  final String remainingAmount;
+  final String overspending;
+  final String status;
+
+  const BudgetHistoryModel({
+    required this.id,
+    required this.periodKey,
+    required this.startDate,
+    required this.endDate,
+    required this.originalLimit,
+    required this.rolloverAmount,
+    required this.effectiveLimit,
+    required this.actualSpending,
+    required this.remainingAmount,
+    required this.overspending,
+    required this.status,
+  });
+
+  factory BudgetHistoryModel.fromJson(Map<String, dynamic> json) {
+    return BudgetHistoryModel(
+      id: json['id'] as String? ?? '',
+      periodKey: json['period_key'] as String? ?? '',
+      startDate: json['start_date'] as String? ?? '',
+      endDate: json['end_date'] as String? ?? '',
+      originalLimit: json['original_limit'] as String? ?? '0.00',
+      rolloverAmount: json['rollover_amount'] as String? ?? '0.00',
+      effectiveLimit: json['effective_limit'] as String? ?? '0.00',
+      actualSpending: json['actual_spending'] as String? ?? '0.00',
+      remainingAmount: json['remaining_amount'] as String? ?? '0.00',
+      overspending: json['overspending'] as String? ?? '0.00',
+      status: json['status'] as String? ?? 'COMPLETED',
+    );
+  }
+}
+
+class BudgetPlanModel {
+  final String id;
+  final String name;
+  final String budgetType;
+  final String periodType;
+  final String startDate;
+  final String endDate;
+  final String originalLimit;
+  final String rolloverPolicy;
+  final String rolloverAmount;
+  final String effectiveLimit;
+  final String actualSpending;
+  final String remainingAmount;
+  final String utilizationPct;
+  final int transactionCount;
+  final String avgDailySpending;
+  final int remainingDays;
+  final String recommendedDailyAllowance;
+  final String projectedEndSpending;
+  final String previousPeriodSpending;
+  final String status;
+  final List<BudgetCategorySummaryModel> categorySummaries;
+  final List<BudgetAlertModel> alerts;
+
+  const BudgetPlanModel({
+    required this.id,
+    required this.name,
+    required this.budgetType,
+    required this.periodType,
+    required this.startDate,
+    required this.endDate,
+    required this.originalLimit,
+    required this.rolloverPolicy,
+    required this.rolloverAmount,
+    required this.effectiveLimit,
+    required this.actualSpending,
+    required this.remainingAmount,
+    required this.utilizationPct,
+    required this.transactionCount,
+    required this.avgDailySpending,
+    required this.remainingDays,
+    required this.recommendedDailyAllowance,
+    required this.projectedEndSpending,
+    required this.previousPeriodSpending,
+    required this.status,
+    this.categorySummaries = const [],
+    this.alerts = const [],
+  });
+
+  double get progressFraction =>
+      ((double.tryParse(utilizationPct) ?? 0.0) / 100.0).clamp(0.0, 1.0);
+
+  factory BudgetPlanModel.fromJson(Map<String, dynamic> json) {
+    final rawCats = json['category_summaries'] as List<dynamic>? ?? [];
+    final rawAlerts = json['alerts'] as List<dynamic>? ?? [];
+    return BudgetPlanModel(
+      id: json['id'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      budgetType: json['budget_type'] as String? ?? 'COMBINED',
+      periodType: json['period_type'] as String? ?? 'MONTHLY',
+      startDate: json['start_date'] as String? ?? '',
+      endDate: json['end_date'] as String? ?? '',
+      originalLimit: json['original_limit'] as String? ?? '0.00',
+      rolloverPolicy: json['rollover_policy'] as String? ?? 'NONE',
+      rolloverAmount: json['rollover_amount'] as String? ?? '0.00',
+      effectiveLimit: json['effective_limit'] as String? ?? '0.00',
+      actualSpending: json['actual_spending'] as String? ?? '0.00',
+      remainingAmount: json['remaining_amount'] as String? ?? '0.00',
+      utilizationPct: json['utilization_pct'] as String? ?? '0.00',
+      transactionCount: json['transaction_count'] as int? ?? 0,
+      avgDailySpending: json['avg_daily_spending'] as String? ?? '0.00',
+      remainingDays: json['remaining_days'] as int? ?? 0,
+      recommendedDailyAllowance: json['recommended_daily_allowance'] as String? ?? '0.00',
+      projectedEndSpending: json['projected_end_spending'] as String? ?? '0.00',
+      previousPeriodSpending: json['previous_period_spending'] as String? ?? '0.00',
+      status: json['status'] as String? ?? 'HEALTHY',
+      categorySummaries: rawCats
+          .map((e) => BudgetCategorySummaryModel.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      alerts: rawAlerts
+          .map((e) => BudgetAlertModel.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+}
+
+
+class CalendarEventModel {
+  final String eventId;
+  final String eventType; // INCOME | EXPENSE | BILL | BUDGET | SAVINGS_MILESTONE | REMINDER
+  final String title;
+  final String? description;
+  final String eventDate;
+  final String? eventTime;
+  final String? amount;
+  final String status;
+  final String sourceEntityType;
+  final String sourceEntityId;
+  final String? category;
+  final bool isActual;
+  final int? daysUntil;
+
+  const CalendarEventModel({
+    required this.eventId,
+    required this.eventType,
+    required this.title,
+    this.description,
+    required this.eventDate,
+    this.eventTime,
+    this.amount,
+    required this.status,
+    required this.sourceEntityType,
+    required this.sourceEntityId,
+    this.category,
+    required this.isActual,
+    this.daysUntil,
+  });
+
+  factory CalendarEventModel.fromJson(Map<String, dynamic> json) {
+    return CalendarEventModel(
+      eventId: json['event_id'] as String? ?? '',
+      eventType: json['event_type'] as String? ?? 'EXPENSE',
+      title: json['title'] as String? ?? '',
+      description: json['description'] as String?,
+      eventDate: json['event_date'] as String? ?? '',
+      eventTime: json['event_time'] as String?,
+      amount: json['amount'] as String?,
+      status: json['status'] as String? ?? '',
+      sourceEntityType: json['source_entity_type'] as String? ?? '',
+      sourceEntityId: json['source_entity_id'] as String? ?? '',
+      category: json['category'] as String?,
+      isActual: json['is_actual'] as bool? ?? false,
+      daysUntil: json['days_until'] as int?,
+    );
+  }
+}
+
+class CalendarDaySummaryModel {
+  final String targetDate;
+  final String actualIncome;
+  final String actualExpenses;
+  final String netCashFlow;
+  final int incomeCount;
+  final int expenseCount;
+  final int billsDueCount;
+  final String outstandingBillAmount;
+  final List<CalendarEventModel> events;
+
+  const CalendarDaySummaryModel({
+    required this.targetDate,
+    required this.actualIncome,
+    required this.actualExpenses,
+    required this.netCashFlow,
+    required this.incomeCount,
+    required this.expenseCount,
+    required this.billsDueCount,
+    required this.outstandingBillAmount,
+    this.events = const [],
+  });
+
+  factory CalendarDaySummaryModel.fromJson(Map<String, dynamic> json) {
+    final rawEvents = json['events'] as List<dynamic>? ?? [];
+    return CalendarDaySummaryModel(
+      targetDate: json['target_date'] as String? ?? '',
+      actualIncome: json['actual_income'] as String? ?? '0.00',
+      actualExpenses: json['actual_expenses'] as String? ?? '0.00',
+      netCashFlow: json['net_cash_flow'] as String? ?? '0.00',
+      incomeCount: json['income_count'] as int? ?? 0,
+      expenseCount: json['expense_count'] as int? ?? 0,
+      billsDueCount: json['bills_due_count'] as int? ?? 0,
+      outstandingBillAmount: json['outstanding_bill_amount'] as String? ?? '0.00',
+      events: rawEvents
+          .map((e) => CalendarEventModel.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+}

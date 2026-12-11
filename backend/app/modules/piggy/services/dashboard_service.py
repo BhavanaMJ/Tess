@@ -40,10 +40,19 @@ from ..schemas.models import (
     BillCreate,
     BillResponse,
     BillUpdate,
+    BudgetAlertResponse,
     BudgetCategoryHighlight,
+    BudgetCategorySummary,
+    BudgetHistoryResponse,
     BudgetOverview,
+    BudgetPlanCreate,
+    BudgetPlanResponse,
+    BudgetPlanUpdate,
     BudgetRecordResponse,
     BudgetUpsert,
+    CalendarDaySummaryResponse,
+    CalendarEventResponse,
+    CalendarEventType,
     CategoryCreate,
     CategoryResponse,
     CategoryUpdate,
@@ -58,6 +67,10 @@ from ..schemas.models import (
     MonthlyChartPoint,
     PeriodFinancialSummary,
     PeriodInfo,
+    ReminderCreate,
+    ReminderResponse,
+    ReminderStatus,
+    ReminderUpdate,
     ReportingPeriod,
     SavingsGoalsOverview,
     SavingsJarCreate,
@@ -1325,4 +1338,612 @@ class PiggyDashboardService:
             required_per_month=req_month,
             estimated_completion_date=est,
             milestones=milestones,
+        )
+
+    # ── Feature 04: Budget Planner ───────────────────────────────────────────
+
+    def list_budget_plans(
+        self, user_id: str, reference_date: Optional[date] = None
+    ) -> List[BudgetPlanResponse]:
+        ref = reference_date or date.today()
+        plans = self._repo.list_budget_plans(user_id)
+        txs = self._repo.list_all_transactions(user_id)
+        return [self._build_budget_plan_response(p, txs, ref) for p in plans]
+
+    def get_budget_plan(
+        self, user_id: str, budget_id: str, reference_date: Optional[date] = None
+    ) -> Optional[BudgetPlanResponse]:
+        plan = self._repo.get_budget_plan(user_id, budget_id)
+        if not plan:
+            return None
+        ref = reference_date or date.today()
+        txs = self._repo.list_all_transactions(user_id)
+        return self._build_budget_plan_response(plan, txs, ref)
+
+    def create_budget_plan(
+        self, user_id: str, payload: BudgetPlanCreate
+    ) -> BudgetPlanResponse:
+        s_date = date.fromisoformat(payload.start_date)
+        e_date = date.fromisoformat(payload.end_date)
+        if e_date < s_date:
+            raise ValueError("End date cannot be before start date.")
+
+        overall_amt = parse_decimal_strict(payload.overall_limit)
+        if overall_amt < ZERO:
+            raise ValueError("Overall budget limit cannot be negative.")
+        if payload.budget_type.value == "OVERALL" and overall_amt <= ZERO:
+            raise ValueError("Overall budget limit must be greater than zero.")
+        if payload.budget_type.value == "CATEGORY" and not payload.category_limits:
+            raise ValueError("Category budget requires at least one category limit.")
+
+        cat_limits_data: List[Dict[str, Any]] = []
+        for cl in payload.category_limits:
+            c_amt = parse_decimal_strict(cl.limit_amount)
+            if c_amt <= ZERO:
+                raise ValueError(f"Category limit for '{cl.category}' must be greater than zero.")
+            if cl.category_id:
+                cat_row = self._repo.get_category(user_id, cl.category_id)
+                if not cat_row:
+                    raise ValueError(f"Invalid category_id: {cl.category_id}")
+            cat_limits_data.append(
+                {
+                    "category_id": cl.category_id,
+                    "category": cl.category,
+                    "limit_amount": format_decimal_str(c_amt),
+                }
+            )
+
+        plan = self._repo.create_budget_plan(
+            user_id,
+            payload.model_dump(exclude={"category_limits"}),
+            cat_limits_data,
+        )
+        txs = self._repo.list_all_transactions(user_id)
+        return self._build_budget_plan_response(plan, txs, date.today())
+
+    def update_budget_plan(
+        self, user_id: str, budget_id: str, payload: BudgetPlanUpdate
+    ) -> Optional[BudgetPlanResponse]:
+        updates = payload.model_dump(exclude_unset=True, exclude={"category_limits"})
+        if "overall_limit" in updates and updates["overall_limit"] is not None:
+            amt = parse_decimal_strict(updates["overall_limit"])
+            if amt < ZERO:
+                raise ValueError("Overall budget limit cannot be negative.")
+            updates["overall_limit"] = format_decimal_str(amt)
+
+        cat_limits_data: Optional[List[Dict[str, Any]]] = None
+        if payload.category_limits is not None:
+            cat_limits_data = []
+            for cl in payload.category_limits:
+                c_amt = parse_decimal_strict(cl.limit_amount)
+                if c_amt <= ZERO:
+                    raise ValueError(f"Category limit for '{cl.category}' must be greater than zero.")
+                cat_limits_data.append(
+                    {
+                        "category_id": cl.category_id,
+                        "category": cl.category,
+                        "limit_amount": format_decimal_str(c_amt),
+                    }
+                )
+
+        plan = self._repo.update_budget_plan(user_id, budget_id, updates, cat_limits_data)
+        if not plan:
+            return None
+        txs = self._repo.list_all_transactions(user_id)
+        return self._build_budget_plan_response(plan, txs, date.today())
+
+    def pause_budget_plan(self, user_id: str, budget_id: str) -> Optional[BudgetPlanResponse]:
+        existing = self._repo.get_budget_plan(user_id, budget_id)
+        if not existing:
+            return None
+        if existing["status"] != "ACTIVE":
+            raise ValueError(f"Cannot pause a budget in '{existing['status']}' state.")
+        plan = self._repo.set_budget_plan_status(user_id, budget_id, "PAUSED", "paused_at")
+        txs = self._repo.list_all_transactions(user_id)
+        return self._build_budget_plan_response(plan, txs, date.today()) if plan else None
+
+    def resume_budget_plan(self, user_id: str, budget_id: str) -> Optional[BudgetPlanResponse]:
+        existing = self._repo.get_budget_plan(user_id, budget_id)
+        if not existing:
+            return None
+        if existing["status"] not in ("PAUSED", "ARCHIVED"):
+            raise ValueError(f"Cannot resume a budget in '{existing['status']}' state.")
+        plan = self._repo.set_budget_plan_status(user_id, budget_id, "ACTIVE")
+        txs = self._repo.list_all_transactions(user_id)
+        return self._build_budget_plan_response(plan, txs, date.today()) if plan else None
+
+    def archive_budget_plan(self, user_id: str, budget_id: str) -> Optional[BudgetPlanResponse]:
+        existing = self._repo.get_budget_plan(user_id, budget_id)
+        if not existing:
+            return None
+        plan = self._repo.set_budget_plan_status(user_id, budget_id, "ARCHIVED", "archived_at")
+        txs = self._repo.list_all_transactions(user_id)
+        return self._build_budget_plan_response(plan, txs, date.today()) if plan else None
+
+    def finalize_budget_period(
+        self, user_id: str, budget_id: str
+    ) -> BudgetHistoryResponse:
+        plan = self._repo.get_budget_plan(user_id, budget_id)
+        if not plan:
+            raise LookupError("Budget plan not found")
+        txs = self._repo.list_all_transactions(user_id)
+        summary = self._build_budget_plan_response(plan, txs, date.today())
+        rem = to_decimal(summary.remaining_amount)
+        overspend = max(ZERO, -rem)
+        new_rollover = (
+            format_decimal_str(max(ZERO, rem))
+            if plan["rollover_policy"] == "CARRY_UNUSED"
+            else "0.00"
+        )
+        cat_rollovers: Dict[str, str] = {}
+        for cs in summary.category_summaries:
+            c_rem = to_decimal(cs.remaining_amount)
+            cat_rollovers[cs.category] = (
+                format_decimal_str(max(ZERO, c_rem))
+                if plan["rollover_policy"] == "CARRY_UNUSED"
+                else "0.00"
+            )
+        period_key = f"{plan['start_date']}_{plan['end_date']}"
+        hist = self._repo.finalize_budget_period(
+            user_id=user_id,
+            budget_id=budget_id,
+            history_data={
+                "period_key": period_key,
+                "start_date": plan["start_date"],
+                "end_date": plan["end_date"],
+                "original_limit": summary.original_limit,
+                "rollover_amount": summary.rollover_amount,
+                "effective_limit": summary.effective_limit,
+                "actual_spending": summary.actual_spending,
+                "remaining_amount": summary.remaining_amount,
+                "overspending": format_decimal_str(overspend),
+                "status": summary.status,
+            },
+            new_rollover_amount=new_rollover,
+            cat_rollovers=cat_rollovers,
+        )
+        return BudgetHistoryResponse(**hist)
+
+    def list_budget_history(self, user_id: str, budget_id: str) -> List[BudgetHistoryResponse]:
+        rows = self._repo.list_budget_history(user_id, budget_id)
+        return [BudgetHistoryResponse(**r) for r in rows]
+
+    def list_budget_alerts(self, user_id: str, budget_id: str) -> List[BudgetAlertResponse]:
+        rows = self._repo.list_budget_alerts(user_id, budget_id)
+        return [BudgetAlertResponse(**r) for r in rows]
+
+    def _build_budget_plan_response(
+        self,
+        plan: Dict[str, Any],
+        transactions: List[Dict[str, Any]],
+        ref: date,
+    ) -> BudgetPlanResponse:
+        import json as _json
+        s_date_str = plan["start_date"]
+        e_date_str = plan["end_date"]
+        s_date = date.fromisoformat(s_date_str)
+        e_date = date.fromisoformat(e_date_str)
+
+        period_sum = summarize_period_transactions(transactions, s_date_str, e_date_str)
+        actual_spending: Decimal = period_sum["expenses"]
+        cat_expenses: Dict[str, Decimal] = period_sum["category_expenses"]
+
+        # Count effective expense transactions in period
+        tx_in_period = [
+            tx for tx in transactions
+            if is_effective_transaction(tx)
+            and (tx.get("transaction_type") or "").upper() == "EXPENSE"
+            and s_date_str <= tx.get("transaction_date", "") <= e_date_str
+        ]
+        tx_count = len(tx_in_period)
+
+        # Previous period comparison (same duration immediately before start_date)
+        from datetime import timedelta
+        duration_days = max(1, (e_date - s_date).days + 1)
+        prev_end = s_date - timedelta(days=1)
+        prev_start = prev_end - timedelta(days=duration_days - 1)
+        prev_sum = summarize_period_transactions(
+            transactions, prev_start.isoformat(), prev_end.isoformat()
+        )
+        prev_spending: Decimal = prev_sum["expenses"]
+
+        cat_limits = plan.get("category_limits", [])
+        orig_limit = to_decimal(plan.get("overall_limit", "0.00"))
+        if orig_limit <= ZERO and cat_limits:
+            orig_limit = sum((to_decimal(c["limit_amount"]) for c in cat_limits), ZERO)
+
+        rollover_amt = to_decimal(plan.get("rollover_amount", "0.00"))
+        eff_limit = orig_limit + rollover_amt
+        remaining = eff_limit - actual_spending
+        util_pct = calculate_budget_utilization(actual_spending, eff_limit) if eff_limit > ZERO else ZERO
+
+        elapsed_days = max(1, min(duration_days, (ref - s_date).days + 1)) if ref >= s_date else 1
+        remaining_days = max(0, (e_date - ref).days + 1) if ref <= e_date else 0
+
+        avg_daily = (actual_spending / Decimal(elapsed_days)).quantize(Decimal("0.01"))
+        avg_tx = (actual_spending / Decimal(tx_count)).quantize(Decimal("0.01")) if tx_count > 0 else ZERO
+        rec_daily = (
+            (max(ZERO, remaining) / Decimal(remaining_days)).quantize(Decimal("0.01"))
+            if remaining_days > 0
+            else ZERO
+        )
+        projected = (avg_daily * Decimal(duration_days)).quantize(Decimal("0.01"))
+        variance = eff_limit - actual_spending
+
+        raw_status = plan.get("status", "ACTIVE")
+        if raw_status in ("PAUSED", "ARCHIVED", "COMPLETED"):
+            eff_status = raw_status
+        elif eff_limit <= ZERO:
+            eff_status = "HEALTHY"
+        elif util_pct > Decimal("100"):
+            eff_status = "EXCEEDED"
+        elif util_pct >= Decimal("90"):
+            eff_status = "NEAR_LIMIT"
+        elif util_pct >= Decimal("75"):
+            eff_status = "APPROACHING"
+        else:
+            eff_status = "HEALTHY"
+
+        thresholds = _json.loads(plan.get("alert_thresholds") or "[50, 75, 90, 100]")
+        period_key = f"{s_date_str}_{e_date_str}"
+        if raw_status == "ACTIVE" and eff_limit > ZERO:
+            for th in sorted(thresholds):
+                if util_pct >= Decimal(str(th)):
+                    self._repo.record_budget_alert(
+                        user_id=plan["user_id"],
+                        budget_id=plan["id"],
+                        category="OVERALL",
+                        threshold_pct=int(th),
+                        period_key=period_key,
+                        message=f"Budget '{plan['name']}' reached {th}% ({util_pct}% used).",
+                    )
+
+        cat_summaries: List[BudgetCategorySummary] = []
+        for cl in cat_limits:
+            c_name = cl["category"]
+            c_orig = to_decimal(cl["limit_amount"])
+            c_roll = to_decimal(cl.get("rollover_amount", "0.00"))
+            c_eff = c_orig + c_roll
+            c_spent = cat_expenses.get(c_name, ZERO)
+            c_rem = c_eff - c_spent
+            c_util = calculate_budget_utilization(c_spent, c_eff) if c_eff > ZERO else ZERO
+            c_cnt = sum(1 for tx in tx_in_period if tx.get("category") == c_name)
+            c_status = (
+                "EXCEEDED" if c_util > Decimal("100")
+                else ("NEAR_LIMIT" if c_util >= Decimal("90")
+                else ("APPROACHING" if c_util >= Decimal("75") else "HEALTHY"))
+            )
+            if raw_status == "ACTIVE" and c_eff > ZERO:
+                for th in sorted(thresholds):
+                    if c_util >= Decimal(str(th)):
+                        self._repo.record_budget_alert(
+                            user_id=plan["user_id"],
+                            budget_id=plan["id"],
+                            category=c_name,
+                            threshold_pct=int(th),
+                            period_key=period_key,
+                            message=f"Category '{c_name}' reached {th}% ({c_util}% used).",
+                        )
+            cat_summaries.append(
+                BudgetCategorySummary(
+                    category_id=cl.get("category_id"),
+                    category=c_name,
+                    original_limit=format_decimal_str(c_orig),
+                    rollover_amount=format_decimal_str(c_roll),
+                    effective_limit=format_decimal_str(c_eff),
+                    actual_spending=format_decimal_str(c_spent),
+                    remaining_amount=format_decimal_str(c_rem),
+                    utilization_pct=format_decimal_str(c_util),
+                    transaction_count=c_cnt,
+                    status=c_status,
+                )
+            )
+
+        alerts = self.list_budget_alerts(plan["user_id"], plan["id"])
+
+        return BudgetPlanResponse(
+            id=plan["id"],
+            user_id=plan["user_id"],
+            name=plan["name"],
+            budget_type=plan["budget_type"],
+            period_type=plan["period_type"],
+            period_month=plan.get("period_month"),
+            start_date=s_date_str,
+            end_date=e_date_str,
+            original_limit=format_decimal_str(orig_limit),
+            rollover_policy=plan["rollover_policy"],
+            rollover_amount=format_decimal_str(rollover_amt),
+            effective_limit=format_decimal_str(eff_limit),
+            actual_spending=format_decimal_str(actual_spending),
+            remaining_amount=format_decimal_str(remaining),
+            utilization_pct=format_decimal_str(util_pct),
+            transaction_count=tx_count,
+            avg_daily_spending=format_decimal_str(avg_daily),
+            avg_transaction_amount=format_decimal_str(avg_tx),
+            remaining_days=remaining_days,
+            recommended_daily_allowance=format_decimal_str(rec_daily),
+            projected_end_spending=format_decimal_str(projected),
+            variance=format_decimal_str(variance),
+            previous_period_spending=format_decimal_str(prev_spending),
+            status=eff_status,
+            alert_thresholds=thresholds,
+            category_summaries=cat_summaries,
+            alerts=alerts,
+            paused_at=plan.get("paused_at"),
+            archived_at=plan.get("archived_at"),
+            finalized_at=plan.get("finalized_at"),
+            created_at=plan["created_at"],
+            updated_at=plan["updated_at"],
+        )
+
+    # ── Feature 05: Financial Calendar ───────────────────────────────────────
+
+    def list_calendar_events(
+        self,
+        user_id: str,
+        start_date: str,
+        end_date: str,
+        event_types: Optional[List[str]] = None,
+        status_filter: Optional[str] = None,
+        limit: int = 200,
+        offset: int = 0,
+        reference_date: Optional[date] = None,
+    ) -> List[CalendarEventResponse]:
+        if end_date < start_date:
+            raise ValueError("end_date cannot be before start_date.")
+        ref = reference_date or date.today()
+        allowed_types = {t.upper() for t in event_types} if event_types else None
+        events: List[CalendarEventResponse] = []
+
+        # 1. Actual INCOME and EXPENSE transactions in [start_date, end_date]
+        if allowed_types is None or "INCOME" in allowed_types or "EXPENSE" in allowed_types:
+            txs = self._repo.query_transactions(
+                user_id=user_id,
+                start_date=start_date,
+                end_date=end_date,
+                limit=1000,
+                offset=0,
+            )
+            for tx in txs:
+                if not is_effective_transaction(tx):
+                    continue
+                t_type = (tx.get("transaction_type") or "").upper()
+                if t_type not in ("INCOME", "EXPENSE"):
+                    continue
+                if allowed_types is not None and t_type not in allowed_types:
+                    continue
+                events.append(
+                    CalendarEventResponse(
+                        event_id=f"evt_tx_{tx['id']}",
+                        event_type=CalendarEventType(t_type),
+                        title=tx["title"],
+                        description=tx.get("notes"),
+                        event_date=tx["transaction_date"],
+                        event_time=tx.get("transaction_time"),
+                        amount=tx["amount"],
+                        currency=tx.get("currency", "INR"),
+                        status="POSTED",
+                        source_entity_type="TRANSACTION",
+                        source_entity_id=tx["id"],
+                        category=tx.get("category"),
+                        is_actual=True,
+                    )
+                )
+
+        # 2. Bills from piggy_bills
+        if allowed_types is None or "BILL" in allowed_types:
+            bills = self._repo.list_bills(user_id)
+            for b in bills:
+                if not (start_date <= b["due_date"] <= end_date):
+                    continue
+                if b["status"] == "CANCELLED":
+                    continue
+                eff_status, days_until = classify_bill_status(b["status"], b["due_date"], ref)
+                events.append(
+                    CalendarEventResponse(
+                        event_id=f"evt_bill_{b['id']}",
+                        event_type=CalendarEventType.BILL,
+                        title=b["name"],
+                        description=b.get("notes"),
+                        event_date=b["due_date"],
+                        amount=b["amount"],
+                        currency=b.get("currency", "INR"),
+                        status=eff_status,
+                        source_entity_type="BILL",
+                        source_entity_id=b["id"],
+                        category=b.get("category"),
+                        is_actual=False,
+                        days_until=days_until,
+                    )
+                )
+
+        # 3. Budget period start & end events
+        if allowed_types is None or "BUDGET" in allowed_types:
+            plans = self._repo.list_budget_plans(user_id)
+            for p in plans:
+                if p["status"] == "ARCHIVED":
+                    continue
+                if start_date <= p["start_date"] <= end_date:
+                    events.append(
+                        CalendarEventResponse(
+                            event_id=f"evt_bud_start_{p['id']}",
+                            event_type=CalendarEventType.BUDGET,
+                            title=f"{p['name']} starts",
+                            event_date=p["start_date"],
+                            amount=p.get("overall_limit"),
+                            status=p["status"],
+                            source_entity_type="BUDGET",
+                            source_entity_id=p["id"],
+                            is_actual=False,
+                        )
+                    )
+                if start_date <= p["end_date"] <= end_date:
+                    events.append(
+                        CalendarEventResponse(
+                            event_id=f"evt_bud_end_{p['id']}",
+                            event_type=CalendarEventType.BUDGET,
+                            title=f"{p['name']} ends",
+                            event_date=p["end_date"],
+                            amount=p.get("overall_limit"),
+                            status=p["status"],
+                            source_entity_type="BUDGET",
+                            source_entity_id=p["id"],
+                            is_actual=False,
+                        )
+                    )
+
+        # 4. Savings jar target dates (exclude COMPLETED & ARCHIVED)
+        if allowed_types is None or "SAVINGS_MILESTONE" in allowed_types:
+            jars = self._repo.list_savings_jars(user_id)
+            for j in jars:
+                if j["status"] in ("COMPLETED", "ARCHIVED"):
+                    continue
+                t_date = j.get("target_date")
+                if t_date and start_date <= t_date <= end_date:
+                    events.append(
+                        CalendarEventResponse(
+                            event_id=f"evt_jar_{j['id']}",
+                            event_type=CalendarEventType.SAVINGS_MILESTONE,
+                            title=f"Goal: {j['name']}",
+                            event_date=t_date,
+                            amount=j["target_amount"],
+                            status=j["status"],
+                            source_entity_type="JAR",
+                            source_entity_id=j["id"],
+                            is_actual=False,
+                        )
+                    )
+
+        # 5. Custom reminders
+        if allowed_types is None or "REMINDER" in allowed_types:
+            rems = self._repo.list_reminders(user_id, start_date=start_date, end_date=end_date)
+            for r in rems:
+                events.append(
+                    CalendarEventResponse(
+                        event_id=f"evt_rem_{r['id']}",
+                        event_type=CalendarEventType.REMINDER,
+                        title=r["title"],
+                        description=r.get("description"),
+                        event_date=r["reminder_date"],
+                        event_time=r.get("reminder_time"),
+                        status=r["status"],
+                        source_entity_type="REMINDER",
+                        source_entity_id=r["id"],
+                        is_actual=False,
+                    )
+                )
+
+        if status_filter:
+            sf = status_filter.upper()
+            events = [e for e in events if e.status.upper() == sf]
+
+        events.sort(key=lambda e: (e.event_date, e.event_time or "", e.event_id))
+        return events[offset : offset + limit]
+
+    def get_calendar_day_summary(
+        self, user_id: str, target_date: str
+    ) -> CalendarDaySummaryResponse:
+        ref = date.fromisoformat(target_date)
+        events = self.list_calendar_events(
+            user_id=user_id,
+            start_date=target_date,
+            end_date=target_date,
+            reference_date=ref,
+        )
+        income = ZERO
+        expenses = ZERO
+        inc_count = 0
+        exp_count = 0
+        bills_due = 0
+        outstanding_bills = ZERO
+
+        for e in events:
+            if e.event_type == CalendarEventType.INCOME and e.is_actual:
+                income += to_decimal(e.amount)
+                inc_count += 1
+            elif e.event_type == CalendarEventType.EXPENSE and e.is_actual:
+                expenses += to_decimal(e.amount)
+                exp_count += 1
+            elif e.event_type == CalendarEventType.BILL and e.status != "PAID":
+                bills_due += 1
+                outstanding_bills += to_decimal(e.amount)
+
+        net = calculate_net_savings(income, expenses)
+        return CalendarDaySummaryResponse(
+            target_date=target_date,
+            actual_income=format_decimal_str(income),
+            actual_expenses=format_decimal_str(expenses),
+            net_cash_flow=format_decimal_str(net),
+            income_count=inc_count,
+            expense_count=exp_count,
+            bills_due_count=bills_due,
+            outstanding_bill_amount=format_decimal_str(outstanding_bills),
+            events=events,
+        )
+
+    def list_upcoming_calendar_events(
+        self, user_id: str, reference_date: Optional[date] = None, days: int = 30
+    ) -> List[CalendarEventResponse]:
+        from datetime import timedelta
+        ref = reference_date or date.today()
+        end = ref + timedelta(days=days)
+        events = self.list_calendar_events(
+            user_id=user_id,
+            start_date=ref.isoformat(),
+            end_date=end.isoformat(),
+            event_types=["BILL", "BUDGET", "SAVINGS_MILESTONE", "REMINDER"],
+            reference_date=ref,
+        )
+        # Exclude paid bills and completed/dismissed reminders from upcoming list
+        return [
+            e for e in events
+            if not (e.event_type == CalendarEventType.BILL and e.status == "PAID")
+            and not (e.event_type == CalendarEventType.REMINDER and e.status in ("COMPLETED", "DISMISSED"))
+        ]
+
+    # ── Reminders CRUD ───────────────────────────────────────────────────────
+
+    def list_reminders(self, user_id: str) -> List[ReminderResponse]:
+        rows = self._repo.list_reminders(user_id)
+        return [self._to_reminder_response(r) for r in rows]
+
+    def get_reminder(self, user_id: str, reminder_id: str) -> Optional[ReminderResponse]:
+        row = self._repo.get_reminder(user_id, reminder_id)
+        return self._to_reminder_response(row) if row else None
+
+    def create_reminder(self, user_id: str, payload: ReminderCreate) -> ReminderResponse:
+        row = self._repo.create_reminder(user_id, payload.model_dump())
+        return self._to_reminder_response(row)
+
+    def update_reminder(
+        self, user_id: str, reminder_id: str, payload: ReminderUpdate
+    ) -> Optional[ReminderResponse]:
+        row = self._repo.update_reminder(
+            user_id, reminder_id, payload.model_dump(exclude_unset=True)
+        )
+        return self._to_reminder_response(row) if row else None
+
+    def complete_reminder(self, user_id: str, reminder_id: str) -> Optional[ReminderResponse]:
+        row = self._repo.update_reminder(user_id, reminder_id, {"status": "COMPLETED"})
+        return self._to_reminder_response(row) if row else None
+
+    def delete_reminder(self, user_id: str, reminder_id: str) -> bool:
+        return self._repo.delete_reminder(user_id, reminder_id)
+
+    def _to_reminder_response(self, row: Dict[str, Any]) -> ReminderResponse:
+        return ReminderResponse(
+            id=row["id"],
+            user_id=row["user_id"],
+            title=row["title"],
+            description=row.get("description"),
+            reminder_date=row["reminder_date"],
+            reminder_time=row.get("reminder_time"),
+            reminder_type=row["reminder_type"],
+            related_entity_type=row.get("related_entity_type"),
+            related_entity_id=row.get("related_entity_id"),
+            notify_enabled=bool(row.get("notify_enabled", 1)),
+            status=ReminderStatus(row["status"]),
+            completed_at=row.get("completed_at"),
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
         )

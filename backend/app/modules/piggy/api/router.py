@@ -15,8 +15,15 @@ from ..schemas.models import (
     BillCreate,
     BillResponse,
     BillUpdate,
+    BudgetAlertResponse,
+    BudgetHistoryResponse,
+    BudgetPlanCreate,
+    BudgetPlanResponse,
+    BudgetPlanUpdate,
     BudgetRecordResponse,
     BudgetUpsert,
+    CalendarDaySummaryResponse,
+    CalendarEventResponse,
     CategoryCreate,
     CategoryResponse,
     CategoryUpdate,
@@ -26,6 +33,9 @@ from ..schemas.models import (
     JarProgressResponse,
     JarPurchaseConfirmationRequest,
     JarPurchaseConfirmationResponse,
+    ReminderCreate,
+    ReminderResponse,
+    ReminderUpdate,
     ReportingPeriod,
     SavingsJarCreate,
     SavingsJarResponse,
@@ -669,3 +679,246 @@ def reverse_jar_activity(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+# ── Feature 04: Budget Planner ───────────────────────────────────────────────
+
+
+@router.get("/budget-plans", response_model=List[BudgetPlanResponse])
+def list_budget_plans(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> List[BudgetPlanResponse]:
+    return service.list_budget_plans(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/budget-plans", response_model=BudgetPlanResponse, status_code=status.HTTP_201_CREATED)
+def create_budget_plan(
+    payload: BudgetPlanCreate,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> BudgetPlanResponse:
+    try:
+        return service.create_budget_plan(get_user_id(user), payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.get("/budget-plans/{budget_id}", response_model=BudgetPlanResponse)
+def get_budget_plan(
+    budget_id: str,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> BudgetPlanResponse:
+    plan = service.get_budget_plan(get_user_id(user), budget_id, reference_date=reference_date)
+    if not plan:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Budget plan not found")
+    return plan
+
+
+@router.patch("/budget-plans/{budget_id}", response_model=BudgetPlanResponse)
+def update_budget_plan(
+    budget_id: str,
+    payload: BudgetPlanUpdate,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> BudgetPlanResponse:
+    try:
+        plan = service.update_budget_plan(get_user_id(user), budget_id, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not plan:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Budget plan not found")
+    return plan
+
+
+@router.post("/budget-plans/{budget_id}/pause", response_model=BudgetPlanResponse)
+def pause_budget_plan(
+    budget_id: str,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> BudgetPlanResponse:
+    try:
+        plan = service.pause_budget_plan(get_user_id(user), budget_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not plan:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Budget plan not found")
+    return plan
+
+
+@router.post("/budget-plans/{budget_id}/resume", response_model=BudgetPlanResponse)
+def resume_budget_plan(
+    budget_id: str,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> BudgetPlanResponse:
+    try:
+        plan = service.resume_budget_plan(get_user_id(user), budget_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not plan:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Budget plan not found")
+    return plan
+
+
+@router.post("/budget-plans/{budget_id}/archive", response_model=BudgetPlanResponse)
+def archive_budget_plan(
+    budget_id: str,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> BudgetPlanResponse:
+    plan = service.archive_budget_plan(get_user_id(user), budget_id)
+    if not plan:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Budget plan not found")
+    return plan
+
+
+@router.post("/budget-plans/{budget_id}/finalize", response_model=BudgetHistoryResponse)
+def finalize_budget_period(
+    budget_id: str,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> BudgetHistoryResponse:
+    try:
+        return service.finalize_budget_period(get_user_id(user), budget_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.get("/budget-plans/{budget_id}/history", response_model=List[BudgetHistoryResponse])
+def list_budget_history(
+    budget_id: str,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> List[BudgetHistoryResponse]:
+    return service.list_budget_history(get_user_id(user), budget_id)
+
+
+@router.get("/budget-plans/{budget_id}/alerts", response_model=List[BudgetAlertResponse])
+def list_budget_alerts(
+    budget_id: str,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> List[BudgetAlertResponse]:
+    return service.list_budget_alerts(get_user_id(user), budget_id)
+
+
+# ── Feature 05: Financial Calendar ───────────────────────────────────────────
+
+
+@router.get("/calendar/events", response_model=List[CalendarEventResponse])
+def list_calendar_events(
+    start_date: str = Query(..., pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    end_date: str = Query(..., pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    event_types: Optional[str] = Query(default=None),
+    status_filter: Optional[str] = Query(default=None, alias="status"),
+    limit: int = Query(default=200, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> List[CalendarEventResponse]:
+    types_list = [t.strip() for t in event_types.split(",") if t.strip()] if event_types else None
+    try:
+        return service.list_calendar_events(
+            user_id=get_user_id(user),
+            start_date=start_date,
+            end_date=end_date,
+            event_types=types_list,
+            status_filter=status_filter,
+            limit=limit,
+            offset=offset,
+            reference_date=reference_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.get("/calendar/day-summary", response_model=CalendarDaySummaryResponse)
+def get_calendar_day_summary(
+    target_date: str = Query(..., pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> CalendarDaySummaryResponse:
+    return service.get_calendar_day_summary(get_user_id(user), target_date)
+
+
+@router.get("/calendar/upcoming", response_model=List[CalendarEventResponse])
+def list_upcoming_calendar_events(
+    days: int = Query(default=30, ge=1, le=365),
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> List[CalendarEventResponse]:
+    return service.list_upcoming_calendar_events(
+        get_user_id(user), reference_date=reference_date, days=days
+    )
+
+
+@router.get("/calendar/reminders", response_model=List[ReminderResponse])
+def list_reminders(
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> List[ReminderResponse]:
+    return service.list_reminders(get_user_id(user))
+
+
+@router.post("/calendar/reminders", response_model=ReminderResponse, status_code=status.HTTP_201_CREATED)
+def create_reminder(
+    payload: ReminderCreate,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> ReminderResponse:
+    return service.create_reminder(get_user_id(user), payload)
+
+
+@router.get("/calendar/reminders/{reminder_id}", response_model=ReminderResponse)
+def get_reminder(
+    reminder_id: str,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> ReminderResponse:
+    rem = service.get_reminder(get_user_id(user), reminder_id)
+    if not rem:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Reminder not found")
+    return rem
+
+
+@router.patch("/calendar/reminders/{reminder_id}", response_model=ReminderResponse)
+def update_reminder(
+    reminder_id: str,
+    payload: ReminderUpdate,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> ReminderResponse:
+    rem = service.update_reminder(get_user_id(user), reminder_id, payload)
+    if not rem:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Reminder not found")
+    return rem
+
+
+@router.post("/calendar/reminders/{reminder_id}/complete", response_model=ReminderResponse)
+def complete_reminder(
+    reminder_id: str,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> ReminderResponse:
+    rem = service.complete_reminder(get_user_id(user), reminder_id)
+    if not rem:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Reminder not found")
+    return rem
+
+
+@router.delete("/calendar/reminders/{reminder_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_reminder(
+    reminder_id: str,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> None:
+    if not service.delete_reminder(get_user_id(user), reminder_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Reminder not found")

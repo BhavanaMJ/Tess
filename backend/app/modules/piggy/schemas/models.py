@@ -443,3 +443,208 @@ class DashboardResponse(BaseModel):
     notifications_unread_count: int = 0
     category_breakdown: Dict[str, str] = Field(default_factory=dict)
 
+
+
+# ── Feature 04: Budget Planner Schemas ───────────────────────────────────────
+
+
+class BudgetPlanType(str, Enum):
+    OVERALL = "OVERALL"
+    CATEGORY = "CATEGORY"
+    COMBINED = "COMBINED"
+
+
+class BudgetPeriodType(str, Enum):
+    MONTHLY = "MONTHLY"
+    WEEKLY = "WEEKLY"
+    CUSTOM = "CUSTOM"
+
+
+class RolloverPolicy(str, Enum):
+    NONE = "NONE"
+    CARRY_UNUSED = "CARRY_UNUSED"
+
+
+class BudgetCategoryLimitInput(BaseModel):
+    category_id: Optional[str] = None
+    category: str = Field(..., min_length=1, max_length=80)
+    limit_amount: str = Field(..., min_length=1)
+
+
+class BudgetPlanCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    budget_type: BudgetPlanType = BudgetPlanType.COMBINED
+    period_type: BudgetPeriodType = BudgetPeriodType.MONTHLY
+    period_month: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}$")
+    start_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    end_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    overall_limit: str = Field(default="0.00")
+    rollover_policy: RolloverPolicy = RolloverPolicy.NONE
+    alert_thresholds: List[int] = Field(default_factory=lambda: [50, 75, 90, 100])
+    category_limits: List[BudgetCategoryLimitInput] = Field(default_factory=list)
+
+
+class BudgetPlanUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    overall_limit: Optional[str] = None
+    rollover_policy: Optional[RolloverPolicy] = None
+    alert_thresholds: Optional[List[int]] = None
+    category_limits: Optional[List[BudgetCategoryLimitInput]] = None
+
+
+class BudgetCategorySummary(BaseModel):
+    category_id: Optional[str] = None
+    category: str
+    original_limit: str
+    rollover_amount: str = "0.00"
+    effective_limit: str
+    actual_spending: str
+    remaining_amount: str
+    utilization_pct: str
+    transaction_count: int = 0
+    status: str  # HEALTHY | APPROACHING | NEAR_LIMIT | EXCEEDED
+
+
+class BudgetAlertResponse(BaseModel):
+    id: str
+    budget_id: str
+    category: str
+    threshold_pct: int
+    period_key: str
+    message: str
+    created_at: str
+
+
+class BudgetHistoryResponse(BaseModel):
+    id: str
+    budget_id: str
+    period_key: str
+    start_date: str
+    end_date: str
+    original_limit: str
+    rollover_amount: str
+    effective_limit: str
+    actual_spending: str
+    remaining_amount: str
+    overspending: str
+    status: str
+    finalized_at: str
+
+
+class BudgetPlanResponse(BaseModel):
+    id: str
+    user_id: str
+    name: str
+    budget_type: BudgetPlanType
+    period_type: BudgetPeriodType
+    period_month: Optional[str] = None
+    start_date: str
+    end_date: str
+    original_limit: str
+    rollover_policy: RolloverPolicy
+    rollover_amount: str
+    effective_limit: str
+    actual_spending: str
+    remaining_amount: str
+    utilization_pct: str
+    transaction_count: int
+    avg_daily_spending: str
+    avg_transaction_amount: str
+    remaining_days: int
+    recommended_daily_allowance: str
+    projected_end_spending: str
+    variance: str
+    previous_period_spending: str
+    status: str
+    alert_thresholds: List[int]
+    category_summaries: List[BudgetCategorySummary] = Field(default_factory=list)
+    alerts: List[BudgetAlertResponse] = Field(default_factory=list)
+    paused_at: Optional[str] = None
+    archived_at: Optional[str] = None
+    finalized_at: Optional[str] = None
+    created_at: str
+    updated_at: str
+
+
+# ── Feature 05: Financial Calendar Schemas ───────────────────────────────────
+
+
+class CalendarEventType(str, Enum):
+    INCOME = "INCOME"
+    EXPENSE = "EXPENSE"
+    BILL = "BILL"
+    BUDGET = "BUDGET"
+    SAVINGS_MILESTONE = "SAVINGS_MILESTONE"
+    REMINDER = "REMINDER"
+
+
+class ReminderStatus(str, Enum):
+    PENDING = "PENDING"
+    COMPLETED = "COMPLETED"
+    DISMISSED = "DISMISSED"
+
+
+class ReminderCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=140)
+    description: Optional[str] = Field(default=None, max_length=400)
+    reminder_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    reminder_time: Optional[str] = Field(default=None, max_length=20)
+    reminder_type: str = Field(default="CUSTOM", max_length=40)
+    related_entity_type: Optional[str] = Field(default=None, max_length=40)
+    related_entity_id: Optional[str] = None
+    notify_enabled: bool = True
+
+
+class ReminderUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=1, max_length=140)
+    description: Optional[str] = Field(default=None, max_length=400)
+    reminder_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    reminder_time: Optional[str] = Field(default=None, max_length=20)
+    status: Optional[ReminderStatus] = None
+    notify_enabled: Optional[bool] = None
+
+
+class ReminderResponse(BaseModel):
+    id: str
+    user_id: str
+    title: str
+    description: Optional[str] = None
+    reminder_date: str
+    reminder_time: Optional[str] = None
+    reminder_type: str
+    related_entity_type: Optional[str] = None
+    related_entity_id: Optional[str] = None
+    notify_enabled: bool
+    status: ReminderStatus
+    completed_at: Optional[str] = None
+    created_at: str
+    updated_at: str
+
+
+class CalendarEventResponse(BaseModel):
+    event_id: str
+    event_type: CalendarEventType
+    title: str
+    description: Optional[str] = None
+    event_date: str
+    event_time: Optional[str] = None
+    amount: Optional[str] = None
+    currency: str = "INR"
+    status: str
+    source_entity_type: str
+    source_entity_id: str
+    category: Optional[str] = None
+    is_actual: bool
+    days_until: Optional[int] = None
+
+
+class CalendarDaySummaryResponse(BaseModel):
+    target_date: str
+    actual_income: str
+    actual_expenses: str
+    net_cash_flow: str
+    income_count: int
+    expense_count: int
+    bills_due_count: int
+    outstanding_bill_amount: str
+    events: List[CalendarEventResponse] = Field(default_factory=list)
