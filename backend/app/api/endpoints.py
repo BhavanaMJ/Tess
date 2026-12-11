@@ -10,7 +10,7 @@ from app.services.ai.factory import get_ai_provider
 from app.services.ai.base import BaseAIProvider
 from app.core.auth import get_current_user, get_supabase_client, get_user_id
 from app.services.db import DBService
-from app.api.companion import get_companion_service
+from app.services.dependencies import get_companion_service, get_prod_service, get_future_service
 from app.services.companion.service import CompanionService
 from app.services.companion.personality import PersonalityEngine
 from app.services.companion.memory_continuity import MemoryContinuityEngine
@@ -47,9 +47,7 @@ def create_conversation(req: ConversationCreate, db: DBService = Depends(get_db_
 def get_messages(conversation_id: str, db: DBService = Depends(get_db_service)):
     return db.get_conversation_messages(conversation_id)
 
-from app.api.productivity import get_prod_service
 from app.services.productivity.service import ProductivityService
-from app.api.future import get_future_service
 from app.services.future.service import FutureService
 
 @router.post("/conversations/{conversation_id}/messages", response_model=ChatResponse)
@@ -171,32 +169,23 @@ class DeviceRegisterRequest(BaseModel):
 @router.post("/devices/register")
 def register_device(
     req: DeviceRegisterRequest,
-    user: Any = Depends(get_current_user),
-    supabase: Client = Depends(get_supabase_client)
+    db: DBService = Depends(get_db_service)
 ):
     try:
-        user_id = str(user.id if hasattr(user, "id") else user["id"])
-        data = {
-            "user_id": user_id,
-            "device_id": req.device_id,
-            "device_name": req.device_name,
-            "platform": req.platform,
-            "last_seen_at": "now()"
-        }
-        res = supabase.table("user_devices").upsert(data, on_conflict="user_id,device_id").execute()
-        return {"status": "success", "device_id": req.device_id}
+        return db.register_device(
+            device_id=req.device_id,
+            device_name=req.device_name,
+            platform=req.platform,
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to register device: {str(e)}")
 
 @router.get("/devices")
 def get_user_devices(
-    user: Any = Depends(get_current_user),
-    supabase: Client = Depends(get_supabase_client)
+    db: DBService = Depends(get_db_service)
 ):
     try:
-        user_id = str(user.id if hasattr(user, "id") else user["id"])
-        res = supabase.table("user_devices").select("*").eq("user_id", user_id).order("last_seen_at", desc=True).execute()
-        return res.data or []
+        return db.get_devices()
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

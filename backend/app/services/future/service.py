@@ -54,6 +54,18 @@ class FutureService:
         resp = self.supabase.table("future_predictions").select("*").eq("user_id", self.user_id).eq("status", "ACTIVE").order("created_at", desc=True).limit(limit).execute()
         return [FuturePrediction(**item) for item in resp.data]
 
+    def get_scenarios(self, limit: int = 10):
+        from app.schemas.future import FutureScenario
+        resp = (
+            self.supabase.table("future_scenarios")
+            .select("*")
+            .eq("user_id", self.user_id)
+            .order("created_at", desc=True)
+            .limit(limit)
+            .execute()
+        )
+        return [FutureScenario(**item, events=[]) for item in (resp.data or [])]
+
     def simulate(self, horizon: str) -> SimulationResponse:
         predictions = self.get_latest_predictions(limit=10)
         

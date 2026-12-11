@@ -49,3 +49,25 @@ class DBService:
 
     def delete_memory(self, memory_id: str):
         self.supabase.table("memories").delete().eq("id", memory_id).eq("user_id", self.user_id).execute()
+
+    # Devices
+    def register_device(self, device_id: str, device_name: str, platform: str) -> dict:
+        data = {
+            "user_id": self.user_id,
+            "device_id": device_id,
+            "device_name": device_name,
+            "platform": platform,
+            "last_seen_at": "now()",
+        }
+        self.supabase.table("user_devices").upsert(data, on_conflict="user_id,device_id").execute()
+        return {"status": "success", "device_id": device_id}
+
+    def get_devices(self) -> List[dict]:
+        res = (
+            self.supabase.table("user_devices")
+            .select("*")
+            .eq("user_id", self.user_id)
+            .order("last_seen_at", desc=True)
+            .execute()
+        )
+        return res.data or []

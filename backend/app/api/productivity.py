@@ -3,15 +3,12 @@ from pydantic import BaseModel
 from supabase import Client
 from typing import Dict, Any
 
-from app.core.auth import get_current_user, get_supabase_client, get_user_id
+from app.services.dependencies import get_prod_service
 from app.services.productivity.service import ProductivityService
 from app.services.productivity.openproject import OpenProjectProvider
 from app.schemas.productivity import ProductivitySummary
 
 router = APIRouter()
-
-def get_prod_service(user: dict = Depends(get_current_user), supabase: Client = Depends(get_supabase_client)) -> ProductivityService:
-    return ProductivityService(supabase=supabase, user_id=get_user_id(user))
 
 class ConnectionTestRequest(BaseModel):
     base_url: str

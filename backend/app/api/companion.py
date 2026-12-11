@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from typing import List, Any, Dict
 from supabase import Client
 
-from app.core.auth import get_current_user, get_supabase_client
+from app.services.dependencies import get_companion_service
 from app.services.companion.service import CompanionService
 from app.schemas.companion import (
     CompanionPreferences,
@@ -16,20 +16,6 @@ from app.schemas.companion import (
 )
 
 router = APIRouter()
-
-def _extract_user_id(user: Any) -> str:
-    if hasattr(user, "id"):
-        return str(user.id)
-    if isinstance(user, dict) and "id" in user:
-        return str(user["id"])
-    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid user session")
-
-def get_companion_service(
-    user: Any = Depends(get_current_user),
-    supabase: Client = Depends(get_supabase_client)
-) -> CompanionService:
-    user_id = _extract_user_id(user)
-    return CompanionService(supabase=supabase, user_id=user_id)
 
 # -----------------------------------------------------------------------------
 # Profile & Preferences

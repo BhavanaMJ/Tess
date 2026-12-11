@@ -19,8 +19,8 @@ APP_ROOT = Path(__file__).resolve().parent.parent / "app"
 TABLE_OWNERS: Dict[str, str] = {
     # Core / Identity / Chat
     "profiles": "core",
-    "user_devices": "core",
     "device_tokens": "core",
+    "user_devices": "chat",
     "conversations": "chat",
     "messages": "chat",
     "memories": "chat",
@@ -70,13 +70,8 @@ TABLE_OWNERS: Dict[str, str] = {
     "wishlist_items": "wardrobe",
 }
 
-# Approved temporary exceptions (tracked for remediation; never add new ones!)
-TEMPORARY_API_TO_API_EXCEPTIONS: Set[Tuple[str, str]] = {
-    ("app.api.endpoints", "app.api.companion"),
-    ("app.api.endpoints", "app.api.productivity"),
-    ("app.api.endpoints", "app.api.future"),
-    ("app.api.proactive", "app.api.future"),
-}
+# Zero API-to-API imports allowed
+TEMPORARY_API_TO_API_EXCEPTIONS: Set[Tuple[str, str]] = set()
 
 TEMPORARY_CROSS_TABLE_EXCEPTIONS: Set[Tuple[str, str]] = {
     # Pre-existing cross-module reads/writes documented in Stage 1 Audit
@@ -86,7 +81,6 @@ TEMPORARY_CROSS_TABLE_EXCEPTIONS: Set[Tuple[str, str]] = {
     ("future", "agent_plans"),
     ("proactive", "profiles"),
     ("companion", "memories"),
-    ("chat", "user_devices"),
     ("tools", "productivity_connections"),
     # Scheduled for removal in Stage 2 P2:
     ("agent", "productivity_events"),

@@ -6,7 +6,7 @@ from app.core.auth import get_current_user, get_supabase_client, get_user_id
 from app.services.future.service import FutureService
 from app.services.proactive.intervention_service import InterventionService
 from app.schemas.proactive import InterventionResponse, RespondRequest
-from app.api.future import get_future_service
+from app.services.dependencies import get_future_service
 
 router = APIRouter()
 
