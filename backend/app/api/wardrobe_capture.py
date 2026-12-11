@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query, 
 from fastapi.responses import FileResponse
 from supabase import Client
 
-from app.core.auth import get_current_user, get_supabase_client, get_user_id
+from app.core.auth import get_current_user, get_supabase_client, get_user_id, get_optional_user_id
 from app.schemas.wardrobe_capture import (
     CaptureJobResponse,
     GarmentCandidateResponse,
@@ -21,31 +21,6 @@ from app.services.wardrobe.bulk_import_service import BulkWardrobeImportService
 
 router = APIRouter(tags=["wardrobe_capture"])
 
-def get_optional_user_id(
-    authorization: Optional[str] = Header(None),
-    token: Optional[str] = Query(None),
-) -> Optional[str]:
-    """Extracts user ID from Authorization header or ?token= query parameter."""
-    raw_token = None
-    if authorization and authorization.startswith("Bearer "):
-        raw_token = authorization.split("Bearer ", 1)[1].strip()
-    elif token:
-        raw_token = token.strip()
-
-    if not raw_token:
-        return None
-
-    if raw_token in ("dev-token", "mock-token", "mock_jwt_token", "mock_jwt_token_bhavanamj") or raw_token.startswith("dev_") or raw_token.startswith("dev-"):
-        return "d6dd3895-95c9-414b-8f08-863ba3985492" if raw_token == "dev-token" else f"user-{raw_token}"
-
-    try:
-        supabase = get_supabase_client()
-        user_resp = supabase.auth.get_user(raw_token)
-        if user_resp and user_resp.user:
-            return str(user_resp.user.id)
-    except Exception:
-        pass
-    return None
 
 def get_capture_service(
     user: Any = Depends(get_current_user),

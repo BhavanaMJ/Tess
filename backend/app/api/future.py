@@ -3,7 +3,7 @@ from supabase import Client
 from typing import List, Optional, Any
 from pydantic import BaseModel
 
-from app.core.auth import get_current_user, get_supabase_client
+from app.core.auth import get_current_user, get_supabase_client, get_user_id
 from app.services.future.service import FutureService
 from app.services.productivity.service import ProductivityService
 from app.schemas.future import (
@@ -23,19 +23,12 @@ from app.schemas.future import (
 
 router = APIRouter()
 
-def _extract_user_id(user: Any) -> str:
-    if hasattr(user, "id"):
-        return str(user.id)
-    if isinstance(user, dict) and "id" in user:
-        return str(user["id"])
-    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid user session")
-
 def get_future_service(user: Any = Depends(get_current_user), supabase: Client = Depends(get_supabase_client)) -> FutureService:
-    user_id = _extract_user_id(user)
+    user_id = get_user_id(user)
     return FutureService(supabase=supabase, user_id=user_id)
     
 def get_prod_service_dep(user: Any = Depends(get_current_user), supabase: Client = Depends(get_supabase_client)) -> ProductivityService:
-    user_id = _extract_user_id(user)
+    user_id = get_user_id(user)
     return ProductivityService(supabase=supabase, user_id=user_id)
 
 @router.post("/analyze", response_model=FutureAnalysisResponse)

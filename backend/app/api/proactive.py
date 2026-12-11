@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from typing import List, Any
 from supabase import Client
 
-from app.core.auth import get_current_user, get_supabase_client
+from app.core.auth import get_current_user, get_supabase_client, get_user_id
 from app.services.future.service import FutureService
 from app.services.proactive.intervention_service import InterventionService
 from app.schemas.proactive import InterventionResponse, RespondRequest
@@ -14,7 +14,7 @@ def get_intervention_service(
     user: Any = Depends(get_current_user),
     supabase: Client = Depends(get_supabase_client)
 ) -> InterventionService:
-    user_id = str(user.id if hasattr(user, "id") else user["id"])
+    user_id = get_user_id(user)
     return InterventionService(supabase, user_id)
 
 @router.post("/evaluate", response_model=List[InterventionResponse])
