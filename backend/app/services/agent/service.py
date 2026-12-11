@@ -8,6 +8,7 @@ from app.services.agent.planner import AgentPlanner
 from app.services.agent.executor import AgentExecutor
 from app.services.agent.confirmation import ConfirmationService
 from app.services.tools.permissions import ToolPermissions
+from app.platform.events import DomainEvent, event_bus
 
 class AgentService:
     def __init__(self, supabase: Client, user_id: str):
@@ -170,16 +171,16 @@ class AgentService:
                 "completed_at": now_iso
             }).eq("id", plan_id).execute()
             
-            # Persist successful action event
-            try:
-                self.supabase.table("productivity_events").insert({
-                    "user_id": self.user_id,
-                    "source": "tess_agent",
-                    "event_type": "ACTION_COMPLETED",
-                    "payload": {"plan_id": plan_id, "results": results}
-                }).execute()
-            except Exception:
-                pass
+            # Publish completion event instead of writing directly to productivity_events
+            event_bus.publish(
+                DomainEvent(
+                    event_name="agent.plan.completed",
+                    source_module="agent",
+                    user_id=self.user_id,
+                    payload={"plan_id": plan_id, "results": results},
+                ),
+                context={"supabase": self.supabase},
+            )
             
             return {"status": "success", "results": results}
         except Exception as e:
@@ -190,19 +191,19 @@ class AgentService:
                 "completed_at": now_iso
             }).eq("id", plan_id).execute()
 
-            # Persist failed action event
-            try:
-                self.supabase.table("productivity_events").insert({
-                    "user_id": self.user_id,
-                    "source": "tess_agent",
-                    "event_type": "ACTION_FAILED",
-                    "payload": {
+            # Publish failure event instead of writing directly to productivity_events
+            event_bus.publish(
+                DomainEvent(
+                    event_name="agent.plan.failed",
+                    source_module="agent",
+                    user_id=self.user_id,
+                    payload={
                         "plan_id": plan_id,
                         "error": str(e),
-                        "completed_steps": results
-                    }
-                }).execute()
-            except Exception:
-                pass
+                        "completed_steps": results,
+                    },
+                ),
+                context={"supabase": self.supabase},
+            )
 
             raise e

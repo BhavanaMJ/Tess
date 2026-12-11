@@ -82,8 +82,6 @@ TEMPORARY_CROSS_TABLE_EXCEPTIONS: Set[Tuple[str, str]] = {
     ("proactive", "profiles"),
     ("companion", "memories"),
     ("tools", "productivity_connections"),
-    # Scheduled for removal in Stage 2 P2:
-    ("agent", "productivity_events"),
 }
 
 

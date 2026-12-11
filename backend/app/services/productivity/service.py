@@ -3,6 +3,7 @@ from typing import List
 from datetime import datetime, date, timedelta
 from app.schemas.productivity import ProductivityConnection, ProductivityTask, ProductivitySummary
 from app.services.productivity.openproject import OpenProjectProvider
+import app.services.productivity.event_handlers  # noqa: F401 - register domain event handlers
 
 class ProductivityService:
     def __init__(self, supabase: Client, user_id: str):
