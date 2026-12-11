@@ -1,19 +1,41 @@
 import io
+from unittest.mock import MagicMock, patch
 import pytest
 from PIL import Image
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.core.auth import get_supabase_client
+from app.services.wardrobe.vision_provider import LocalNeuralVisionProvider
 
 client = TestClient(app)
 DEV_HEADERS = {"Authorization": "Bearer dev-token"}
 OTHER_USER_HEADERS = {"Authorization": "Bearer dev-user-2"}
 
+
+@pytest.fixture(autouse=True)
+def offline_capture_test_doubles():
+    """Keep capture tests deterministic and offline (no live Supabase or Ollama calls)."""
+    mock_supabase = MagicMock()
+    mock_supabase.table.side_effect = RuntimeError("Offline test mode: use SQLite fallback")
+    app.dependency_overrides[get_supabase_client] = lambda: mock_supabase
+    with patch(
+        "app.services.wardrobe.capture_service.get_vision_provider",
+        return_value=LocalNeuralVisionProvider(),
+    ):
+        yield
+    app.dependency_overrides.pop(get_supabase_client, None)
+
+
 def _generate_test_image(width=400, height=600, color=(50, 100, 200)) -> bytes:
-    """Generates a valid test JPEG in memory."""
-    img = Image.new("RGB", (width, height), color)
+    """Generates a valid test JPEG with a centered garment on a neutral background."""
+    canvas = Image.new("RGB", (width, height), (255, 255, 255))
+    garment_w = max(80, int(width * 0.6))
+    garment_h = max(100, int(height * 0.65))
+    garment = Image.new("RGB", (garment_w, garment_h), color)
+    canvas.paste(garment, ((width - garment_w) // 2, (height - garment_h) // 2))
     buf = io.BytesIO()
-    img.save(buf, format="JPEG", quality=90)
+    canvas.save(buf, format="JPEG", quality=90)
     return buf.getvalue()
 
 import os
