@@ -77,6 +77,7 @@ TABLE_OWNERS: Dict[str, str] = {
     "piggy_categories": "piggy",
     "piggy_subcategories": "piggy",
     "piggy_transaction_attachments": "piggy",
+    "piggy_jar_activities": "piggy",
 }
 
 # Zero API-to-API imports allowed

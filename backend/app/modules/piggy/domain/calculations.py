@@ -98,6 +98,7 @@ def is_effective_transaction(tx: dict) -> bool:
 def calculate_balances(
     accounts: Iterable[dict],
     transactions: Iterable[dict],
+    jar_ids: Optional[Iterable[str]] = None,
 ) -> Dict[str, Decimal]:
     """Calculate total available balance and separated emergency fund balance.
 
@@ -114,6 +115,7 @@ def calculate_balances(
     - Emergency funds are never double-counted in available_balance.
     """
     emergency_ids = set()
+    jar_id_set = set(jar_ids or ())
     available = ZERO
     emergency = ZERO
 
@@ -150,11 +152,17 @@ def calculate_balances(
             total_expense_all_time += amt
             if src_acc and src_acc in emergency_ids:
                 emergency -= amt
+            elif src_acc and src_acc in jar_id_set:
+                # Jar-funded expense: already deducted from available_balance at contribution time
+                pass
             else:
                 available -= amt
         elif tx_type == "SAVINGS_ALLOCATION":
-            # Not income, not expense. Moves spendable funds into savings jar or emergency fund.
-            if dst_acc and dst_acc in emergency_ids:
+            # Not income, not expense. Moves spendable funds into/out of savings jar or emergency fund.
+            if dst_acc == "__AVAILABLE__":
+                if src_acc not in emergency_ids:
+                    available += amt
+            elif dst_acc and dst_acc in emergency_ids:
                 if src_acc not in emergency_ids:
                     available -= amt
                     emergency += amt

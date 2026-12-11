@@ -23,6 +23,11 @@ _MIGRATION_010_PATH = (
     / "migrations"
     / "010_piggy_expense_manager.sql"
 )
+_MIGRATION_011_PATH = (
+    Path(__file__).resolve().parent.parent.parent.parent.parent
+    / "migrations"
+    / "011_piggy_savings_jars_v2.sql"
+)
 
 _BUILTIN_EXPENSE_CATEGORIES = [
     ("cat_exp_food", "Food & Dining", "restaurant", "#ED8298"),
@@ -73,9 +78,11 @@ class PiggySQLiteRepository:
     def _init_schema(self) -> None:
         sql = _MIGRATION_PATH.read_text(encoding="utf-8")
         sql_010 = _MIGRATION_010_PATH.read_text(encoding="utf-8")
+        sql_011 = _MIGRATION_011_PATH.read_text(encoding="utf-8")
         with self._get_connection() as conn:
             conn.executescript(sql)
             conn.executescript(sql_010)
+            conn.executescript(sql_011)
             cols = {
                 row["name"]
                 for row in conn.execute("PRAGMA table_info(piggy_transactions)").fetchall()
@@ -88,6 +95,20 @@ class PiggySQLiteRepository:
             ):
                 if col_name not in cols:
                     conn.execute(f"ALTER TABLE piggy_transactions ADD COLUMN {col_name} {col_def};")
+            jar_cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(piggy_savings_jars)").fetchall()
+            }
+            for col_name, col_def in (
+                ("description", "TEXT"),
+                ("jar_style", "TEXT DEFAULT 'classic'"),
+                ("paused_at", "TEXT"),
+                ("goal_reached_at", "TEXT"),
+                ("completed_at", "TEXT"),
+                ("archived_at", "TEXT"),
+            ):
+                if col_name not in jar_cols:
+                    conn.execute(f"ALTER TABLE piggy_savings_jars ADD COLUMN {col_name} {col_def};")
             self._seed_builtin_categories(conn)
 
     def _seed_builtin_categories(self, conn: sqlite3.Connection) -> None:
@@ -377,20 +398,23 @@ class PiggySQLiteRepository:
         jar_id = f"jar_{uuid.uuid4().hex[:12]}"
         target = format_decimal_str(to_decimal(data["target_amount"]))
         saved = format_decimal_str(to_decimal(data.get("saved_amount", "0.00")))
-        status = "COMPLETED" if to_decimal(saved) >= to_decimal(target) and to_decimal(target) > 0 else "ACTIVE"
+        reached = to_decimal(saved) >= to_decimal(target) and to_decimal(target) > 0
+        status = "GOAL_REACHED" if reached else "ACTIVE"
+        goal_reached_at = now if reached else None
         with self._get_connection() as conn:
             conn.execute(
                 """
                 INSERT INTO piggy_savings_jars (
-                    id, user_id, name, target_amount, saved_amount, currency,
-                    decimal_places, target_date, color_hex, icon_name, status,
-                    created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    id, user_id, name, description, target_amount, saved_amount, currency,
+                    decimal_places, target_date, color_hex, icon_name, jar_style, status,
+                    goal_reached_at, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     jar_id,
                     user_id,
                     data["name"].strip(),
+                    data.get("description"),
                     target,
                     saved,
                     data.get("currency", "INR"),
@@ -398,7 +422,9 @@ class PiggySQLiteRepository:
                     data.get("target_date"),
                     data.get("color_hex"),
                     data.get("icon_name"),
+                    data.get("jar_style", "classic"),
                     status,
+                    goal_reached_at,
                     now,
                     now,
                 ),
@@ -424,7 +450,20 @@ class PiggySQLiteRepository:
         if not existing:
             return None
 
-        allowed = {"name", "target_amount", "saved_amount", "target_date", "status"}
+        allowed = {
+            "name",
+            "description",
+            "target_amount",
+            "saved_amount",
+            "target_date",
+            "color_hex",
+            "jar_style",
+            "status",
+            "paused_at",
+            "goal_reached_at",
+            "completed_at",
+            "archived_at",
+        }
         fields: List[str] = []
         values: List[Any] = []
         for k, v in updates.items():
@@ -876,3 +915,478 @@ class PiggySQLiteRepository:
                 (att_id, user_id),
             )
         return existing
+
+    # ── Savings Jar Atomic Activities ────────────────────────────────────────
+
+    def list_jar_activities(
+        self, user_id: str, jar_id: str, limit: int = 50, offset: int = 0
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_jar_activities
+                WHERE jar_id = ? AND user_id = ?
+                ORDER BY created_at DESC
+                LIMIT ? OFFSET ?
+                """,
+                (jar_id, user_id, limit, offset),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def contribute_to_jar(
+        self,
+        user_id: str,
+        jar_id: str,
+        amount_str: str,
+        note: Optional[str] = None,
+        source_account_id: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        today_str = now[:10]
+        amt = to_decimal(amount_str)
+        conn = self._get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            if idempotency_key:
+                dup = conn.execute(
+                    "SELECT * FROM piggy_jar_activities WHERE user_id = ? AND idempotency_key = ?",
+                    (user_id, idempotency_key),
+                ).fetchone()
+                if dup:
+                    jar = conn.execute(
+                        "SELECT * FROM piggy_savings_jars WHERE id = ? AND user_id = ?",
+                        (jar_id, user_id),
+                    ).fetchone()
+                    conn.commit()
+                    return {"jar": dict(jar), "activity": dict(dup), "deduplicated": True}
+
+            jar_row = conn.execute(
+                "SELECT * FROM piggy_savings_jars WHERE id = ? AND user_id = ?",
+                (jar_id, user_id),
+            ).fetchone()
+            if not jar_row:
+                conn.rollback()
+                raise LookupError("Savings jar not found")
+            jar = dict(jar_row)
+            if jar["status"] in ("PAUSED", "ARCHIVED", "COMPLETED", "PURCHASE_CONFIRMED"):
+                conn.rollback()
+                raise ValueError(f"Cannot contribute to a jar in '{jar['status']}' state.")
+
+            new_saved = to_decimal(jar["saved_amount"]) + amt
+            target = to_decimal(jar["target_amount"])
+            new_status = "GOAL_REACHED" if new_saved >= target and target > 0 else jar["status"]
+            goal_reached_at = jar.get("goal_reached_at") or (now if new_status == "GOAL_REACHED" else None)
+
+            # Record SAVINGS_ALLOCATION in piggy_transactions (reduces available_balance, not income/expense)
+            tx_id = f"tx_{uuid.uuid4().hex[:12]}"
+            conn.execute(
+                """
+                INSERT INTO piggy_transactions (
+                    id, user_id, account_id, target_account_id, title,
+                    amount, currency, decimal_places, transaction_type,
+                    category, transaction_date, notes,
+                    is_simulated, is_reversed, is_deleted, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, 'INR', 2, 'SAVINGS_ALLOCATION', 'Savings', ?, ?, 0, 0, 0, ?, ?)
+                """,
+                (
+                    tx_id,
+                    user_id,
+                    source_account_id,
+                    jar_id,
+                    f"Saved to {jar['name']}",
+                    format_decimal_str(amt),
+                    today_str,
+                    note,
+                    now,
+                    now,
+                ),
+            )
+
+            act_id = f"jact_{uuid.uuid4().hex[:12]}"
+            conn.execute(
+                """
+                INSERT INTO piggy_jar_activities (
+                    id, user_id, jar_id, activity_type, amount, currency, decimal_places,
+                    note, source_account_id, linked_transaction_id, idempotency_key, created_at
+                ) VALUES (?, ?, ?, 'CONTRIBUTION', ?, 'INR', 2, ?, ?, ?, ?, ?)
+                """,
+                (
+                    act_id,
+                    user_id,
+                    jar_id,
+                    format_decimal_str(amt),
+                    note,
+                    source_account_id,
+                    tx_id,
+                    idempotency_key,
+                    now,
+                ),
+            )
+
+            conn.execute(
+                """
+                UPDATE piggy_savings_jars
+                SET saved_amount = ?, status = ?, goal_reached_at = ?, updated_at = ?
+                WHERE id = ? AND user_id = ?
+                """,
+                (format_decimal_str(new_saved), new_status, goal_reached_at, now, jar_id, user_id),
+            )
+            conn.commit()
+            updated_jar = dict(
+                conn.execute(
+                    "SELECT * FROM piggy_savings_jars WHERE id = ? AND user_id = ?",
+                    (jar_id, user_id),
+                ).fetchone()
+            )
+            act = dict(
+                conn.execute("SELECT * FROM piggy_jar_activities WHERE id = ?", (act_id,)).fetchone()
+            )
+            return {"jar": updated_jar, "activity": act, "deduplicated": False}
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def withdraw_from_jar(
+        self,
+        user_id: str,
+        jar_id: str,
+        amount_str: str,
+        note: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        today_str = now[:10]
+        amt = to_decimal(amount_str)
+        conn = self._get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            if idempotency_key:
+                dup = conn.execute(
+                    "SELECT * FROM piggy_jar_activities WHERE user_id = ? AND idempotency_key = ?",
+                    (user_id, idempotency_key),
+                ).fetchone()
+                if dup:
+                    jar = conn.execute(
+                        "SELECT * FROM piggy_savings_jars WHERE id = ? AND user_id = ?",
+                        (jar_id, user_id),
+                    ).fetchone()
+                    conn.commit()
+                    return {"jar": dict(jar), "activity": dict(dup), "deduplicated": True}
+
+            jar_row = conn.execute(
+                "SELECT * FROM piggy_savings_jars WHERE id = ? AND user_id = ?",
+                (jar_id, user_id),
+            ).fetchone()
+            if not jar_row:
+                conn.rollback()
+                raise LookupError("Savings jar not found")
+            jar = dict(jar_row)
+            if jar["status"] in ("PAUSED", "ARCHIVED", "COMPLETED"):
+                conn.rollback()
+                raise ValueError(f"Cannot withdraw from a jar in '{jar['status']}' state.")
+
+            current_saved = to_decimal(jar["saved_amount"])
+            if amt > current_saved:
+                conn.rollback()
+                raise ValueError("Insufficient jar balance for withdrawal.")
+
+            new_saved = current_saved - amt
+            target = to_decimal(jar["target_amount"])
+            new_status = jar["status"]
+            if jar["status"] == "GOAL_REACHED" and new_saved < target:
+                new_status = "ACTIVE"
+
+            tx_id = f"tx_{uuid.uuid4().hex[:12]}"
+            conn.execute(
+                """
+                INSERT INTO piggy_transactions (
+                    id, user_id, account_id, target_account_id, title,
+                    amount, currency, decimal_places, transaction_type,
+                    category, transaction_date, notes,
+                    is_simulated, is_reversed, is_deleted, created_at, updated_at
+                ) VALUES (?, ?, ?, '__AVAILABLE__', ?, ?, 'INR', 2, 'SAVINGS_ALLOCATION', 'Savings', ?, ?, 0, 0, 0, ?, ?)
+                """,
+                (
+                    tx_id,
+                    user_id,
+                    jar_id,
+                    f"Withdrawn from {jar['name']}",
+                    format_decimal_str(amt),
+                    today_str,
+                    note,
+                    now,
+                    now,
+                ),
+            )
+
+            act_id = f"jact_{uuid.uuid4().hex[:12]}"
+            conn.execute(
+                """
+                INSERT INTO piggy_jar_activities (
+                    id, user_id, jar_id, activity_type, amount, currency, decimal_places,
+                    note, linked_transaction_id, idempotency_key, created_at
+                ) VALUES (?, ?, ?, 'WITHDRAWAL', ?, 'INR', 2, ?, ?, ?, ?)
+                """,
+                (act_id, user_id, jar_id, format_decimal_str(amt), note, tx_id, idempotency_key, now),
+            )
+
+            conn.execute(
+                """
+                UPDATE piggy_savings_jars
+                SET saved_amount = ?, status = ?, updated_at = ?
+                WHERE id = ? AND user_id = ?
+                """,
+                (format_decimal_str(new_saved), new_status, now, jar_id, user_id),
+            )
+            conn.commit()
+            updated_jar = dict(
+                conn.execute(
+                    "SELECT * FROM piggy_savings_jars WHERE id = ? AND user_id = ?",
+                    (jar_id, user_id),
+                ).fetchone()
+            )
+            act = dict(
+                conn.execute("SELECT * FROM piggy_jar_activities WHERE id = ?", (act_id,)).fetchone()
+            )
+            return {"jar": updated_jar, "activity": act, "deduplicated": False}
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def confirm_jar_purchase(
+        self,
+        user_id: str,
+        jar_id: str,
+        purchase_amount_str: str,
+        purchase_date: str,
+        description: str,
+        category: str,
+        payment_method: Optional[str],
+        complete_jar: bool,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        amt = to_decimal(purchase_amount_str)
+        conn = self._get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            if idempotency_key:
+                dup = conn.execute(
+                    "SELECT * FROM piggy_jar_activities WHERE user_id = ? AND idempotency_key = ?",
+                    (user_id, idempotency_key),
+                ).fetchone()
+                if dup:
+                    jar = dict(
+                        conn.execute(
+                            "SELECT * FROM piggy_savings_jars WHERE id = ? AND user_id = ?",
+                            (jar_id, user_id),
+                        ).fetchone()
+                    )
+                    tx = dict(
+                        conn.execute(
+                            "SELECT *, 0 AS attachment_count FROM piggy_transactions WHERE id = ?",
+                            (dup["linked_transaction_id"],),
+                        ).fetchone()
+                    )
+                    conn.commit()
+                    return {"jar": jar, "transaction": tx, "remaining_amount": jar["saved_amount"]}
+
+            jar_row = conn.execute(
+                "SELECT * FROM piggy_savings_jars WHERE id = ? AND user_id = ?",
+                (jar_id, user_id),
+            ).fetchone()
+            if not jar_row:
+                conn.rollback()
+                raise LookupError("Savings jar not found")
+            jar = dict(jar_row)
+            if jar["status"] in ("ARCHIVED", "COMPLETED", "PURCHASE_CONFIRMED"):
+                conn.rollback()
+                raise ValueError(f"Purchase already confirmed or jar is '{jar['status']}'.")
+
+            current_saved = to_decimal(jar["saved_amount"])
+            if amt > current_saved:
+                conn.rollback()
+                raise ValueError("Purchase amount exceeds current jar balance.")
+
+            remaining = current_saved - amt
+            tx_id = f"tx_{uuid.uuid4().hex[:12]}"
+            conn.execute(
+                """
+                INSERT INTO piggy_transactions (
+                    id, user_id, account_id, title,
+                    amount, currency, decimal_places, transaction_type,
+                    category, payment_method, transaction_date, notes,
+                    is_simulated, is_reversed, is_deleted, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, 'INR', 2, 'EXPENSE', ?, ?, ?, ?, 0, 0, 0, ?, ?)
+                """,
+                (
+                    tx_id,
+                    user_id,
+                    jar_id,
+                    description.strip(),
+                    format_decimal_str(amt),
+                    category.strip(),
+                    payment_method,
+                    purchase_date,
+                    f"Confirmed purchase from jar: {jar['name']}",
+                    now,
+                    now,
+                ),
+            )
+
+            act_id = f"jact_{uuid.uuid4().hex[:12]}"
+            conn.execute(
+                """
+                INSERT INTO piggy_jar_activities (
+                    id, user_id, jar_id, activity_type, amount, currency, decimal_places,
+                    note, linked_transaction_id, idempotency_key, created_at
+                ) VALUES (?, ?, ?, 'PURCHASE_SPENDING', ?, 'INR', 2, ?, ?, ?, ?)
+                """,
+                (act_id, user_id, jar_id, format_decimal_str(amt), description.strip(), tx_id, idempotency_key, now),
+            )
+
+            new_status = "COMPLETED" if complete_jar else "PURCHASE_CONFIRMED"
+            completed_at = now if new_status == "COMPLETED" else None
+            conn.execute(
+                """
+                UPDATE piggy_savings_jars
+                SET saved_amount = ?, status = ?, completed_at = ?, updated_at = ?
+                WHERE id = ? AND user_id = ?
+                """,
+                (format_decimal_str(remaining), new_status, completed_at, now, jar_id, user_id),
+            )
+            conn.commit()
+            updated_jar = dict(
+                conn.execute(
+                    "SELECT * FROM piggy_savings_jars WHERE id = ? AND user_id = ?",
+                    (jar_id, user_id),
+                ).fetchone()
+            )
+            tx = dict(
+                conn.execute(
+                    "SELECT *, 0 AS attachment_count FROM piggy_transactions WHERE id = ?",
+                    (tx_id,),
+                ).fetchone()
+            )
+            return {
+                "jar": updated_jar,
+                "transaction": tx,
+                "remaining_amount": format_decimal_str(remaining),
+            }
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def reverse_jar_activity(
+        self, user_id: str, jar_id: str, activity_id: str
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        conn = self._get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            act_row = conn.execute(
+                "SELECT * FROM piggy_jar_activities WHERE id = ? AND jar_id = ? AND user_id = ?",
+                (activity_id, jar_id, user_id),
+            ).fetchone()
+            if not act_row:
+                conn.rollback()
+                raise LookupError("Jar activity not found")
+            act = dict(act_row)
+            if int(act.get("is_reversed", 0)) != 0:
+                conn.rollback()
+                raise ValueError("Activity has already been reversed.")
+            if act["activity_type"] not in ("CONTRIBUTION", "WITHDRAWAL", "PURCHASE_SPENDING"):
+                conn.rollback()
+                raise ValueError(f"Cannot reverse activity of type '{act['activity_type']}'.")
+
+            jar_row = conn.execute(
+                "SELECT * FROM piggy_savings_jars WHERE id = ? AND user_id = ?",
+                (jar_id, user_id),
+            ).fetchone()
+            if not jar_row:
+                conn.rollback()
+                raise LookupError("Savings jar not found")
+            jar = dict(jar_row)
+            amt = to_decimal(act["amount"])
+            current_saved = to_decimal(jar["saved_amount"])
+
+            if act["activity_type"] == "CONTRIBUTION":
+                if amt > current_saved:
+                    conn.rollback()
+                    raise ValueError("Cannot reverse contribution: insufficient jar balance.")
+                new_saved = current_saved - amt
+            else:
+                # WITHDRAWAL or PURCHASE_SPENDING: restore funds to jar
+                new_saved = current_saved + amt
+
+            conn.execute(
+                "UPDATE piggy_jar_activities SET is_reversed = 1 WHERE id = ?",
+                (activity_id,),
+            )
+            if act.get("linked_transaction_id"):
+                conn.execute(
+                    "UPDATE piggy_transactions SET is_reversed = 1, updated_at = ? WHERE id = ? AND user_id = ?",
+                    (now, act["linked_transaction_id"], user_id),
+                )
+
+            rev_id = f"jact_{uuid.uuid4().hex[:12]}"
+            conn.execute(
+                """
+                INSERT INTO piggy_jar_activities (
+                    id, user_id, jar_id, activity_type, amount, currency, decimal_places,
+                    note, reversal_of_id, created_at
+                ) VALUES (?, ?, ?, 'REVERSAL', ?, 'INR', 2, ?, ?, ?)
+                """,
+                (
+                    rev_id,
+                    user_id,
+                    jar_id,
+                    format_decimal_str(amt),
+                    f"Reversal of {act['activity_type']}",
+                    activity_id,
+                    now,
+                ),
+            )
+
+            target = to_decimal(jar["target_amount"])
+            new_status = jar["status"]
+            if new_status == "GOAL_REACHED" and new_saved < target:
+                new_status = "ACTIVE"
+            elif new_status == "ACTIVE" and new_saved >= target and target > 0:
+                new_status = "GOAL_REACHED"
+
+            conn.execute(
+                """
+                UPDATE piggy_savings_jars
+                SET saved_amount = ?, status = ?, updated_at = ?
+                WHERE id = ? AND user_id = ?
+                """,
+                (format_decimal_str(new_saved), new_status, now, jar_id, user_id),
+            )
+            conn.commit()
+            updated_jar = dict(
+                conn.execute(
+                    "SELECT * FROM piggy_savings_jars WHERE id = ? AND user_id = ?",
+                    (jar_id, user_id),
+                ).fetchone()
+            )
+            rev_act = dict(
+                conn.execute("SELECT * FROM piggy_jar_activities WHERE id = ?", (rev_id,)).fetchone()
+            )
+            return {"jar": updated_jar, "activity": rev_act}
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()

@@ -3,12 +3,14 @@ import '../../../theme/piggy_colors.dart';
 import '../../../theme/piggy_spacing.dart';
 import '../../../theme/piggy_typography.dart';
 import '../../../utils/currency_formatter.dart';
+import '../../../widgets/interactive_jar_visual.dart';
 import '../../../widgets/piggy_button.dart';
 import '../../../widgets/piggy_card.dart';
 import '../../../widgets/piggy_state_views.dart';
 import '../controllers/piggy_dashboard_controller.dart';
 import '../models/dashboard_models.dart';
 import '../services/piggy_api_service.dart';
+import 'jar_details_screen.dart';
 
 class SavingsGoalsScreen extends StatefulWidget {
   final PiggyDashboardController controller;
@@ -81,10 +83,12 @@ class _SavingsGoalsScreenState extends State<SavingsGoalsScreen> {
           ElevatedButton(
             onPressed: () async {
               if (!(formKey.currentState?.validate() ?? false)) return;
-              await widget.controller.updateSavingsJar(
+              await _api.contributeToJar(
                 jar.id,
-                addAmount: addCtrl.text.trim(),
+                amount: addCtrl.text.trim(),
+                idempotencyKey: 'ui_${DateTime.now().microsecondsSinceEpoch}',
               );
+              await widget.controller.loadDashboard(refresh: true);
               if (ctx.mounted) Navigator.pop(ctx);
               await _loadJars();
             },
@@ -290,66 +294,82 @@ class _SavingsGoalsScreenState extends State<SavingsGoalsScreen> {
                           }
                           final jar = jars[i];
                           return PiggyCard(
-                            child: Column(
+                            onTap: () async {
+                              await Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => JarDetailsScreen(
+                                    initialJar: jar,
+                                    controller: widget.controller,
+                                    apiService: _api,
+                                  ),
+                                ),
+                              );
+                              await _loadJars();
+                            },
+                            child: Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(jar.name, style: PiggyTypography.title(primary)),
-                                    ),
-                                    Text(
-                                      PiggyFormatter.formatPercentage(jar.progressPct),
-                                      style: PiggyTypography.monoAmount(PiggyColors.income),
-                                    ),
-                                  ],
+                                InteractiveJarVisual(
+                                  progressFraction: jar.progressFraction,
+                                  progressPctText: PiggyFormatter.formatPercentage(jar.progressPct),
+                                  isGoalReached: jar.status == 'GOAL_REACHED' || jar.status == 'COMPLETED',
+                                  size: 64,
                                 ),
-                                const SizedBox(height: PiggySpacing.sm),
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(PiggyRadius.pill),
-                                  child: LinearProgressIndicator(
-                                    value: jar.progressFraction,
-                                    minHeight: 10,
-                                    backgroundColor: PiggyColors.borderOf(context),
-                                    valueColor: const AlwaysStoppedAnimation<Color>(PiggyColors.coralPink),
-                                  ),
-                                ),
-                                const SizedBox(height: PiggySpacing.sm),
-                                Text(
-                                  '${PiggyFormatter.formatInr(jar.savedAmount)} saved of ${PiggyFormatter.formatInr(jar.targetAmount)}',
-                                  style: PiggyTypography.body(secondary),
-                                ),
-                                if (jar.estimatedCompletionDate != null) ...[
-                                  const SizedBox(height: PiggySpacing.xs),
-                                  Text(
-                                    'Estimated completion: ${PiggyFormatter.formatIsoDate(jar.estimatedCompletionDate!)}',
-                                    style: PiggyTypography.caption(PiggyColors.information),
-                                  ),
-                                ],
-                                const SizedBox(height: PiggySpacing.md),
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: PiggyButton(
-                                        label: 'Add Savings',
-                                        icon: Icons.add_rounded,
-                                        variant: PiggyButtonVariant.income,
-                                        onPressed: () => _showAddSavingsDialog(context, jar),
+                                const SizedBox(width: PiggySpacing.md),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(jar.name, style: PiggyTypography.title(primary)),
+                                          ),
+                                          Text(
+                                            jar.status,
+                                            style: PiggyTypography.caption(secondary, fontSize: 10),
+                                          ),
+                                        ],
                                       ),
-                                    ),
-                                    const SizedBox(width: PiggySpacing.sm),
-                                    IconButton(
-                                      tooltip: 'Edit Jar',
-                                      icon: const Icon(Icons.edit_outlined, size: 20),
-                                      onPressed: () => _showEditJarDialog(context, jar),
-                                    ),
-                                    IconButton(
-                                      tooltip: 'Delete Jar',
-                                      icon: const Icon(Icons.delete_outline_rounded,
-                                          size: 20, color: PiggyColors.expenses),
-                                      onPressed: () => _confirmDeleteJar(context, jar),
-                                    ),
-                                  ],
+                                      const SizedBox(height: PiggySpacing.xs),
+                                      Text(
+                                        '${PiggyFormatter.formatInr(jar.savedAmount)} of ${PiggyFormatter.formatInr(jar.targetAmount)}',
+                                        style: PiggyTypography.body(secondary),
+                                      ),
+                                      if (jar.estimatedCompletionDate != null) ...[
+                                        const SizedBox(height: PiggySpacing.xs),
+                                        Text(
+                                          'Est. ${PiggyFormatter.formatIsoDate(jar.estimatedCompletionDate!)}',
+                                          style: PiggyTypography.caption(PiggyColors.information),
+                                        ),
+                                      ],
+                                      const SizedBox(height: PiggySpacing.sm),
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: PiggyButton(
+                                              label: 'Add Savings',
+                                              icon: Icons.add_rounded,
+                                              variant: PiggyButtonVariant.income,
+                                              onPressed: () => _showAddSavingsDialog(context, jar),
+                                            ),
+                                          ),
+                                          const SizedBox(width: PiggySpacing.xs),
+                                          IconButton(
+                                            tooltip: 'Edit Jar',
+                                            icon: const Icon(Icons.edit_outlined, size: 20),
+                                            onPressed: () => _showEditJarDialog(context, jar),
+                                          ),
+                                          IconButton(
+                                            tooltip: 'Delete Jar',
+                                            icon: const Icon(Icons.delete_outline_rounded,
+                                                size: 20, color: PiggyColors.expenses),
+                                            onPressed: () => _confirmDeleteJar(context, jar),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ],
                             ),

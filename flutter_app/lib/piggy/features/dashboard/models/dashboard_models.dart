@@ -123,21 +123,29 @@ class MonthlyChartPoint {
 class SavingsJarModel {
   final String id;
   final String name;
+  final String? description;
   final String targetAmount;
   final String savedAmount;
+  final String remainingAmount;
   final String progressPct;
   final String? estimatedCompletionDate;
   final String? targetDate;
+  final String? colorHex;
+  final String jarStyle;
   final String status;
 
   const SavingsJarModel({
     required this.id,
     required this.name,
+    this.description,
     required this.targetAmount,
     required this.savedAmount,
+    this.remainingAmount = '0.00',
     required this.progressPct,
     this.estimatedCompletionDate,
     this.targetDate,
+    this.colorHex,
+    this.jarStyle = 'classic',
     required this.status,
   });
 
@@ -148,12 +156,115 @@ class SavingsJarModel {
     return SavingsJarModel(
       id: json['id'] as String,
       name: json['name'] as String? ?? '',
+      description: json['description'] as String?,
       targetAmount: json['target_amount'] as String? ?? '0.00',
       savedAmount: json['saved_amount'] as String? ?? '0.00',
+      remainingAmount: json['remaining_amount'] as String? ?? '0.00',
       progressPct: json['progress_pct'] as String? ?? '0.00',
       estimatedCompletionDate: json['estimated_completion_date'] as String?,
       targetDate: json['target_date'] as String?,
+      colorHex: json['color_hex'] as String?,
+      jarStyle: json['jar_style'] as String? ?? 'classic',
       status: json['status'] as String? ?? 'ACTIVE',
+    );
+  }
+}
+
+class JarActivityModel {
+  final String id;
+  final String jarId;
+  final String activityType;
+  final String amount;
+  final String? note;
+  final bool isReversed;
+  final String createdAt;
+
+  const JarActivityModel({
+    required this.id,
+    required this.jarId,
+    required this.activityType,
+    required this.amount,
+    this.note,
+    this.isReversed = false,
+    required this.createdAt,
+  });
+
+  factory JarActivityModel.fromJson(Map<String, dynamic> json) {
+    return JarActivityModel(
+      id: json['id'] as String,
+      jarId: json['jar_id'] as String? ?? '',
+      activityType: json['activity_type'] as String? ?? 'CONTRIBUTION',
+      amount: json['amount'] as String? ?? '0.00',
+      note: json['note'] as String?,
+      isReversed: json['is_reversed'] as bool? ?? false,
+      createdAt: json['created_at'] as String? ?? '',
+    );
+  }
+}
+
+class JarMilestoneModel {
+  final int percent;
+  final bool reached;
+  final String label;
+
+  const JarMilestoneModel({
+    required this.percent,
+    required this.reached,
+    required this.label,
+  });
+
+  factory JarMilestoneModel.fromJson(Map<String, dynamic> json) {
+    return JarMilestoneModel(
+      percent: json['percent'] as int? ?? 0,
+      reached: json['reached'] as bool? ?? false,
+      label: json['label'] as String? ?? '',
+    );
+  }
+}
+
+class JarProgressModel {
+  final String jarId;
+  final String savedAmount;
+  final String targetAmount;
+  final String remainingAmount;
+  final String progressPct;
+  final String contributionTotal;
+  final String withdrawalTotal;
+  final String averageContribution;
+  final int? daysRemaining;
+  final String? estimatedCompletionDate;
+  final List<JarMilestoneModel> milestones;
+
+  const JarProgressModel({
+    required this.jarId,
+    required this.savedAmount,
+    required this.targetAmount,
+    required this.remainingAmount,
+    required this.progressPct,
+    required this.contributionTotal,
+    required this.withdrawalTotal,
+    required this.averageContribution,
+    this.daysRemaining,
+    this.estimatedCompletionDate,
+    required this.milestones,
+  });
+
+  factory JarProgressModel.fromJson(Map<String, dynamic> json) {
+    final rawM = json['milestones'] as List<dynamic>? ?? [];
+    return JarProgressModel(
+      jarId: json['jar_id'] as String? ?? '',
+      savedAmount: json['saved_amount'] as String? ?? '0.00',
+      targetAmount: json['target_amount'] as String? ?? '0.00',
+      remainingAmount: json['remaining_amount'] as String? ?? '0.00',
+      progressPct: json['progress_pct'] as String? ?? '0.00',
+      contributionTotal: json['contribution_total'] as String? ?? '0.00',
+      withdrawalTotal: json['withdrawal_total'] as String? ?? '0.00',
+      averageContribution: json['average_contribution'] as String? ?? '0.00',
+      daysRemaining: json['days_remaining'] as int?,
+      estimatedCompletionDate: json['estimated_completion_date'] as String?,
+      milestones: rawM
+          .map((e) => JarMilestoneModel.fromJson(e as Map<String, dynamic>))
+          .toList(),
     );
   }
 }

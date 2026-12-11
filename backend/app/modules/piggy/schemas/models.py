@@ -175,6 +175,7 @@ class AttachmentResponse(BaseModel):
 
 class SavingsJarCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
+    description: Optional[str] = Field(default=None, max_length=300)
     target_amount: str = Field(..., min_length=1)
     saved_amount: str = Field(default="0.00")
     currency: str = Field(default="INR", min_length=3, max_length=3)
@@ -182,23 +183,32 @@ class SavingsJarCreate(BaseModel):
     target_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     color_hex: Optional[str] = None
     icon_name: Optional[str] = None
+    jar_style: str = Field(default="classic", max_length=40)
 
 
 class SavingsJarUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    description: Optional[str] = Field(default=None, max_length=300)
     target_amount: Optional[str] = None
     saved_amount: Optional[str] = None
     add_amount: Optional[str] = None
     target_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
-    status: Optional[str] = Field(default=None, pattern=r"^(ACTIVE|COMPLETED|PAUSED)$")
+    color_hex: Optional[str] = None
+    jar_style: Optional[str] = Field(default=None, max_length=40)
+    status: Optional[str] = Field(
+        default=None,
+        pattern=r"^(ACTIVE|PAUSED|GOAL_REACHED|PURCHASE_CONFIRMED|COMPLETED|ARCHIVED)$",
+    )
 
 
 class SavingsJarResponse(BaseModel):
     id: str
     user_id: str
     name: str
+    description: Optional[str] = None
     target_amount: str
     saved_amount: str
+    remaining_amount: str = "0.00"
     currency: str
     decimal_places: int
     progress_pct: str
@@ -206,9 +216,84 @@ class SavingsJarResponse(BaseModel):
     target_date: Optional[str] = None
     color_hex: Optional[str] = None
     icon_name: Optional[str] = None
+    jar_style: str = "classic"
     status: str
+    paused_at: Optional[str] = None
+    goal_reached_at: Optional[str] = None
+    completed_at: Optional[str] = None
+    archived_at: Optional[str] = None
     created_at: str
     updated_at: str
+
+
+class JarAmountRequest(BaseModel):
+    amount: str = Field(..., min_length=1)
+    note: Optional[str] = Field(default=None, max_length=300)
+    source_account_id: Optional[str] = None
+    idempotency_key: Optional[str] = Field(default=None, max_length=80)
+
+
+class JarTransferRequest(BaseModel):
+    target_jar_id: str = Field(..., min_length=1)
+    amount: str = Field(..., min_length=1)
+    note: Optional[str] = Field(default=None, max_length=300)
+    idempotency_key: Optional[str] = Field(default=None, max_length=80)
+
+
+class JarPurchaseConfirmationRequest(BaseModel):
+    purchase_amount: str = Field(..., min_length=1)
+    purchase_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    description: str = Field(..., min_length=1, max_length=160)
+    category: str = Field(default="Shopping", min_length=1, max_length=80)
+    payment_method: Optional[str] = Field(default="UPI", max_length=60)
+    complete_jar: bool = True
+    idempotency_key: Optional[str] = Field(default=None, max_length=80)
+
+
+class JarActivityResponse(BaseModel):
+    id: str
+    user_id: str
+    jar_id: str
+    activity_type: str
+    amount: str
+    currency: str
+    decimal_places: int
+    note: Optional[str] = None
+    source_account_id: Optional[str] = None
+    linked_transaction_id: Optional[str] = None
+    linked_transfer_id: Optional[str] = None
+    reversal_of_id: Optional[str] = None
+    is_reversed: bool = False
+    created_at: str
+
+
+class JarMilestone(BaseModel):
+    percent: int
+    reached: bool
+    label: str
+
+
+class JarProgressResponse(BaseModel):
+    jar_id: str
+    saved_amount: str
+    target_amount: str
+    remaining_amount: str
+    progress_pct: str
+    contribution_total: str
+    withdrawal_total: str
+    average_contribution: str
+    days_remaining: Optional[int] = None
+    required_per_day: Optional[str] = None
+    required_per_week: Optional[str] = None
+    required_per_month: Optional[str] = None
+    estimated_completion_date: Optional[str] = None
+    milestones: List[JarMilestone]
+
+
+class JarPurchaseConfirmationResponse(BaseModel):
+    jar: SavingsJarResponse
+    transaction: TransactionResponse
+    remaining_amount: str
 
 
 class BudgetUpsert(BaseModel):

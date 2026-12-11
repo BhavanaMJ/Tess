@@ -49,6 +49,12 @@ from ..schemas.models import (
     CategoryUpdate,
     DashboardResponse,
     FinancialInsight,
+    JarActivityResponse,
+    JarAmountRequest,
+    JarMilestone,
+    JarProgressResponse,
+    JarPurchaseConfirmationRequest,
+    JarPurchaseConfirmationResponse,
     MonthlyChartPoint,
     PeriodFinancialSummary,
     PeriodInfo,
@@ -431,7 +437,7 @@ class PiggyDashboardService:
         bills = self._repo.list_bills(user_id)
 
         # 1. Balances
-        bal = calculate_balances(accounts, transactions)
+        bal = calculate_balances(accounts, transactions, jar_ids=[j["id"] for j in jars])
         opening_total = sum(
             (
                 to_decimal(a["opening_balance"])
@@ -831,14 +837,17 @@ class PiggyDashboardService:
     ) -> SavingsJarResponse:
         saved = to_decimal(row["saved_amount"])
         target = to_decimal(row["target_amount"])
+        remaining = max(ZERO, target - saved)
         pct = calculate_goal_progress(saved, target)
         est = estimate_jar_completion_date(saved, target, monthly_pace, ref)
         return SavingsJarResponse(
             id=row["id"],
             user_id=row["user_id"],
             name=row["name"],
+            description=row.get("description"),
             target_amount=row["target_amount"],
             saved_amount=row["saved_amount"],
+            remaining_amount=format_decimal_str(remaining),
             currency=row["currency"],
             decimal_places=int(row["decimal_places"]),
             progress_pct=format_decimal_str(pct),
@@ -846,7 +855,12 @@ class PiggyDashboardService:
             target_date=row.get("target_date"),
             color_hex=row.get("color_hex"),
             icon_name=row.get("icon_name"),
+            jar_style=row.get("jar_style") or "classic",
             status=row["status"],
+            paused_at=row.get("paused_at"),
+            goal_reached_at=row.get("goal_reached_at"),
+            completed_at=row.get("completed_at"),
+            archived_at=row.get("archived_at"),
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )
@@ -1057,3 +1071,258 @@ class PiggyDashboardService:
         except Exception:
             pass
         return True
+
+    # ── Feature 03: Interactive Savings Jars ─────────────────────────────────
+
+    def get_savings_jar(
+        self, user_id: str, jar_id: str, reference_date: Optional[date] = None
+    ) -> Optional[SavingsJarResponse]:
+        row = self._repo.get_savings_jar(user_id, jar_id)
+        if not row:
+            return None
+        ref = reference_date or date.today()
+        txs = self._repo.list_all_transactions(user_id)
+        monthly_pace = self._estimate_monthly_savings_pace(txs, ref)
+        return self._to_jar_response(row, monthly_pace, ref)
+
+    def list_completed_jars(
+        self, user_id: str, reference_date: Optional[date] = None
+    ) -> List[SavingsJarResponse]:
+        ref = reference_date or date.today()
+        rows = self._repo.list_savings_jars(user_id)
+        txs = self._repo.list_all_transactions(user_id)
+        monthly_pace = self._estimate_monthly_savings_pace(txs, ref)
+        return [
+            self._to_jar_response(r, monthly_pace, ref)
+            for r in rows
+            if r["status"] in ("COMPLETED", "PURCHASE_CONFIRMED", "GOAL_REACHED")
+        ]
+
+    def pause_jar(self, user_id: str, jar_id: str) -> Optional[SavingsJarResponse]:
+        existing = self._repo.get_savings_jar(user_id, jar_id)
+        if not existing:
+            return None
+        if existing["status"] not in ("ACTIVE", "GOAL_REACHED"):
+            raise ValueError(f"Cannot pause a jar in '{existing['status']}' state.")
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc).isoformat()
+        row = self._repo.update_savings_jar(
+            user_id, jar_id, {"status": "PAUSED", "paused_at": now}
+        )
+        return self._to_jar_response(row, ZERO, date.today()) if row else None
+
+    def resume_jar(self, user_id: str, jar_id: str) -> Optional[SavingsJarResponse]:
+        existing = self._repo.get_savings_jar(user_id, jar_id)
+        if not existing:
+            return None
+        if existing["status"] not in ("PAUSED", "ARCHIVED"):
+            raise ValueError(f"Cannot resume a jar in '{existing['status']}' state.")
+        saved = to_decimal(existing["saved_amount"])
+        target = to_decimal(existing["target_amount"])
+        new_status = "GOAL_REACHED" if saved >= target and target > 0 else "ACTIVE"
+        row = self._repo.update_savings_jar(user_id, jar_id, {"status": new_status})
+        return self._to_jar_response(row, ZERO, date.today()) if row else None
+
+    def archive_jar(self, user_id: str, jar_id: str) -> Optional[SavingsJarResponse]:
+        existing = self._repo.get_savings_jar(user_id, jar_id)
+        if not existing:
+            return None
+        if existing["status"] == "ARCHIVED":
+            raise ValueError("Jar is already archived.")
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc).isoformat()
+        row = self._repo.update_savings_jar(
+            user_id, jar_id, {"status": "ARCHIVED", "archived_at": now}
+        )
+        return self._to_jar_response(row, ZERO, date.today()) if row else None
+
+    def contribute_to_jar(
+        self, user_id: str, jar_id: str, payload: JarAmountRequest
+    ) -> SavingsJarResponse:
+        amt = parse_decimal_strict(payload.amount)
+        if amt <= ZERO:
+            raise ValueError("Contribution amount must be greater than zero.")
+        res = self._repo.contribute_to_jar(
+            user_id=user_id,
+            jar_id=jar_id,
+            amount_str=format_decimal_str(amt),
+            note=payload.note,
+            source_account_id=payload.source_account_id,
+            idempotency_key=payload.idempotency_key,
+        )
+        jar_row = res["jar"]
+        if not res.get("deduplicated"):
+            self._emit_event(
+                "piggy.jar.contributed",
+                user_id,
+                {"jar_id": jar_id, "amount": format_decimal_str(amt)},
+            )
+            if jar_row["status"] == "GOAL_REACHED":
+                self._emit_event(
+                    "piggy.jar.goal_reached",
+                    user_id,
+                    {"jar_id": jar_id, "name": jar_row["name"]},
+                )
+        ref = date.today()
+        txs = self._repo.list_all_transactions(user_id)
+        monthly_pace = self._estimate_monthly_savings_pace(txs, ref)
+        return self._to_jar_response(jar_row, monthly_pace, ref)
+
+    def withdraw_from_jar(
+        self, user_id: str, jar_id: str, payload: JarAmountRequest
+    ) -> SavingsJarResponse:
+        amt = parse_decimal_strict(payload.amount)
+        if amt <= ZERO:
+            raise ValueError("Withdrawal amount must be greater than zero.")
+        res = self._repo.withdraw_from_jar(
+            user_id=user_id,
+            jar_id=jar_id,
+            amount_str=format_decimal_str(amt),
+            note=payload.note,
+            idempotency_key=payload.idempotency_key,
+        )
+        ref = date.today()
+        txs = self._repo.list_all_transactions(user_id)
+        monthly_pace = self._estimate_monthly_savings_pace(txs, ref)
+        return self._to_jar_response(res["jar"], monthly_pace, ref)
+
+    def confirm_jar_purchase(
+        self, user_id: str, jar_id: str, payload: JarPurchaseConfirmationRequest
+    ) -> JarPurchaseConfirmationResponse:
+        amt = parse_decimal_strict(payload.purchase_amount)
+        if amt <= ZERO:
+            raise ValueError("Purchase amount must be greater than zero.")
+        res = self._repo.confirm_jar_purchase(
+            user_id=user_id,
+            jar_id=jar_id,
+            purchase_amount_str=format_decimal_str(amt),
+            purchase_date=payload.purchase_date,
+            description=payload.description,
+            category=payload.category,
+            payment_method=payload.payment_method,
+            complete_jar=payload.complete_jar,
+            idempotency_key=payload.idempotency_key,
+        )
+        self._emit_event(
+            "piggy.jar.purchase_confirmed",
+            user_id,
+            {"jar_id": jar_id, "transaction_id": res["transaction"]["id"]},
+        )
+        ref = date.today()
+        txs = self._repo.list_all_transactions(user_id)
+        monthly_pace = self._estimate_monthly_savings_pace(txs, ref)
+        return JarPurchaseConfirmationResponse(
+            jar=self._to_jar_response(res["jar"], monthly_pace, ref),
+            transaction=self._to_tx_response(res["transaction"]),
+            remaining_amount=res["remaining_amount"],
+        )
+
+    def reverse_jar_activity(
+        self, user_id: str, jar_id: str, activity_id: str
+    ) -> SavingsJarResponse:
+        res = self._repo.reverse_jar_activity(user_id, jar_id, activity_id)
+        ref = date.today()
+        txs = self._repo.list_all_transactions(user_id)
+        monthly_pace = self._estimate_monthly_savings_pace(txs, ref)
+        return self._to_jar_response(res["jar"], monthly_pace, ref)
+
+    def list_jar_activities(
+        self, user_id: str, jar_id: str, limit: int = 50, offset: int = 0
+    ) -> Optional[List[JarActivityResponse]]:
+        jar = self._repo.get_savings_jar(user_id, jar_id)
+        if not jar:
+            return None
+        rows = self._repo.list_jar_activities(user_id, jar_id, limit=limit, offset=offset)
+        return [
+            JarActivityResponse(
+                id=r["id"],
+                user_id=r["user_id"],
+                jar_id=r["jar_id"],
+                activity_type=r["activity_type"],
+                amount=r["amount"],
+                currency=r["currency"],
+                decimal_places=int(r["decimal_places"]),
+                note=r.get("note"),
+                source_account_id=r.get("source_account_id"),
+                linked_transaction_id=r.get("linked_transaction_id"),
+                linked_transfer_id=r.get("linked_transfer_id"),
+                reversal_of_id=r.get("reversal_of_id"),
+                is_reversed=bool(r.get("is_reversed", 0)),
+                created_at=r["created_at"],
+            )
+            for r in rows
+        ]
+
+    def get_jar_progress(
+        self, user_id: str, jar_id: str, reference_date: Optional[date] = None
+    ) -> Optional[JarProgressResponse]:
+        jar = self._repo.get_savings_jar(user_id, jar_id)
+        if not jar:
+            return None
+        ref = reference_date or date.today()
+        saved = to_decimal(jar["saved_amount"])
+        target = to_decimal(jar["target_amount"])
+        remaining = max(ZERO, target - saved)
+        pct = calculate_goal_progress(saved, target)
+
+        activities = self._repo.list_jar_activities(user_id, jar_id, limit=500, offset=0)
+        contrib_amts = [
+            to_decimal(a["amount"])
+            for a in activities
+            if a["activity_type"] == "CONTRIBUTION" and int(a.get("is_reversed", 0)) == 0
+        ]
+        withdraw_amts = [
+            to_decimal(a["amount"])
+            for a in activities
+            if a["activity_type"] == "WITHDRAWAL" and int(a.get("is_reversed", 0)) == 0
+        ]
+        contrib_total = sum(contrib_amts, ZERO)
+        withdraw_total = sum(withdraw_amts, ZERO)
+        avg_contrib = (
+            (contrib_total / Decimal(len(contrib_amts))).quantize(Decimal("0.01"))
+            if contrib_amts
+            else ZERO
+        )
+
+        days_rem: Optional[int] = None
+        req_day: Optional[str] = None
+        req_week: Optional[str] = None
+        req_month: Optional[str] = None
+        if jar.get("target_date"):
+            try:
+                t_date = date.fromisoformat(jar["target_date"])
+                days_rem = (t_date - ref).days
+                if days_rem > 0 and remaining > ZERO:
+                    req_day = format_decimal_str(remaining / Decimal(days_rem))
+                    weeks = max(Decimal("1"), Decimal(days_rem) / Decimal("7"))
+                    months = max(Decimal("1"), Decimal(days_rem) / Decimal("30"))
+                    req_week = format_decimal_str(remaining / weeks)
+                    req_month = format_decimal_str(remaining / months)
+            except ValueError:
+                pass
+
+        txs = self._repo.list_all_transactions(user_id)
+        monthly_pace = self._estimate_monthly_savings_pace(txs, ref)
+        est = estimate_jar_completion_date(saved, target, monthly_pace, ref)
+
+        milestones = [
+            JarMilestone(percent=m, reached=pct >= Decimal(str(m)), label=f"{m}% Saved")
+            for m in (25, 50, 75, 100)
+        ]
+
+        return JarProgressResponse(
+            jar_id=jar_id,
+            saved_amount=format_decimal_str(saved),
+            target_amount=format_decimal_str(target),
+            remaining_amount=format_decimal_str(remaining),
+            progress_pct=format_decimal_str(pct),
+            contribution_total=format_decimal_str(contrib_total),
+            withdrawal_total=format_decimal_str(withdraw_total),
+            average_contribution=format_decimal_str(avg_contrib),
+            days_remaining=days_rem,
+            required_per_day=req_day,
+            required_per_week=req_week,
+            required_per_month=req_month,
+            estimated_completion_date=est,
+            milestones=milestones,
+        )

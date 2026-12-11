@@ -21,6 +21,11 @@ from ..schemas.models import (
     CategoryResponse,
     CategoryUpdate,
     DashboardResponse,
+    JarActivityResponse,
+    JarAmountRequest,
+    JarProgressResponse,
+    JarPurchaseConfirmationRequest,
+    JarPurchaseConfirmationResponse,
     ReportingPeriod,
     SavingsJarCreate,
     SavingsJarResponse,
@@ -504,3 +509,163 @@ def delete_attachment(
 ) -> None:
     if not service.delete_attachment(get_user_id(user), att_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Attachment not found")
+
+
+# ── Feature 03: Interactive Savings Jars ─────────────────────────────────────
+
+
+@router.get("/savings-jars/completed", response_model=List[SavingsJarResponse])
+def list_completed_jars(
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> List[SavingsJarResponse]:
+    return service.list_completed_jars(get_user_id(user))
+
+
+@router.get("/savings-jars/{jar_id}", response_model=SavingsJarResponse)
+def get_savings_jar(
+    jar_id: str,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> SavingsJarResponse:
+    jar = service.get_savings_jar(get_user_id(user), jar_id)
+    if not jar:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Savings jar not found")
+    return jar
+
+
+@router.post("/savings-jars/{jar_id}/contributions", response_model=SavingsJarResponse)
+def contribute_to_jar(
+    jar_id: str,
+    payload: JarAmountRequest,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> SavingsJarResponse:
+    try:
+        return service.contribute_to_jar(get_user_id(user), jar_id, payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/savings-jars/{jar_id}/withdrawals", response_model=SavingsJarResponse)
+def withdraw_from_jar(
+    jar_id: str,
+    payload: JarAmountRequest,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> SavingsJarResponse:
+    try:
+        return service.withdraw_from_jar(get_user_id(user), jar_id, payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/savings-jars/{jar_id}/pause", response_model=SavingsJarResponse)
+def pause_jar(
+    jar_id: str,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> SavingsJarResponse:
+    try:
+        jar = service.pause_jar(get_user_id(user), jar_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not jar:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Savings jar not found")
+    return jar
+
+
+@router.post("/savings-jars/{jar_id}/resume", response_model=SavingsJarResponse)
+def resume_jar(
+    jar_id: str,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> SavingsJarResponse:
+    try:
+        jar = service.resume_jar(get_user_id(user), jar_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not jar:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Savings jar not found")
+    return jar
+
+
+@router.post("/savings-jars/{jar_id}/archive", response_model=SavingsJarResponse)
+def archive_jar(
+    jar_id: str,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> SavingsJarResponse:
+    try:
+        jar = service.archive_jar(get_user_id(user), jar_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not jar:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Savings jar not found")
+    return jar
+
+
+@router.get("/savings-jars/{jar_id}/activities", response_model=List[JarActivityResponse])
+def list_jar_activities(
+    jar_id: str,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> List[JarActivityResponse]:
+    acts = service.list_jar_activities(get_user_id(user), jar_id, limit=limit, offset=offset)
+    if acts is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Savings jar not found")
+    return acts
+
+
+@router.get("/savings-jars/{jar_id}/progress", response_model=JarProgressResponse)
+def get_jar_progress(
+    jar_id: str,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> JarProgressResponse:
+    prog = service.get_jar_progress(get_user_id(user), jar_id)
+    if not prog:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Savings jar not found")
+    return prog
+
+
+@router.post(
+    "/savings-jars/{jar_id}/purchase-confirmation",
+    response_model=JarPurchaseConfirmationResponse,
+)
+def confirm_jar_purchase(
+    jar_id: str,
+    payload: JarPurchaseConfirmationRequest,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> JarPurchaseConfirmationResponse:
+    try:
+        return service.confirm_jar_purchase(get_user_id(user), jar_id, payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post(
+    "/savings-jars/{jar_id}/activities/{activity_id}/reverse",
+    response_model=SavingsJarResponse,
+)
+def reverse_jar_activity(
+    jar_id: str,
+    activity_id: str,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> SavingsJarResponse:
+    try:
+        return service.reverse_jar_activity(get_user_id(user), jar_id, activity_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc

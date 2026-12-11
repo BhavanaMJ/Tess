@@ -178,20 +178,119 @@ class PiggyApiService {
 
   Future<SavingsJarModel> createSavingsJar({
     required String name,
+    String? description,
     required String targetAmount,
     String savedAmount = '0.00',
     String? targetDate,
+    String? colorHex,
+    String jarStyle = 'classic',
   }) async {
     final resp = await _apiClient.post(
       '$_prefix/savings-jars',
       body: {
         'name': name,
+        if (description != null) 'description': description,
         'target_amount': targetAmount,
         'saved_amount': savedAmount,
         'currency': 'INR',
         'decimal_places': 2,
         'target_date': targetDate,
+        if (colorHex != null) 'color_hex': colorHex,
+        'jar_style': jarStyle,
       },
+    );
+    return SavingsJarModel.fromJson(resp as Map<String, dynamic>);
+  }
+
+  Future<SavingsJarModel> contributeToJar(
+    String jarId, {
+    required String amount,
+    String? note,
+    String? idempotencyKey,
+  }) async {
+    final resp = await _apiClient.post(
+      '$_prefix/savings-jars/$jarId/contributions',
+      body: {
+        'amount': amount,
+        if (note != null) 'note': note,
+        if (idempotencyKey != null) 'idempotency_key': idempotencyKey,
+      },
+    );
+    return SavingsJarModel.fromJson(resp as Map<String, dynamic>);
+  }
+
+  Future<SavingsJarModel> withdrawFromJar(
+    String jarId, {
+    required String amount,
+    String? note,
+    String? idempotencyKey,
+  }) async {
+    final resp = await _apiClient.post(
+      '$_prefix/savings-jars/$jarId/withdrawals',
+      body: {
+        'amount': amount,
+        if (note != null) 'note': note,
+        if (idempotencyKey != null) 'idempotency_key': idempotencyKey,
+      },
+    );
+    return SavingsJarModel.fromJson(resp as Map<String, dynamic>);
+  }
+
+  Future<SavingsJarModel> pauseJar(String jarId) async {
+    final resp = await _apiClient.post('$_prefix/savings-jars/$jarId/pause');
+    return SavingsJarModel.fromJson(resp as Map<String, dynamic>);
+  }
+
+  Future<SavingsJarModel> resumeJar(String jarId) async {
+    final resp = await _apiClient.post('$_prefix/savings-jars/$jarId/resume');
+    return SavingsJarModel.fromJson(resp as Map<String, dynamic>);
+  }
+
+  Future<SavingsJarModel> archiveJar(String jarId) async {
+    final resp = await _apiClient.post('$_prefix/savings-jars/$jarId/archive');
+    return SavingsJarModel.fromJson(resp as Map<String, dynamic>);
+  }
+
+  Future<List<JarActivityModel>> listJarActivities(String jarId) async {
+    final resp = await _apiClient.get('$_prefix/savings-jars/$jarId/activities');
+    final list = resp as List<dynamic>;
+    return list
+        .map((e) => JarActivityModel.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<JarProgressModel> getJarProgress(String jarId) async {
+    final resp = await _apiClient.get('$_prefix/savings-jars/$jarId/progress');
+    return JarProgressModel.fromJson(resp as Map<String, dynamic>);
+  }
+
+  Future<SavingsJarModel> confirmJarPurchase(
+    String jarId, {
+    required String purchaseAmount,
+    required String purchaseDate,
+    required String description,
+    String category = 'Shopping',
+    bool completeJar = true,
+    String? idempotencyKey,
+  }) async {
+    final resp = await _apiClient.post(
+      '$_prefix/savings-jars/$jarId/purchase-confirmation',
+      body: {
+        'purchase_amount': purchaseAmount,
+        'purchase_date': purchaseDate,
+        'description': description,
+        'category': category,
+        'complete_jar': completeJar,
+        if (idempotencyKey != null) 'idempotency_key': idempotencyKey,
+      },
+    );
+    final map = resp as Map<String, dynamic>;
+    return SavingsJarModel.fromJson(map['jar'] as Map<String, dynamic>);
+  }
+
+  Future<SavingsJarModel> reverseJarActivity(String jarId, String activityId) async {
+    final resp = await _apiClient.post(
+      '$_prefix/savings-jars/$jarId/activities/$activityId/reverse',
     );
     return SavingsJarModel.fromJson(resp as Map<String, dynamic>);
   }
