@@ -10,6 +10,7 @@ from app.schemas.calendar import (
     OutfitPlanUpdate,
     OutfitPlanResponse,
     ActualWearCreate,
+    ActualWearUpdate,
     ActualWearResponse,
     CalendarDayDetailResponse,
     CalendarWeekResponse,
@@ -18,8 +19,8 @@ from app.schemas.calendar import (
     UnusedGarmentItem,
     RepetitionCheckResponse,
 )
-from app.schemas.outfit import OutfitResponse, OutfitWearRequest
-from app.core.local_db import LocalWardrobeDB
+from app.schemas.outfit import OutfitResponse, OutfitItemSummary, OutfitWearRequest
+from app.services.wardrobe.local_db import LocalWardrobeDB
 from app.services.wardrobe.outfit_service import OutfitService
 from app.services.wardrobe.weather_service import WeatherService
 
@@ -46,13 +47,22 @@ class CalendarService:
 
     # --- 1. OUTFIT PLANNING ---
     def create_plan(self, req: OutfitPlanCreate) -> OutfitPlanResponse:
-        outfit = self.outfit_service.get_outfit(req.outfit_id)
-        if not outfit:
-            raise ValueError(f"Outfit {req.outfit_id} not found.")
-
-        # Check repetition warning
-        rep_check = self.check_repetition(req.outfit_id, req.planned_date)
-        rep_warning = rep_check.message if rep_check.is_repeated else None
+        if req.outfit_id and req.outfit_id != "custom_clothes":
+            outfit = self.outfit_service.get_outfit(req.outfit_id)
+            if not outfit:
+                raise ValueError(f"Outfit {req.outfit_id} not found.")
+            outfit_id = req.outfit_id
+            rep_check = self.check_repetition(outfit_id, req.planned_date)
+            rep_warning = rep_check.message if rep_check.is_repeated else None
+        else:
+            if not req.item_ids and not (req.notes and req.notes.strip()):
+                raise ValueError("Please select at least one garment or enter a note.")
+            outfit_id = "custom_clothes"
+            outfit = self._build_custom_clothes_outfit({
+                "item_ids": req.item_ids or [],
+                "notes": req.notes,
+            })
+            rep_warning = None
 
         plan_id = f"plan_{uuid.uuid4().hex[:10]}"
         now = datetime.now(timezone.utc)
@@ -60,11 +70,12 @@ class CalendarService:
         plan_data = {
             "id": plan_id,
             "user_id": self.user_id,
-            "outfit_id": req.outfit_id,
+            "outfit_id": outfit_id,
             "outfit_name": outfit.name,
             "planned_date": req.planned_date,
             "occasion": req.occasion,
             "notes": req.notes,
+            "item_ids": req.item_ids or [],
             "is_worn": False,
             "is_available": outfit.is_available,
             "repetition_warning": rep_warning,
@@ -81,7 +92,7 @@ class CalendarService:
                 {
                     "id": plan_id,
                     "user_id": self.user_id,
-                    "outfit_id": req.outfit_id,
+                    "outfit_id": outfit_id,
                     "planned_date": req.planned_date,
                     "occasion": req.occasion,
                     "notes": req.notes,
@@ -153,29 +164,71 @@ class CalendarService:
 
     # --- 2. ACTUAL WEAR CONFIRMATION ---
     def record_actual_wear(self, req: ActualWearCreate) -> ActualWearResponse:
-        outfit = self.outfit_service.get_outfit(req.outfit_id)
-        if not outfit:
-            raise ValueError(f"Outfit {req.outfit_id} not found.")
-
         # Check durable idempotency in SQLite calendar wears
         if req.idempotency_key:
             existing_wear = self.local_db.get_calendar_wear_by_idempotency(self.user_id, req.idempotency_key)
             if existing_wear:
                 logger.info(f"[CalendarService] Idempotent calendar wear hit: {req.idempotency_key}")
-                return self._to_wear_response(existing_wear, outfit)
+                outfit_obj = self.outfit_service.get_outfit(existing_wear["outfit_id"]) if existing_wear.get("outfit_id") else None
+                if outfit_obj is None:
+                    outfit_obj = OutfitResponse(
+                        id=existing_wear.get("outfit_id") or "custom_clothes",
+                        user_id=self.user_id,
+                        name=existing_wear.get("outfit_name") or "Custom Wear",
+                        occasion="Casual",
+                        creation_source="MANUAL",
+                        items=[],
+                        garment_ids=existing_wear.get("garments_updated") or [],
+                        created_at=datetime.now(timezone.utc),
+                        updated_at=datetime.now(timezone.utc),
+                    )
+                return self._to_wear_response(existing_wear, outfit_obj)
 
-        # Trigger outfit wear lifecycle through OutfitService
-        wear_req = OutfitWearRequest(
-            notes=req.notes,
-            idempotency_key=req.idempotency_key,
-        )
-        wear_res = self.outfit_service.wear_outfit(req.outfit_id, wear_req)
+        now = datetime.now(timezone.utc)
+        if req.outfit_id:
+            outfit = self.outfit_service.get_outfit(req.outfit_id)
+            if not outfit:
+                raise ValueError(f"Outfit {req.outfit_id} not found.")
+
+            # Trigger outfit wear lifecycle through OutfitService
+            wear_req = OutfitWearRequest(
+                notes=req.notes,
+                idempotency_key=req.idempotency_key,
+            )
+            wear_res = self.outfit_service.wear_outfit(req.outfit_id, wear_req)
+            worn_at = wear_res.worn_at
+            wear_count = wear_res.wear_count
+            updated_garment_ids = list(wear_res.garments_updated or [])
+            if not updated_garment_ids and outfit.garments:
+                updated_garment_ids = [g.garment_id for g in outfit.garments]
+            outfit_id_val = req.outfit_id
+            outfit_name_val = outfit.name
+        else:
+            if not req.garment_ids and not (req.notes and req.notes.strip()):
+                raise ValueError("Please select at least one garment, an outfit, or provide wear notes.")
+            updated_garment_ids = list(req.garment_ids)
+            garment_names: List[str] = []
+            for gid in updated_garment_ids:
+                g_row = self.local_db.get_item(gid, self.user_id)
+                if g_row:
+                    garment_names.append(g_row.get("name") or gid)
+            outfit_id_val = "custom_clothes"
+            outfit_name_val = ", ".join(garment_names[:3]) if garment_names else (req.notes or "Custom Wear")[:48]
+            worn_at = now
+            wear_count = 1
+            outfit = OutfitResponse(
+                id=outfit_id_val,
+                user_id=self.user_id,
+                name=outfit_name_val,
+                occasion="Casual",
+                creation_source="MANUAL",
+                items=[],
+                garment_ids=updated_garment_ids,
+                created_at=now,
+                updated_at=now,
+            )
 
         # Ensure constituent garments are durably updated in LocalWardrobeDB (WORN + wear_count + last_worn_date)
-        now = datetime.now(timezone.utc)
-        updated_garment_ids = list(wear_res.garments_updated or [])
-        if not updated_garment_ids and outfit.garments:
-            updated_garment_ids = [g.garment_id for g in outfit.garments]
         for gid in updated_garment_ids:
             g_row = self.local_db.get_item(gid, self.user_id)
             if g_row:
@@ -185,13 +238,13 @@ class CalendarService:
                     {
                         "laundry_status": "WORN",
                         "wear_count": int(g_row.get("wear_count") or 0) + 1,
-                        "last_worn_date": wear_res.worn_at.isoformat(),
+                        "last_worn_date": worn_at.isoformat(),
                     },
                 )
 
         # Workflow A vs Workflow B: Only mark plan as worn if plan belongs to user AND matches worn outfit
         effective_plan_id = None
-        if req.plan_id:
+        if req.plan_id and req.outfit_id:
             plan_row = self.local_db.get_outfit_plan(req.plan_id, self.user_id)
             if plan_row and plan_row["outfit_id"] == req.outfit_id:
                 effective_plan_id = req.plan_id
@@ -207,13 +260,13 @@ class CalendarService:
         record_data = {
             "id": record_id,
             "user_id": self.user_id,
-            "outfit_id": req.outfit_id,
-            "outfit_name": outfit.name,
+            "outfit_id": outfit_id_val,
+            "outfit_name": outfit_name_val,
             "plan_id": effective_plan_id,
             "actual_worn_date": req.actual_worn_date,
-            "worn_at": wear_res.worn_at,
+            "worn_at": worn_at,
             "garments_updated": updated_garment_ids,
-            "wear_count": wear_res.wear_count,
+            "wear_count": wear_count,
             "notes": req.notes,
             "idempotency_key": req.idempotency_key,
             "created_at": now,
@@ -225,10 +278,10 @@ class CalendarService:
                 {
                     "id": record_id,
                     "user_id": self.user_id,
-                    "outfit_id": req.outfit_id,
-                    "plan_id": req.plan_id,
+                    "outfit_id": outfit_id_val,
+                    "plan_id": effective_plan_id,
                     "actual_worn_date": req.actual_worn_date,
-                    "worn_at": wear_res.worn_at.isoformat(),
+                    "worn_at": worn_at.isoformat(),
                     "notes": req.notes,
                     "idempotency_key": req.idempotency_key,
                     "created_at": now.isoformat(),
@@ -238,8 +291,92 @@ class CalendarService:
             logger.warning(f"[CalendarService] Remote calendar wear insert fallback: {e}")
 
         # Refresh outfit entity after wear
-        refreshed_outfit = self.outfit_service.get_outfit(req.outfit_id) or outfit
+        refreshed_outfit = (self.outfit_service.get_outfit(req.outfit_id) if req.outfit_id else None) or outfit
         return self._to_wear_response(record_data, refreshed_outfit)
+
+    def _build_custom_clothes_outfit(self, wear_data: Dict[str, Any]) -> OutfitResponse:
+        garment_ids = wear_data.get("garments_updated") or []
+        items: List[OutfitItemSummary] = []
+        for idx, gid in enumerate(garment_ids):
+            g_row = self.local_db.get_item(gid, self.user_id)
+            if g_row:
+                items.append(
+                    OutfitItemSummary(
+                        id=f"citem_{idx}",
+                        garment_id=gid,
+                        garment_name=g_row.get("name") or gid,
+                        main_category=g_row.get("main_category") or "Tops",
+                        primary_color=g_row.get("primary_color") or "Unknown",
+                        thumbnail_ref=g_row.get("thumbnail_ref") or g_row.get("processed_image_ref"),
+                        laundry_status=g_row.get("laundry_status"),
+                    )
+                )
+        now = datetime.now(timezone.utc)
+        return OutfitResponse(
+            id="custom_clothes",
+            user_id=self.user_id,
+            name=wear_data.get("outfit_name") or "Custom Wear",
+            occasion="Casual",
+            creation_source="MANUAL",
+            items=items,
+            garment_ids=garment_ids,
+            created_at=now,
+            updated_at=now,
+        )
+
+    def update_actual_wear(self, wear_id: str, req: ActualWearUpdate) -> ActualWearResponse:
+        wear_data = self.local_db.get_calendar_wear(wear_id, self.user_id)
+        if not wear_data:
+            raise ValueError(f"Wear record {wear_id} not found.")
+
+        if req.actual_worn_date is not None:
+            wear_data["actual_worn_date"] = req.actual_worn_date
+        if req.notes is not None:
+            wear_data["notes"] = req.notes
+
+        self.local_db.save_calendar_wear(wear_data)
+        try:
+            payload: Dict[str, Any] = {}
+            if req.actual_worn_date is not None:
+                payload["actual_worn_date"] = req.actual_worn_date
+            if req.notes is not None:
+                payload["notes"] = req.notes
+            if payload:
+                self.supabase.table("outfit_calendar_wear_records").update(payload).eq("id", wear_id).execute()
+        except Exception as e:
+            logger.warning(f"[CalendarService] Remote calendar wear update fallback: {e}")
+
+        outfit_obj = (
+            self.outfit_service.get_outfit(wear_data["outfit_id"])
+            if wear_data.get("outfit_id") != "custom_clothes"
+            else None
+        ) or self._build_custom_clothes_outfit(wear_data)
+        return self._to_wear_response(wear_data, outfit_obj)
+
+    def delete_actual_wear(self, wear_id: str) -> bool:
+        wear_data = self.local_db.get_calendar_wear(wear_id, self.user_id)
+        if not wear_data:
+            raise ValueError(f"Wear record {wear_id} not found.")
+
+        deleted = self.local_db.delete_calendar_wear(wear_id, self.user_id)
+        if not deleted:
+            raise ValueError(f"Wear record {wear_id} not found.")
+
+        # If linked to a plan, reset is_worn = False
+        plan_id = wear_data.get("plan_id")
+        if plan_id:
+            plan_row = self.local_db.get_outfit_plan(plan_id, self.user_id)
+            if plan_row:
+                plan_row["is_worn"] = False
+                plan_row["updated_at"] = datetime.now(timezone.utc).isoformat()
+                self.local_db.save_outfit_plan(plan_row)
+
+        try:
+            self.supabase.table("outfit_calendar_wear_records").delete().eq("id", wear_id).execute()
+        except Exception as e:
+            logger.warning(f"[CalendarService] Remote calendar wear delete fallback: {e}")
+
+        return True
 
     # --- 3. CALENDAR VIEWS ---
     def get_day_detail(self, date_str: str) -> CalendarDayDetailResponse:
@@ -250,12 +387,15 @@ class CalendarService:
             and self.outfit_service.get_outfit(p["outfit_id"]) is not None
         ]
 
-        actuals = [
-            self._to_wear_response(w, self.outfit_service.get_outfit(w["outfit_id"]))
-            for w in self.local_db.list_calendar_wears(self.user_id)
-            if w["actual_worn_date"] == date_str
-            and self.outfit_service.get_outfit(w["outfit_id"]) is not None
-        ]
+        actuals = []
+        for w in self.local_db.list_calendar_wears(self.user_id):
+            if w["actual_worn_date"] != date_str:
+                continue
+            outfit_obj = self.outfit_service.get_outfit(w["outfit_id"]) if w.get("outfit_id") != "custom_clothes" else None
+            if outfit_obj is None and w.get("outfit_id") == "custom_clothes":
+                outfit_obj = self._build_custom_clothes_outfit(w)
+            if outfit_obj is not None:
+                actuals.append(self._to_wear_response(w, outfit_obj))
 
         weather = self.weather_service.get_weather_for_date(date_str)
 
@@ -440,11 +580,13 @@ class CalendarService:
         return plans[:limit]
 
     def get_outfit_history(self, limit: int = 50) -> List[ActualWearResponse]:
-        history = [
-            self._to_wear_response(w, self.outfit_service.get_outfit(w["outfit_id"]))
-            for w in self.local_db.list_calendar_wears(self.user_id)
-            if self.outfit_service.get_outfit(w["outfit_id"]) is not None
-        ]
+        history = []
+        for w in self.local_db.list_calendar_wears(self.user_id):
+            outfit_obj = self.outfit_service.get_outfit(w["outfit_id"]) if w.get("outfit_id") != "custom_clothes" else None
+            if outfit_obj is None and w.get("outfit_id") == "custom_clothes":
+                outfit_obj = self._build_custom_clothes_outfit(w)
+            if outfit_obj is not None:
+                history.append(self._to_wear_response(w, outfit_obj))
         history.sort(key=lambda x: (x.actual_worn_date, x.worn_at), reverse=True)
         return history[:limit]
 

@@ -71,7 +71,7 @@ def _save_persisted_store(store: Dict[str, Dict[str, Dict[str, Any]]]) -> None:
     except Exception as e:
         logger.warning(f"[WardrobeService] Failed to save local wardrobe store: {e}")
 
-from app.core.local_db import LocalWardrobeDB
+from app.services.wardrobe.local_db import LocalWardrobeDB
 
 # Session memory store with persistent disk backup when Supabase tables are unavailable
 _SESSION_WARDROBE_STORE: Dict[str, Dict[str, Dict[str, Any]]] = _load_persisted_store()

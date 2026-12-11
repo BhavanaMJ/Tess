@@ -19,7 +19,7 @@ from app.schemas.wardrobe_capture import (
     CaptureJobQualityStateEnum,
     CaptureJobDiagnosticResponse,
 )
-from app.core.local_db import LocalWardrobeDB
+from app.services.wardrobe.local_db import LocalWardrobeDB
 from app.services.wardrobe.vision_provider import get_vision_provider, GarmentVisionProvider
 from app.services.wardrobe.service import WardrobeService
 

@@ -9,7 +9,7 @@ from typing import List, Optional, Dict, Any, Tuple
 from PIL import Image, ImageOps
 from supabase import Client
 
-from app.core.local_db import LocalWardrobeDB
+from app.services.wardrobe.local_db import LocalWardrobeDB
 from app.schemas.wardrobe_capture import (
     BulkImportBatchResponse,
     BulkImportFileResponse,
