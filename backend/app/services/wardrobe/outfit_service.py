@@ -86,8 +86,7 @@ class OutfitService:
         except Exception as e:
             logger.warning(f"[OutfitService] Remote garments query fallback: {e}")
             if self.wardrobe_service:
-                local = self.wardrobe_service._get_local_store()
-                garments = [v for v in local.values() if not v.get("is_archived", False)]
+                garments = [item.model_dump() for item in self.wardrobe_service.get_items(limit=1000).items]
         return garments
 
     def _check_garment_eligibility(self, g: Dict[str, Any], exclude_worn: bool = True) -> Tuple[bool, Optional[str]]:
@@ -707,9 +706,14 @@ class OutfitService:
                 g = self.wardrobe_service.get_item(gid)
                 if g:
                     new_wear = (g.wear_count or 0) + 1
-                    self.wardrobe_service.update_item_field(gid, "laundry_status", "WORN")
-                    self.wardrobe_service.update_item_field(gid, "wear_count", new_wear)
-                    self.wardrobe_service.update_item_field(gid, "last_worn_date", now.isoformat())
+                    self.wardrobe_service.update_item_fields(
+                        gid,
+                        {
+                            "laundry_status": "WORN",
+                            "wear_count": new_wear,
+                            "last_worn_date": now.isoformat(),
+                        },
+                    )
                     updated_garments.append(gid)
 
         # Update outfit's wear count

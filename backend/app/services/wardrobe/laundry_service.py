@@ -58,8 +58,7 @@ class LaundryService:
         except Exception as e:
             logger.warning(f"[LaundryService] Remote stats query fallback: {e}")
             if self.wardrobe_service:
-                local = self.wardrobe_service._get_local_store()
-                records = [v for v in local.values() if not v.get("is_archived", False)]
+                records = [item.model_dump() for item in self.wardrobe_service.get_items(limit=1000).items]
 
         total = len(records)
         clean = sum(1 for r in records if r.get("laundry_status") == LaundryStatusEnum.CLEAN.value)
@@ -181,9 +180,7 @@ class LaundryService:
         }
 
         if self.wardrobe_service:
-            local = self.wardrobe_service._get_local_store()
-            if garment_id in local:
-                local[garment_id].update(update_dict)
+            self.wardrobe_service.update_item_fields(garment_id, update_dict)
 
         try:
             self.supabase.table("wardrobe_items").update(update_dict).eq("id", garment_id).eq("user_id", self.user_id).execute()
@@ -317,9 +314,7 @@ class LaundryService:
 
             # Set active batch ID
             if self.wardrobe_service:
-                local = self.wardrobe_service._get_local_store()
-                if g.id in local:
-                    local[g.id]["active_batch_id"] = batch_id
+                self.wardrobe_service.update_item_fields(g.id, {"active_batch_id": batch_id})
 
             items_list.append(LaundryBatchItemResponse(
                 id=item_id,
@@ -516,18 +511,14 @@ class LaundryService:
                     )
                     # Unlink active batch
                     if self.wardrobe_service:
-                        local = self.wardrobe_service._get_local_store()
-                        if item.garment_id in local:
-                            local[item.garment_id]["active_batch_id"] = None
+                        self.wardrobe_service.update_item_fields(item.garment_id, {"active_batch_id": None})
                     updated_gids.append(item.garment_id)
                 else:
                     skipped_gids.append(item.garment_id)
 
             elif target_status == BatchStatusEnum.CANCELLED.value:
                 if self.wardrobe_service:
-                    local = self.wardrobe_service._get_local_store()
-                    if item.garment_id in local:
-                        local[item.garment_id]["active_batch_id"] = None
+                    self.wardrobe_service.update_item_fields(item.garment_id, {"active_batch_id": None})
                 updated_gids.append(item.garment_id)
 
         # Update batch record
@@ -596,9 +587,7 @@ class LaundryService:
                     ),
                 )
             if self.wardrobe_service:
-                local = self.wardrobe_service._get_local_store()
-                if gid in local:
-                    local[gid]["active_batch_id"] = batch_id
+                self.wardrobe_service.update_item_fields(gid, {"active_batch_id": batch_id})
 
         return self.get_batch(batch_id)
 
@@ -628,9 +617,7 @@ class LaundryService:
                 "created_at": now_dt,
             })
             if self.wardrobe_service:
-                local = self.wardrobe_service._get_local_store()
-                if garment_id in local:
-                    local[garment_id]["active_batch_id"] = None
+                self.wardrobe_service.update_item_fields(garment_id, {"active_batch_id": None})
 
             try:
                 self.supabase.table("laundry_batch_items").update({

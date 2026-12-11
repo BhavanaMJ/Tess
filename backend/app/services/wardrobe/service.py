@@ -91,6 +91,14 @@ class WardrobeService:
     def _get_local_store(self) -> Dict[str, Dict[str, Any]]:
         return _SESSION_WARDROBE_STORE[self.user_id]
 
+    def update_item_fields(self, item_id: str, fields: Dict[str, Any]) -> None:
+        """Authoritatively updates garment fields in LocalWardrobeDB and session cache."""
+        self.local_db.update_item_fields(item_id, self.user_id, fields)
+        local = self._get_local_store()
+        if item_id in local:
+            local[item_id].update(fields)
+            self._persist_local_store()
+
     def get_items(
         self,
         category: Optional[str] = None,

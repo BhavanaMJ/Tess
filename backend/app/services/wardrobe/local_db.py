@@ -98,6 +98,12 @@ class LocalWardrobeDB:
                 conn.execute("ALTER TABLE wardrobe_items ADD COLUMN wear_count INTEGER DEFAULT 0;")
             if "last_worn_date" not in existing_cols:
                 conn.execute("ALTER TABLE wardrobe_items ADD COLUMN last_worn_date TEXT;")
+            if "wash_count" not in existing_cols:
+                conn.execute("ALTER TABLE wardrobe_items ADD COLUMN wash_count INTEGER DEFAULT 0;")
+            if "last_washed_date" not in existing_cols:
+                conn.execute("ALTER TABLE wardrobe_items ADD COLUMN last_washed_date TEXT;")
+            if "active_batch_id" not in existing_cols:
+                conn.execute("ALTER TABLE wardrobe_items ADD COLUMN active_batch_id TEXT;")
 
             # Durable Smart Capture Jobs & Candidates
             conn.execute("""
@@ -301,7 +307,8 @@ class LocalWardrobeDB:
             "primary_color", "secondary_colors", "pattern", "fabric_material",
             "neckline", "sleeve_length", "fit", "silhouette", "garment_length",
             "size", "brand", "purchase_date", "purchase_price", "purchase_currency",
-            "occasions", "seasons", "laundry_status", "wear_count", "last_worn_date", "is_favorite", "notes",
+            "occasions", "seasons", "laundry_status", "wear_count", "last_worn_date",
+            "wash_count", "last_washed_date", "active_batch_id", "is_favorite", "notes",
             "is_archived", "metadata_payload", "metadata_version", "import_provenance",
             "created_at", "updated_at"
         ]
