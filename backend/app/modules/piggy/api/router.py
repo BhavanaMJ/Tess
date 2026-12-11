@@ -11,6 +11,8 @@ from ..repositories.sqlite_repo import PiggySQLiteRepository
 from ..schemas.models import (
     AccountCreate,
     AccountResponse,
+    AnalyticsOverviewResponse,
+    AnalyticsPeriodPreset,
     AttachmentResponse,
     BillCreate,
     BillResponse,
@@ -922,3 +924,58 @@ def delete_reminder(
 ) -> None:
     if not service.delete_reminder(get_user_id(user), reminder_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Reminder not found")
+
+
+# ── Feature 06: Financial Analytics (Read-Only) ──────────────────────────────
+
+
+@router.get("/analytics/overview", response_model=AnalyticsOverviewResponse)
+def get_analytics_overview(
+    period: AnalyticsPeriodPreset = Query(default=AnalyticsPeriodPreset.THIS_MONTH),
+    start_date: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    end_date: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    category: Optional[str] = Query(default=None),
+    account_id: Optional[str] = Query(default=None),
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> AnalyticsOverviewResponse:
+    try:
+        return service.get_analytics_overview(
+            user_id=get_user_id(user),
+            period=period,
+            start_date=start_date,
+            end_date=end_date,
+            category_filter=category,
+            account_id_filter=account_id,
+            reference_date=reference_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.get("/analytics/export")
+def export_analytics_csv(
+    period: AnalyticsPeriodPreset = Query(default=AnalyticsPeriodPreset.THIS_MONTH),
+    start_date: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    end_date: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> Response:
+    try:
+        csv_text = service.export_analytics_csv(
+            user_id=get_user_id(user),
+            period=period,
+            start_date=start_date,
+            end_date=end_date,
+            reference_date=reference_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    filename = f"piggy_analytics_{date.today().isoformat()}.csv"
+    return Response(
+        content=csv_text.encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

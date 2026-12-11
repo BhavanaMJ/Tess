@@ -648,3 +648,93 @@ class CalendarDaySummaryResponse(BaseModel):
     bills_due_count: int
     outstanding_bill_amount: str
     events: List[CalendarEventResponse] = Field(default_factory=list)
+
+
+# ── Feature 06: Financial Analytics Schemas ──────────────────────────────────
+
+
+class AnalyticsPeriodPreset(str, Enum):
+    THIS_MONTH = "this_month"
+    LAST_MONTH = "last_month"
+    LAST_3_MONTHS = "last_3_months"
+    LAST_6_MONTHS = "last_6_months"
+    THIS_YEAR = "this_year"
+    LAST_YEAR = "last_year"
+    ALL_TIME = "all_time"
+    CUSTOM = "custom"
+
+
+class AnalyticsSummaryMetrics(BaseModel):
+    total_income: str
+    total_expenses: str
+    net_savings: str
+    savings_rate: Optional[str] = None  # None when total_income <= 0
+    avg_daily_expenses: str
+    avg_transaction_amount: str
+    income_count: int
+    expense_count: int
+    previous_income: str
+    previous_expenses: str
+    income_change_pct: Optional[str] = None
+    expense_change_pct: Optional[str] = None
+    savings_rate_diff_pp: Optional[str] = None
+
+
+class AnalyticsTrendPoint(BaseModel):
+    key: str
+    label: str
+    income: str
+    expenses: str
+    net_cash_flow: str
+
+
+class AnalyticsCategoryItem(BaseModel):
+    category: str
+    amount: str
+    share_pct: str
+    transaction_count: int
+    previous_amount: str
+    change_pct: Optional[str] = None
+
+
+class AnalyticsSubcategoryItem(BaseModel):
+    category: str
+    subcategory: str
+    amount: str
+    share_of_parent_pct: str
+    transaction_count: int
+
+
+class AnalyticsSavingsSummary(BaseModel):
+    net_savings: str
+    savings_rate: Optional[str] = None
+    jar_contributions_total: str
+    total_jar_balance: str
+    completed_jars_count: int
+
+
+class AnalyticsSpendingPatterns(BaseModel):
+    highest_spending_day: Optional[str] = None
+    highest_spending_day_amount: Optional[str] = None
+    weekday_avg: Optional[str] = None
+    weekend_avg: Optional[str] = None
+
+
+class AnalyticsOverviewResponse(BaseModel):
+    currency: str = "INR"
+    locale: str = "en-IN"
+    start_date: str
+    end_date: str
+    previous_start_date: str
+    previous_end_date: str
+    aggregation: str  # daily | weekly | monthly
+    summary: AnalyticsSummaryMetrics
+    trends: List[AnalyticsTrendPoint] = Field(default_factory=list)
+    categories: List[AnalyticsCategoryItem] = Field(default_factory=list)
+    subcategories: List[AnalyticsSubcategoryItem] = Field(default_factory=list)
+    savings: AnalyticsSavingsSummary
+    budget_performance: List[BudgetPlanResponse] = Field(default_factory=list)
+    spending_patterns: AnalyticsSpendingPatterns
+    top_expenses: List[TransactionResponse] = Field(default_factory=list)
+    top_incomes: List[TransactionResponse] = Field(default_factory=list)
+    insights: List[FinancialInsight] = Field(default_factory=list)

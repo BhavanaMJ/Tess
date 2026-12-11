@@ -547,4 +547,39 @@ class PiggyApiService {
   Future<void> deleteReminder(String id) async {
     await _apiClient.delete('$_prefix/calendar/reminders/$id');
   }
+
+  // ── Feature 06: Financial Analytics ──────────────────────────────────────
+
+  Future<AnalyticsOverviewModel> getAnalyticsOverview({
+    String period = 'this_month',
+    String? startDate,
+    String? endDate,
+  }) async {
+    final params = <String, String>{'period': period};
+    if (startDate != null) params['start_date'] = startDate;
+    if (endDate != null) params['end_date'] = endDate;
+    final resp = await _apiClient.get('$_prefix/analytics/overview', queryParams: params);
+    return AnalyticsOverviewModel.fromJson(resp as Map<String, dynamic>);
+  }
+
+  Future<String> exportAnalyticsCsv({
+    String period = 'this_month',
+    String? startDate,
+    String? endDate,
+  }) async {
+    final params = <String, String>{'period': period};
+    if (startDate != null) params['start_date'] = startDate;
+    if (endDate != null) params['end_date'] = endDate;
+    final uri = Uri.parse('${_apiClient.config.apiBaseUrl}$_prefix/analytics/export')
+        .replace(queryParameters: params);
+    final token = await AuthService().getAccessToken();
+    final headers = <String, String>{
+      if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+    };
+    final resp = await http.get(uri, headers: headers);
+    if (resp.statusCode >= 200 && resp.statusCode < 300) {
+      return utf8.decode(resp.bodyBytes);
+    }
+    throw ApiException(statusCode: resp.statusCode, message: 'Analytics export failed');
+  }
 }

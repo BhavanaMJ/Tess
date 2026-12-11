@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/auth/auth_service.dart';
 import '../features/dashboard/controllers/piggy_dashboard_controller.dart';
+import '../features/dashboard/screens/financial_analytics_screen.dart';
 import '../features/dashboard/screens/financial_calendar_screen.dart';
 import '../features/dashboard/screens/piggy_dashboard_screen.dart';
 import '../features/dashboard/screens/transaction_history_screen.dart';
@@ -54,6 +55,10 @@ class _PiggyShellScreenState extends State<PiggyShellScreen> {
         controller: _controller,
         apiService: widget.apiService,
       ),
+      FinancialAnalyticsScreen(
+        controller: _controller,
+        apiService: widget.apiService,
+      ),
     ];
 
     return Scaffold(
@@ -77,6 +82,11 @@ class _PiggyShellScreenState extends State<PiggyShellScreen> {
             icon: Icon(Icons.calendar_month_outlined),
             selectedIcon: Icon(Icons.calendar_month_rounded),
             label: 'Calendar',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.analytics_outlined),
+            selectedIcon: Icon(Icons.analytics_rounded),
+            label: 'Analytics',
           ),
         ],
       ),

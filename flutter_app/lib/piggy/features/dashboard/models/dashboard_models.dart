@@ -933,3 +933,147 @@ class CalendarDaySummaryModel {
     );
   }
 }
+
+
+class AnalyticsSummaryModel {
+  final String totalIncome;
+  final String totalExpenses;
+  final String netSavings;
+  final String? savingsRate;
+  final String avgDailyExpenses;
+  final String avgTransactionAmount;
+  final int incomeCount;
+  final int expenseCount;
+  final String? incomeChangePct;
+  final String? expenseChangePct;
+  final String? savingsRateDiffPp;
+
+  const AnalyticsSummaryModel({
+    required this.totalIncome,
+    required this.totalExpenses,
+    required this.netSavings,
+    this.savingsRate,
+    required this.avgDailyExpenses,
+    required this.avgTransactionAmount,
+    required this.incomeCount,
+    required this.expenseCount,
+    this.incomeChangePct,
+    this.expenseChangePct,
+    this.savingsRateDiffPp,
+  });
+
+  factory AnalyticsSummaryModel.fromJson(Map<String, dynamic> json) {
+    return AnalyticsSummaryModel(
+      totalIncome: json['total_income'] as String? ?? '0.00',
+      totalExpenses: json['total_expenses'] as String? ?? '0.00',
+      netSavings: json['net_savings'] as String? ?? '0.00',
+      savingsRate: json['savings_rate'] as String?,
+      avgDailyExpenses: json['avg_daily_expenses'] as String? ?? '0.00',
+      avgTransactionAmount: json['avg_transaction_amount'] as String? ?? '0.00',
+      incomeCount: json['income_count'] as int? ?? 0,
+      expenseCount: json['expense_count'] as int? ?? 0,
+      incomeChangePct: json['income_change_pct'] as String?,
+      expenseChangePct: json['expense_change_pct'] as String?,
+      savingsRateDiffPp: json['savings_rate_diff_pp'] as String?,
+    );
+  }
+}
+
+class AnalyticsTrendPointModel {
+  final String key;
+  final String label;
+  final String income;
+  final String expenses;
+  final String netCashFlow;
+
+  const AnalyticsTrendPointModel({
+    required this.key,
+    required this.label,
+    required this.income,
+    required this.expenses,
+    required this.netCashFlow,
+  });
+
+  double get incomeValue => double.tryParse(income) ?? 0.0;
+  double get expensesValue => double.tryParse(expenses) ?? 0.0;
+
+  factory AnalyticsTrendPointModel.fromJson(Map<String, dynamic> json) {
+    return AnalyticsTrendPointModel(
+      key: json['key'] as String? ?? '',
+      label: json['label'] as String? ?? '',
+      income: json['income'] as String? ?? '0.00',
+      expenses: json['expenses'] as String? ?? '0.00',
+      netCashFlow: json['net_cash_flow'] as String? ?? '0.00',
+    );
+  }
+}
+
+class AnalyticsCategoryItemModel {
+  final String category;
+  final String amount;
+  final String sharePct;
+  final int transactionCount;
+
+  const AnalyticsCategoryItemModel({
+    required this.category,
+    required this.amount,
+    required this.sharePct,
+    required this.transactionCount,
+  });
+
+  double get shareFraction =>
+      ((double.tryParse(sharePct) ?? 0.0) / 100.0).clamp(0.0, 1.0);
+
+  factory AnalyticsCategoryItemModel.fromJson(Map<String, dynamic> json) {
+    return AnalyticsCategoryItemModel(
+      category: json['category'] as String? ?? 'Uncategorized',
+      amount: json['amount'] as String? ?? '0.00',
+      sharePct: json['share_pct'] as String? ?? '0.00',
+      transactionCount: json['transaction_count'] as int? ?? 0,
+    );
+  }
+}
+
+class AnalyticsOverviewModel {
+  final String startDate;
+  final String endDate;
+  final String aggregation;
+  final AnalyticsSummaryModel summary;
+  final List<AnalyticsTrendPointModel> trends;
+  final List<AnalyticsCategoryItemModel> categories;
+  final List<TransactionModel> topExpenses;
+  final List<FinancialInsightModel> insights;
+
+  const AnalyticsOverviewModel({
+    required this.startDate,
+    required this.endDate,
+    required this.aggregation,
+    required this.summary,
+    this.trends = const [],
+    this.categories = const [],
+    this.topExpenses = const [],
+    this.insights = const [],
+  });
+
+  factory AnalyticsOverviewModel.fromJson(Map<String, dynamic> json) {
+    return AnalyticsOverviewModel(
+      startDate: json['start_date'] as String? ?? '',
+      endDate: json['end_date'] as String? ?? '',
+      aggregation: json['aggregation'] as String? ?? 'daily',
+      summary: AnalyticsSummaryModel.fromJson(
+          json['summary'] as Map<String, dynamic>? ?? {}),
+      trends: (json['trends'] as List<dynamic>? ?? [])
+          .map((e) => AnalyticsTrendPointModel.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      categories: (json['categories'] as List<dynamic>? ?? [])
+          .map((e) => AnalyticsCategoryItemModel.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      topExpenses: (json['top_expenses'] as List<dynamic>? ?? [])
+          .map((e) => TransactionModel.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      insights: (json['insights'] as List<dynamic>? ?? [])
+          .map((e) => FinancialInsightModel.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+}

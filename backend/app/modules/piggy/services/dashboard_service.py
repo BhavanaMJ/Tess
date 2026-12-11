@@ -35,6 +35,14 @@ from ..repositories.sqlite_repo import PiggySQLiteRepository
 from ..schemas.models import (
     AccountCreate,
     AccountResponse,
+    AnalyticsCategoryItem,
+    AnalyticsOverviewResponse,
+    AnalyticsPeriodPreset,
+    AnalyticsSavingsSummary,
+    AnalyticsSpendingPatterns,
+    AnalyticsSubcategoryItem,
+    AnalyticsSummaryMetrics,
+    AnalyticsTrendPoint,
     AttachmentResponse,
     BalanceSummary,
     BillCreate,
@@ -1947,3 +1955,337 @@ class PiggyDashboardService:
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )
+
+    # ── Feature 06: Financial Analytics (Read-Only) ──────────────────────────
+
+    def _resolve_analytics_range(
+        self,
+        period: AnalyticsPeriodPreset,
+        start_date: Optional[str],
+        end_date: Optional[str],
+        ref: date,
+    ) -> Tuple[date, date]:
+        from datetime import timedelta
+        if period == AnalyticsPeriodPreset.CUSTOM:
+            if not start_date or not end_date:
+                raise ValueError("start_date and end_date are required for custom period.")
+            s = date.fromisoformat(start_date)
+            e = date.fromisoformat(end_date)
+            if e < s:
+                raise ValueError("end_date cannot be before start_date.")
+            return s, e
+        if period == AnalyticsPeriodPreset.THIS_MONTH:
+            return _month_bounds(ref.year, ref.month)
+        if period == AnalyticsPeriodPreset.LAST_MONTH:
+            ly, lm = _shift_month(ref.year, ref.month, -1)
+            return _month_bounds(ly, lm)
+        if period == AnalyticsPeriodPreset.LAST_3_MONTHS:
+            sy, sm = _shift_month(ref.year, ref.month, -2)
+            s, _ = _month_bounds(sy, sm)
+            _, e = _month_bounds(ref.year, ref.month)
+            return s, e
+        if period == AnalyticsPeriodPreset.LAST_6_MONTHS:
+            sy, sm = _shift_month(ref.year, ref.month, -5)
+            s, _ = _month_bounds(sy, sm)
+            _, e = _month_bounds(ref.year, ref.month)
+            return s, e
+        if period == AnalyticsPeriodPreset.THIS_YEAR:
+            return date(ref.year, 1, 1), date(ref.year, 12, 31)
+        if period == AnalyticsPeriodPreset.LAST_YEAR:
+            return date(ref.year - 1, 1, 1), date(ref.year - 1, 12, 31)
+        # ALL_TIME
+        return date(2020, 1, 1), ref
+
+    def get_analytics_overview(
+        self,
+        user_id: str,
+        period: AnalyticsPeriodPreset = AnalyticsPeriodPreset.THIS_MONTH,
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
+        category_filter: Optional[str] = None,
+        account_id_filter: Optional[str] = None,
+        reference_date: Optional[date] = None,
+    ) -> AnalyticsOverviewResponse:
+        from datetime import timedelta
+        ref = reference_date or date.today()
+        s_date, e_date = self._resolve_analytics_range(period, start_date, end_date, ref)
+        s_str, e_str = s_date.isoformat(), e_date.isoformat()
+
+        duration_days = max(1, (e_date - s_date).days + 1)
+        prev_end = s_date - timedelta(days=1)
+        prev_start = prev_end - timedelta(days=duration_days - 1)
+        ps_str, pe_str = prev_start.isoformat(), prev_end.isoformat()
+
+        all_txs = self._repo.list_all_transactions(user_id)
+        effective_txs = [tx for tx in all_txs if is_effective_transaction(tx)]
+        if category_filter:
+            effective_txs = [tx for tx in effective_txs if tx.get("category") == category_filter]
+        if account_id_filter:
+            effective_txs = [tx for tx in effective_txs if tx.get("account_id") == account_id_filter]
+
+        cur_txs = [tx for tx in effective_txs if s_str <= tx.get("transaction_date", "") <= e_str]
+        prev_txs = [tx for tx in effective_txs if ps_str <= tx.get("transaction_date", "") <= pe_str]
+
+        cur_inc = sum((to_decimal(t["amount"]) for t in cur_txs if t["transaction_type"] == "INCOME"), ZERO)
+        cur_exp = sum((to_decimal(t["amount"]) for t in cur_txs if t["transaction_type"] == "EXPENSE"), ZERO)
+        prev_inc = sum((to_decimal(t["amount"]) for t in prev_txs if t["transaction_type"] == "INCOME"), ZERO)
+        prev_exp = sum((to_decimal(t["amount"]) for t in prev_txs if t["transaction_type"] == "EXPENSE"), ZERO)
+
+        net = calculate_net_savings(cur_inc, cur_exp)
+        rate_str = format_decimal_str(calculate_savings_rate(cur_inc, net)) if cur_inc > ZERO else None
+        prev_net = calculate_net_savings(prev_inc, prev_exp)
+        prev_rate = calculate_savings_rate(prev_inc, prev_net) if prev_inc > ZERO else None
+
+        inc_count = sum(1 for t in cur_txs if t["transaction_type"] == "INCOME")
+        exp_count = sum(1 for t in cur_txs if t["transaction_type"] == "EXPENSE")
+        avg_daily = (cur_exp / Decimal(duration_days)).quantize(Decimal("0.01"))
+        avg_tx = (cur_exp / Decimal(exp_count)).quantize(Decimal("0.01")) if exp_count > 0 else ZERO
+
+        def _pct_change(cur: Decimal, prev: Decimal) -> Optional[str]:
+            if prev <= ZERO:
+                return None
+            return format_decimal_str(((cur - prev) / prev) * Decimal("100"))
+
+        rate_diff_pp = (
+            format_decimal_str(to_decimal(rate_str) - prev_rate)
+            if (rate_str is not None and prev_rate is not None)
+            else None
+        )
+
+        # Aggregation granularity
+        aggregation = "daily" if duration_days <= 31 else ("weekly" if duration_days <= 120 else "monthly")
+        buckets: Dict[str, Dict[str, Any]] = {}
+        for t in cur_txs:
+            t_type = t["transaction_type"]
+            if t_type not in ("INCOME", "EXPENSE"):
+                continue
+            d = date.fromisoformat(t["transaction_date"])
+            if aggregation == "daily":
+                key = d.isoformat()
+                label = f"{d.day} {_MONTH_NAMES[d.month - 1]}"
+            elif aggregation == "weekly":
+                iso_y, iso_w, _ = d.isocalendar()
+                key = f"{iso_y}-W{iso_w:02d}"
+                label = f"W{iso_w}"
+            else:
+                key = f"{d.year:04d}-{d.month:02d}"
+                label = f"{_MONTH_NAMES[d.month - 1]} {str(d.year)[2:]}"
+            b = buckets.setdefault(key, {"label": label, "income": ZERO, "expenses": ZERO})
+            if t_type == "INCOME":
+                b["income"] += to_decimal(t["amount"])
+            else:
+                b["expenses"] += to_decimal(t["amount"])
+
+        trends = [
+            AnalyticsTrendPoint(
+                key=k,
+                label=v["label"],
+                income=format_decimal_str(v["income"]),
+                expenses=format_decimal_str(v["expenses"]),
+                net_cash_flow=format_decimal_str(v["income"] - v["expenses"]),
+            )
+            for k, v in sorted(buckets.items())
+        ]
+
+        # Category & Subcategory breakdown
+        cur_cats: Dict[str, Dict[str, Any]] = {}
+        cur_subs: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        for t in cur_txs:
+            if t["transaction_type"] != "EXPENSE":
+                continue
+            c = t.get("category") or "Uncategorized"
+            amt = to_decimal(t["amount"])
+            entry = cur_cats.setdefault(c, {"amount": ZERO, "count": 0})
+            entry["amount"] += amt
+            entry["count"] += 1
+            sub = t.get("subcategory")
+            if sub:
+                s_entry = cur_subs.setdefault((c, sub), {"amount": ZERO, "count": 0})
+                s_entry["amount"] += amt
+                s_entry["count"] += 1
+
+        prev_cats: Dict[str, Decimal] = {}
+        for t in prev_txs:
+            if t["transaction_type"] != "EXPENSE":
+                continue
+            c = t.get("category") or "Uncategorized"
+            prev_cats[c] = prev_cats.get(c, ZERO) + to_decimal(t["amount"])
+
+        categories = [
+            AnalyticsCategoryItem(
+                category=c,
+                amount=format_decimal_str(v["amount"]),
+                share_pct=format_decimal_str(calculate_budget_utilization(v["amount"], cur_exp)) if cur_exp > ZERO else "0.00",
+                transaction_count=v["count"],
+                previous_amount=format_decimal_str(prev_cats.get(c, ZERO)),
+                change_pct=_pct_change(v["amount"], prev_cats.get(c, ZERO)),
+            )
+            for c, v in sorted(cur_cats.items(), key=lambda kv: kv[1]["amount"], reverse=True)
+        ]
+
+        subcategories = [
+            AnalyticsSubcategoryItem(
+                category=c,
+                subcategory=sub,
+                amount=format_decimal_str(v["amount"]),
+                share_of_parent_pct=format_decimal_str(
+                    calculate_budget_utilization(v["amount"], cur_cats[c]["amount"])
+                ) if cur_cats[c]["amount"] > ZERO else "0.00",
+                transaction_count=v["count"],
+            )
+            for (c, sub), v in sorted(cur_subs.items(), key=lambda kv: kv[1]["amount"], reverse=True)
+        ]
+
+        # Savings analytics
+        jar_contribs = sum(
+            (
+                to_decimal(t["amount"])
+                for t in cur_txs
+                if t["transaction_type"] == "SAVINGS_ALLOCATION"
+                and t.get("target_account_id") != "__AVAILABLE__"
+            ),
+            ZERO,
+        )
+        jars = self._repo.list_savings_jars(user_id)
+        total_jar_bal = sum((to_decimal(j["saved_amount"]) for j in jars), ZERO)
+        completed_jars = sum(1 for j in jars if j["status"] in ("COMPLETED", "PURCHASE_CONFIRMED"))
+
+        # Spending patterns
+        day_totals: Dict[str, Decimal] = {}
+        weekday_vals: List[Decimal] = []
+        weekend_vals: List[Decimal] = []
+        for t in cur_txs:
+            if t["transaction_type"] != "EXPENSE":
+                continue
+            d_str = t["transaction_date"]
+            amt = to_decimal(t["amount"])
+            day_totals[d_str] = day_totals.get(d_str, ZERO) + amt
+            if date.fromisoformat(d_str).weekday() >= 5:
+                weekend_vals.append(amt)
+            else:
+                weekday_vals.append(amt)
+
+        highest_day = max(day_totals.items(), key=lambda kv: kv[1]) if day_totals else None
+        weekday_avg = (
+            format_decimal_str(sum(weekday_vals, ZERO) / Decimal(len(weekday_vals)))
+            if weekday_vals
+            else None
+        )
+        weekend_avg = (
+            format_decimal_str(sum(weekend_vals, ZERO) / Decimal(len(weekend_vals)))
+            if weekend_vals
+            else None
+        )
+
+        # Top transactions
+        top_exp = [
+            self._to_tx_response(t)
+            for t in sorted(
+                (t for t in cur_txs if t["transaction_type"] == "EXPENSE"),
+                key=lambda x: to_decimal(x["amount"]),
+                reverse=True,
+            )[:5]
+        ]
+        top_inc = [
+            self._to_tx_response(t)
+            for t in sorted(
+                (t for t in cur_txs if t["transaction_type"] == "INCOME"),
+                key=lambda x: to_decimal(x["amount"]),
+                reverse=True,
+            )[:5]
+        ]
+
+        # Deterministic insights
+        insights: List[FinancialInsight] = []
+        if categories and cur_exp > ZERO:
+            top_c = categories[0]
+            insights.append(
+                FinancialInsight(
+                    id="ana_top_cat",
+                    title=f"Top expense: {top_c.category}",
+                    description=f"{top_c.category} accounts for {top_c.share_pct}% (₹{top_c.amount}) of spending.",
+                    severity="INFO",
+                    category="SPENDING",
+                )
+            )
+        if rate_str is not None:
+            insights.append(
+                FinancialInsight(
+                    id="ana_savings_rate",
+                    title=f"Savings rate: {rate_str}%",
+                    description=f"Net savings of ₹{format_decimal_str(net)} from ₹{format_decimal_str(cur_inc)} income.",
+                    severity="POSITIVE" if to_decimal(rate_str) >= Decimal("20") else "INFO",
+                    category="SAVINGS",
+                )
+            )
+
+        budget_perf = self.list_budget_plans(user_id, reference_date=ref)
+
+        return AnalyticsOverviewResponse(
+            start_date=s_str,
+            end_date=e_str,
+            previous_start_date=ps_str,
+            previous_end_date=pe_str,
+            aggregation=aggregation,
+            summary=AnalyticsSummaryMetrics(
+                total_income=format_decimal_str(cur_inc),
+                total_expenses=format_decimal_str(cur_exp),
+                net_savings=format_decimal_str(net),
+                savings_rate=rate_str,
+                avg_daily_expenses=format_decimal_str(avg_daily),
+                avg_transaction_amount=format_decimal_str(avg_tx),
+                income_count=inc_count,
+                expense_count=exp_count,
+                previous_income=format_decimal_str(prev_inc),
+                previous_expenses=format_decimal_str(prev_exp),
+                income_change_pct=_pct_change(cur_inc, prev_inc),
+                expense_change_pct=_pct_change(cur_exp, prev_exp),
+                savings_rate_diff_pp=rate_diff_pp,
+            ),
+            trends=trends,
+            categories=categories,
+            subcategories=subcategories,
+            savings=AnalyticsSavingsSummary(
+                net_savings=format_decimal_str(net),
+                savings_rate=rate_str,
+                jar_contributions_total=format_decimal_str(jar_contribs),
+                total_jar_balance=format_decimal_str(total_jar_bal),
+                completed_jars_count=completed_jars,
+            ),
+            budget_performance=budget_perf,
+            spending_patterns=AnalyticsSpendingPatterns(
+                highest_spending_day=highest_day[0] if highest_day else None,
+                highest_spending_day_amount=format_decimal_str(highest_day[1]) if highest_day else None,
+                weekday_avg=weekday_avg,
+                weekend_avg=weekend_avg,
+            ),
+            top_expenses=top_exp,
+            top_incomes=top_inc,
+            insights=insights,
+        )
+
+    def export_analytics_csv(
+        self,
+        user_id: str,
+        period: AnalyticsPeriodPreset = AnalyticsPeriodPreset.THIS_MONTH,
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
+        reference_date: Optional[date] = None,
+    ) -> str:
+        ov = self.get_analytics_overview(
+            user_id=user_id,
+            period=period,
+            start_date=start_date,
+            end_date=end_date,
+            reference_date=reference_date,
+        )
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(["Report", "Piggy Financial Analytics", "Period", f"{ov.start_date} to {ov.end_date}"])
+        writer.writerow(["Total Income", ov.summary.total_income, "Total Expenses", ov.summary.total_expenses])
+        writer.writerow(["Net Savings", ov.summary.net_savings, "Savings Rate (%)", ov.summary.savings_rate or "N/A"])
+        writer.writerow([])
+        writer.writerow(["Category", "Amount (INR)", "Share (%)", "Transactions", "Previous Period (INR)"])
+        for c in ov.categories:
+            writer.writerow([c.category, c.amount, c.share_pct, c.transaction_count, c.previous_amount])
+        return buf.getvalue()
