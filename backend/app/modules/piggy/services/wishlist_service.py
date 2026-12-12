@@ -217,72 +217,19 @@ class PiggyWishlistService:
             raise LookupError("Wishlist item not found")
 
         ref = reference_date or date.today()
-        price = to_decimal(item["estimated_price"])
-        dash = self._dash.get_dashboard(user_id, reference_date=ref)
-        available = to_decimal(dash.balance.available_balance)
+        from .affordability_service import PiggyAffordabilityService
+        from ..schemas.models import AffordabilityAssessRequest
 
-        jar_bal = ZERO
-        if linked_jar_id:
-            jar = self._repo.get_savings_jar(user_id, linked_jar_id)
-            if jar:
-                jar_bal = to_decimal(jar.get("saved_amount", "0.00"))
-
-        unpaid_bills = [
-            b
-            for b in self._repo.list_bills(user_id)
-            if b.get("status") in ("SCHEDULED", "OVERDUE")
-        ]
-        bills_total = sum((to_decimal(b["amount"]) for b in unpaid_bills), ZERO)
-
-        pending_occs = self._repo.list_recurring_occurrences(
-            user_id, status="PENDING_APPROVAL"
-        )
-        pending_total = sum((to_decimal(o["amount"]) for o in pending_occs), ZERO)
-
-        effective_funds = available + jar_bal
-        obligations = bills_total + pending_total
-        remaining_projected = effective_funds - obligations - price
-
-        accounts = self._repo.list_accounts(user_id)
-        if not accounts and available <= ZERO and jar_bal <= ZERO:
-            outcome = AffordabilityOutcome.INSUFFICIENT_DATA
-            explanation = (
-                "No account balance or savings jar data is available to assess affordability."
-            )
-        elif remaining_projected >= (price * Decimal("0.20")):
-            outcome = AffordabilityOutcome.COMFORTABLE
-            explanation = (
-                f"After accounting for ₹{_fmt(obligations)} in upcoming bills/pending recurring items "
-                f"and the ₹{_fmt(price)} purchase, you would have ₹{_fmt(remaining_projected)} remaining."
-            )
-        elif remaining_projected >= ZERO:
-            outcome = AffordabilityOutcome.AFFORDABLE_WITH_CAUTION
-            explanation = (
-                f"You can cover the ₹{_fmt(price)} purchase and ₹{_fmt(obligations)} in upcoming obligations, "
-                f"leaving a slim buffer of ₹{_fmt(remaining_projected)}."
-            )
-        else:
-            outcome = AffordabilityOutcome.NOT_RECOMMENDED
-            explanation = (
-                f"Purchasing now would leave a projected shortfall of ₹{_fmt(abs(remaining_projected))} "
-                f"after ₹{_fmt(obligations)} in upcoming obligations."
-            )
-
-        return AffordabilityAssessmentResponse(
-            wishlist_item_id=item_id,
-            estimated_price=_fmt(price),
-            available_balance=_fmt(available),
-            linked_jar_balance=_fmt(jar_bal),
-            upcoming_bills_total=_fmt(bills_total),
-            pending_recurring_total=_fmt(pending_total),
-            remaining_projected_balance=_fmt(remaining_projected),
-            outcome=outcome,
-            explanation=explanation,
-            limitations=(
-                "Read-only estimate based on recorded Piggy balances, unpaid bills, and pending recurring items. "
-                "Not a financial guarantee."
+        return PiggyAffordabilityService(self._repo, self._dash).assess(
+            user_id,
+            AffordabilityAssessRequest(
+                purchase_name=item["name"],
+                purchase_price=item["estimated_price"],
+                category=item.get("category", "Shopping"),
+                linked_jar_id=linked_jar_id,
+                wishlist_item_id=item_id,
             ),
-            assessed_at=datetime.now(timezone.utc).isoformat(),
+            reference_date=ref,
         )
 
     # ------------------------------------------------------------------

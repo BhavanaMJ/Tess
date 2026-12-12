@@ -878,4 +878,59 @@ class PiggyApiService {
     final res = await _apiClient.post('$_prefix/health-score/refresh');
     return HealthScoreModel.fromJson(res as Map<String, dynamic>);
   }
+
+  // ---------------------------------------------------------------------------
+  // Feature 13: What-if Simulator
+  // ---------------------------------------------------------------------------
+
+  Future<List<SimulationModel>> listSimulations() async {
+    final res = await _apiClient.get('$_prefix/simulations');
+    return (res as List<dynamic>)
+        .map((e) => SimulationModel.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<SimulationModel> createSimulation({
+    required String name,
+    required String scenarioType,
+    required int durationMonths,
+    required Map<String, dynamic> assumptions,
+  }) async {
+    final res = await _apiClient.post(
+      '$_prefix/simulations',
+      body: {
+        'name': name,
+        'scenario_type': scenarioType,
+        'duration_months': durationMonths,
+        'assumptions': assumptions,
+      },
+    );
+    return SimulationModel.fromJson(res as Map<String, dynamic>);
+  }
+
+  Future<void> deleteSimulation(String id) async {
+    await _apiClient.delete('$_prefix/simulations/$id');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Feature 14: Purchase Affordability Checker
+  // ---------------------------------------------------------------------------
+
+  Future<AffordabilityAssessmentModel> assessPurchaseAffordability({
+    required String purchaseName,
+    required String purchasePrice,
+    String recurringMonthlyCost = '0.00',
+    int installmentMonths = 1,
+  }) async {
+    final res = await _apiClient.post(
+      '$_prefix/affordability/assess',
+      body: {
+        'purchase_name': purchaseName,
+        'purchase_price': purchasePrice,
+        'recurring_monthly_cost': recurringMonthlyCost,
+        'installment_months': installmentMonths,
+      },
+    );
+    return AffordabilityAssessmentModel.fromJson(res as Map<String, dynamic>);
+  }
 }

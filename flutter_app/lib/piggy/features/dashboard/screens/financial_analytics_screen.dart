@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:tess/piggy/features/dashboard/screens/financial_health_score_screen.dart';
+import 'package:tess/piggy/features/dashboard/screens/what_if_simulator_screen.dart';
 import 'package:tess/piggy/features/dashboard/screens/financial_intelligence_screen.dart';
 import 'package:flutter/services.dart';
 import '../../../theme/piggy_colors.dart';
@@ -117,6 +118,18 @@ class _FinancialAnalyticsScreenState extends State<FinancialAnalyticsScreen> {
       appBar: AppBar(
         title: const Text('Financial Analytics'),
         actions: [
+          IconButton(
+            tooltip: 'What-if Simulator',
+            icon: const Icon(Icons.science_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => WhatIfSimulatorScreen(
+                  controller: widget.controller,
+                  apiService: _api,
+                ),
+              ),
+            ),
+          ),
           IconButton(
             tooltip: 'Financial Health Score',
             icon: const Icon(Icons.health_and_safety_outlined),

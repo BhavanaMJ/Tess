@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from enum import Enum
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
@@ -736,6 +738,122 @@ class HealthSnapshotSummary(BaseModel):
     created_at: str
 
 
+# ---------------------------------------------------------------------------
+# Feature 13: What-if Simulator
+# ---------------------------------------------------------------------------
+
+
+
+class ScenarioType(str, Enum):
+    SAVINGS_PROJECTION = "SAVINGS_PROJECTION"
+    EXPENSE_CHANGE = "EXPENSE_CHANGE"
+    INCOME_CHANGE = "INCOME_CHANGE"
+    PURCHASE_IMPACT = "PURCHASE_IMPACT"
+    GOAL_PROJECTION = "GOAL_PROJECTION"
+    COMBINED = "COMBINED"
+
+
+class SimulationAssumptions(BaseModel):
+    monthly_income_delta: str = "0.00"
+    monthly_expense_delta: str = "0.00"
+    monthly_savings_contribution: str = "0.00"
+    one_time_purchase_amount: str = "0.00"
+    purchase_month: int = Field(default=1, ge=1, le=120)
+    target_amount: Optional[str] = None
+    starting_savings: str = "0.00"
+
+
+class SimulationMonthPoint(BaseModel):
+    month_index: int
+    opening_balance: str
+    income: str
+    expenses: str
+    purchase_impact: str
+    savings_contribution: str
+    closing_balance: str
+    cumulative_savings: str
+
+
+class SimulationCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=160)
+    scenario_type: ScenarioType
+    duration_months: int = Field(default=12, ge=1, le=120)
+    assumptions: SimulationAssumptions = Field(default_factory=SimulationAssumptions)
+
+
+class SimulationUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    duration_months: Optional[int] = Field(default=None, ge=1, le=120)
+    assumptions: Optional[SimulationAssumptions] = None
+    is_archived: Optional[bool] = None
+
+
+class SimulationResponse(BaseModel):
+    id: Optional[str] = None
+    user_id: Optional[str] = None
+    name: str
+    scenario_type: ScenarioType
+    duration_months: int
+    assumptions: SimulationAssumptions
+    baseline_date: str
+    baseline_monthly_income: str
+    baseline_monthly_expenses: str
+    baseline_available_balance: str
+    projected_final_balance: str
+    projected_total_savings: str
+    months_to_target: Optional[int] = None
+    monthly_series: List[SimulationMonthPoint] = Field(default_factory=list)
+    calculation_version: str = "sim-v1.0"
+    is_hypothetical: bool = True
+    is_archived: bool = False
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class SimulationCompareRequest(BaseModel):
+    scenario_a_id: str
+    scenario_b_id: str
+
+
+class SimulationCompareResponse(BaseModel):
+    baseline_available_balance: str
+    baseline_monthly_income: str
+    baseline_monthly_expenses: str
+    scenario_a: SimulationResponse
+    scenario_b: SimulationResponse
+    final_balance_diff_b_minus_a: str
+    total_savings_diff_b_minus_a: str
+
+
+# ---------------------------------------------------------------------------
+# Feature 14: Purchase Affordability Checker
+# ---------------------------------------------------------------------------
+
+
+
+class AffordabilityAssessRequest(BaseModel):
+    purchase_name: str = Field(..., min_length=1, max_length=160)
+    purchase_price: str
+    category: str = Field(default="Shopping", min_length=1, max_length=80)
+    purchase_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    linked_jar_id: Optional[str] = None
+    wishlist_item_id: Optional[str] = None
+    recurring_monthly_cost: str = "0.00"
+    installment_months: int = Field(default=1, ge=1, le=60)
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
+class AffordabilityCompareRequest(BaseModel):
+    scenario_a: AffordabilityAssessRequest
+    scenario_b: AffordabilityAssessRequest
+
+
+class AffordabilityCompareResponse(BaseModel):
+    scenario_a: AffordabilityAssessmentResponse
+    scenario_b: AffordabilityAssessmentResponse
+    projected_balance_diff_b_minus_a: str
+
+
 
 
 class CalendarEventResponse(BaseModel):
@@ -1268,6 +1386,122 @@ class HealthSnapshotSummary(BaseModel):
     created_at: str
 
 
+# ---------------------------------------------------------------------------
+# Feature 13: What-if Simulator
+# ---------------------------------------------------------------------------
+
+
+
+class ScenarioType(str, Enum):
+    SAVINGS_PROJECTION = "SAVINGS_PROJECTION"
+    EXPENSE_CHANGE = "EXPENSE_CHANGE"
+    INCOME_CHANGE = "INCOME_CHANGE"
+    PURCHASE_IMPACT = "PURCHASE_IMPACT"
+    GOAL_PROJECTION = "GOAL_PROJECTION"
+    COMBINED = "COMBINED"
+
+
+class SimulationAssumptions(BaseModel):
+    monthly_income_delta: str = "0.00"
+    monthly_expense_delta: str = "0.00"
+    monthly_savings_contribution: str = "0.00"
+    one_time_purchase_amount: str = "0.00"
+    purchase_month: int = Field(default=1, ge=1, le=120)
+    target_amount: Optional[str] = None
+    starting_savings: str = "0.00"
+
+
+class SimulationMonthPoint(BaseModel):
+    month_index: int
+    opening_balance: str
+    income: str
+    expenses: str
+    purchase_impact: str
+    savings_contribution: str
+    closing_balance: str
+    cumulative_savings: str
+
+
+class SimulationCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=160)
+    scenario_type: ScenarioType
+    duration_months: int = Field(default=12, ge=1, le=120)
+    assumptions: SimulationAssumptions = Field(default_factory=SimulationAssumptions)
+
+
+class SimulationUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    duration_months: Optional[int] = Field(default=None, ge=1, le=120)
+    assumptions: Optional[SimulationAssumptions] = None
+    is_archived: Optional[bool] = None
+
+
+class SimulationResponse(BaseModel):
+    id: Optional[str] = None
+    user_id: Optional[str] = None
+    name: str
+    scenario_type: ScenarioType
+    duration_months: int
+    assumptions: SimulationAssumptions
+    baseline_date: str
+    baseline_monthly_income: str
+    baseline_monthly_expenses: str
+    baseline_available_balance: str
+    projected_final_balance: str
+    projected_total_savings: str
+    months_to_target: Optional[int] = None
+    monthly_series: List[SimulationMonthPoint] = Field(default_factory=list)
+    calculation_version: str = "sim-v1.0"
+    is_hypothetical: bool = True
+    is_archived: bool = False
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class SimulationCompareRequest(BaseModel):
+    scenario_a_id: str
+    scenario_b_id: str
+
+
+class SimulationCompareResponse(BaseModel):
+    baseline_available_balance: str
+    baseline_monthly_income: str
+    baseline_monthly_expenses: str
+    scenario_a: SimulationResponse
+    scenario_b: SimulationResponse
+    final_balance_diff_b_minus_a: str
+    total_savings_diff_b_minus_a: str
+
+
+# ---------------------------------------------------------------------------
+# Feature 14: Purchase Affordability Checker
+# ---------------------------------------------------------------------------
+
+
+
+class AffordabilityAssessRequest(BaseModel):
+    purchase_name: str = Field(..., min_length=1, max_length=160)
+    purchase_price: str
+    category: str = Field(default="Shopping", min_length=1, max_length=80)
+    purchase_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    linked_jar_id: Optional[str] = None
+    wishlist_item_id: Optional[str] = None
+    recurring_monthly_cost: str = "0.00"
+    installment_months: int = Field(default=1, ge=1, le=60)
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
+class AffordabilityCompareRequest(BaseModel):
+    scenario_a: AffordabilityAssessRequest
+    scenario_b: AffordabilityAssessRequest
+
+
+class AffordabilityCompareResponse(BaseModel):
+    scenario_a: AffordabilityAssessmentResponse
+    scenario_b: AffordabilityAssessmentResponse
+    projected_balance_diff_b_minus_a: str
+
+
 
 
 class AffordabilityAssessmentResponse(BaseModel):
@@ -1496,6 +1730,122 @@ class HealthSnapshotSummary(BaseModel):
     created_at: str
 
 
+
+# ---------------------------------------------------------------------------
+# Feature 13: What-if Simulator
+# ---------------------------------------------------------------------------
+
+
+class ScenarioType(str, Enum):
+    SAVINGS_PROJECTION = "SAVINGS_PROJECTION"
+    EXPENSE_CHANGE = "EXPENSE_CHANGE"
+    INCOME_CHANGE = "INCOME_CHANGE"
+    PURCHASE_IMPACT = "PURCHASE_IMPACT"
+    GOAL_PROJECTION = "GOAL_PROJECTION"
+    COMBINED = "COMBINED"
+
+
+class SimulationAssumptions(BaseModel):
+    monthly_income_delta: str = "0.00"
+    monthly_expense_delta: str = "0.00"
+    monthly_savings_contribution: str = "0.00"
+    one_time_purchase_amount: str = "0.00"
+    purchase_month: int = Field(default=1, ge=1, le=120)
+    target_amount: Optional[str] = None
+    starting_savings: str = "0.00"
+
+
+class SimulationMonthPoint(BaseModel):
+    month_index: int
+    opening_balance: str
+    income: str
+    expenses: str
+    purchase_impact: str
+    savings_contribution: str
+    closing_balance: str
+    cumulative_savings: str
+
+
+class SimulationCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=160)
+    scenario_type: ScenarioType
+    duration_months: int = Field(default=12, ge=1, le=120)
+    assumptions: SimulationAssumptions = Field(default_factory=SimulationAssumptions)
+
+
+class SimulationUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    duration_months: Optional[int] = Field(default=None, ge=1, le=120)
+    assumptions: Optional[SimulationAssumptions] = None
+    is_archived: Optional[bool] = None
+
+
+class SimulationResponse(BaseModel):
+    id: Optional[str] = None
+    user_id: Optional[str] = None
+    name: str
+    scenario_type: ScenarioType
+    duration_months: int
+    assumptions: SimulationAssumptions
+    baseline_date: str
+    baseline_monthly_income: str
+    baseline_monthly_expenses: str
+    baseline_available_balance: str
+    projected_final_balance: str
+    projected_total_savings: str
+    months_to_target: Optional[int] = None
+    monthly_series: List[SimulationMonthPoint] = Field(default_factory=list)
+    calculation_version: str = "sim-v1.0"
+    is_hypothetical: bool = True
+    is_archived: bool = False
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class SimulationCompareRequest(BaseModel):
+    scenario_a_id: str
+    scenario_b_id: str
+
+
+class SimulationCompareResponse(BaseModel):
+    baseline_available_balance: str
+    baseline_monthly_income: str
+    baseline_monthly_expenses: str
+    scenario_a: SimulationResponse
+    scenario_b: SimulationResponse
+    final_balance_diff_b_minus_a: str
+    total_savings_diff_b_minus_a: str
+
+
+
+# ---------------------------------------------------------------------------
+# Feature 14: Purchase Affordability Checker
+# ---------------------------------------------------------------------------
+
+
+class AffordabilityAssessRequest(BaseModel):
+    purchase_name: str = Field(..., min_length=1, max_length=160)
+    purchase_price: str
+    category: str = Field(default="Shopping", min_length=1, max_length=80)
+    purchase_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    linked_jar_id: Optional[str] = None
+    wishlist_item_id: Optional[str] = None
+    recurring_monthly_cost: str = "0.00"
+    installment_months: int = Field(default=1, ge=1, le=60)
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
+class AffordabilityCompareRequest(BaseModel):
+    scenario_a: AffordabilityAssessRequest
+    scenario_b: AffordabilityAssessRequest
+
+
+class AffordabilityCompareResponse(BaseModel):
+    scenario_a: AffordabilityAssessmentResponse
+    scenario_b: AffordabilityAssessmentResponse
+    projected_balance_diff_b_minus_a: str
+
+
 # ---------------------------------------------------------------------------
 # Feature 12: Financial Health Score
 # ---------------------------------------------------------------------------
@@ -1541,6 +1891,122 @@ class HealthSnapshotSummary(BaseModel):
     confidence_level: str
     data_coverage_pct: int
     created_at: str
+
+
+
+# ---------------------------------------------------------------------------
+# Feature 13: What-if Simulator
+# ---------------------------------------------------------------------------
+
+
+class ScenarioType(str, Enum):
+    SAVINGS_PROJECTION = "SAVINGS_PROJECTION"
+    EXPENSE_CHANGE = "EXPENSE_CHANGE"
+    INCOME_CHANGE = "INCOME_CHANGE"
+    PURCHASE_IMPACT = "PURCHASE_IMPACT"
+    GOAL_PROJECTION = "GOAL_PROJECTION"
+    COMBINED = "COMBINED"
+
+
+class SimulationAssumptions(BaseModel):
+    monthly_income_delta: str = "0.00"
+    monthly_expense_delta: str = "0.00"
+    monthly_savings_contribution: str = "0.00"
+    one_time_purchase_amount: str = "0.00"
+    purchase_month: int = Field(default=1, ge=1, le=120)
+    target_amount: Optional[str] = None
+    starting_savings: str = "0.00"
+
+
+class SimulationMonthPoint(BaseModel):
+    month_index: int
+    opening_balance: str
+    income: str
+    expenses: str
+    purchase_impact: str
+    savings_contribution: str
+    closing_balance: str
+    cumulative_savings: str
+
+
+class SimulationCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=160)
+    scenario_type: ScenarioType
+    duration_months: int = Field(default=12, ge=1, le=120)
+    assumptions: SimulationAssumptions = Field(default_factory=SimulationAssumptions)
+
+
+class SimulationUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    duration_months: Optional[int] = Field(default=None, ge=1, le=120)
+    assumptions: Optional[SimulationAssumptions] = None
+    is_archived: Optional[bool] = None
+
+
+class SimulationResponse(BaseModel):
+    id: Optional[str] = None
+    user_id: Optional[str] = None
+    name: str
+    scenario_type: ScenarioType
+    duration_months: int
+    assumptions: SimulationAssumptions
+    baseline_date: str
+    baseline_monthly_income: str
+    baseline_monthly_expenses: str
+    baseline_available_balance: str
+    projected_final_balance: str
+    projected_total_savings: str
+    months_to_target: Optional[int] = None
+    monthly_series: List[SimulationMonthPoint] = Field(default_factory=list)
+    calculation_version: str = "sim-v1.0"
+    is_hypothetical: bool = True
+    is_archived: bool = False
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class SimulationCompareRequest(BaseModel):
+    scenario_a_id: str
+    scenario_b_id: str
+
+
+class SimulationCompareResponse(BaseModel):
+    baseline_available_balance: str
+    baseline_monthly_income: str
+    baseline_monthly_expenses: str
+    scenario_a: SimulationResponse
+    scenario_b: SimulationResponse
+    final_balance_diff_b_minus_a: str
+    total_savings_diff_b_minus_a: str
+
+
+
+# ---------------------------------------------------------------------------
+# Feature 14: Purchase Affordability Checker
+# ---------------------------------------------------------------------------
+
+
+class AffordabilityAssessRequest(BaseModel):
+    purchase_name: str = Field(..., min_length=1, max_length=160)
+    purchase_price: str
+    category: str = Field(default="Shopping", min_length=1, max_length=80)
+    purchase_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    linked_jar_id: Optional[str] = None
+    wishlist_item_id: Optional[str] = None
+    recurring_monthly_cost: str = "0.00"
+    installment_months: int = Field(default=1, ge=1, le=60)
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
+class AffordabilityCompareRequest(BaseModel):
+    scenario_a: AffordabilityAssessRequest
+    scenario_b: AffordabilityAssessRequest
+
+
+class AffordabilityCompareResponse(BaseModel):
+    scenario_a: AffordabilityAssessmentResponse
+    scenario_b: AffordabilityAssessmentResponse
+    projected_balance_diff_b_minus_a: str
 
 
 # ---------------------------------------------------------------------------
@@ -1656,3 +2122,117 @@ class HealthSnapshotSummary(BaseModel):
     confidence_level: str
     data_coverage_pct: int
     created_at: str
+
+
+# ---------------------------------------------------------------------------
+# Feature 13: What-if Simulator
+# ---------------------------------------------------------------------------
+
+
+class ScenarioType(str, Enum):
+    SAVINGS_PROJECTION = "SAVINGS_PROJECTION"
+    EXPENSE_CHANGE = "EXPENSE_CHANGE"
+    INCOME_CHANGE = "INCOME_CHANGE"
+    PURCHASE_IMPACT = "PURCHASE_IMPACT"
+    GOAL_PROJECTION = "GOAL_PROJECTION"
+    COMBINED = "COMBINED"
+
+
+class SimulationAssumptions(BaseModel):
+    monthly_income_delta: str = "0.00"
+    monthly_expense_delta: str = "0.00"
+    monthly_savings_contribution: str = "0.00"
+    one_time_purchase_amount: str = "0.00"
+    purchase_month: int = Field(default=1, ge=1, le=120)
+    target_amount: Optional[str] = None
+    starting_savings: str = "0.00"
+
+
+class SimulationMonthPoint(BaseModel):
+    month_index: int
+    opening_balance: str
+    income: str
+    expenses: str
+    purchase_impact: str
+    savings_contribution: str
+    closing_balance: str
+    cumulative_savings: str
+
+
+class SimulationCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=160)
+    scenario_type: ScenarioType
+    duration_months: int = Field(default=12, ge=1, le=120)
+    assumptions: SimulationAssumptions = Field(default_factory=SimulationAssumptions)
+
+
+class SimulationUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    duration_months: Optional[int] = Field(default=None, ge=1, le=120)
+    assumptions: Optional[SimulationAssumptions] = None
+    is_archived: Optional[bool] = None
+
+
+class SimulationResponse(BaseModel):
+    id: Optional[str] = None
+    user_id: Optional[str] = None
+    name: str
+    scenario_type: ScenarioType
+    duration_months: int
+    assumptions: SimulationAssumptions
+    baseline_date: str
+    baseline_monthly_income: str
+    baseline_monthly_expenses: str
+    baseline_available_balance: str
+    projected_final_balance: str
+    projected_total_savings: str
+    months_to_target: Optional[int] = None
+    monthly_series: List[SimulationMonthPoint] = Field(default_factory=list)
+    calculation_version: str = "sim-v1.0"
+    is_hypothetical: bool = True
+    is_archived: bool = False
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class SimulationCompareRequest(BaseModel):
+    scenario_a_id: str
+    scenario_b_id: str
+
+
+class SimulationCompareResponse(BaseModel):
+    baseline_available_balance: str
+    baseline_monthly_income: str
+    baseline_monthly_expenses: str
+    scenario_a: SimulationResponse
+    scenario_b: SimulationResponse
+    final_balance_diff_b_minus_a: str
+    total_savings_diff_b_minus_a: str
+
+
+# ---------------------------------------------------------------------------
+# Feature 14: Purchase Affordability Checker
+# ---------------------------------------------------------------------------
+
+
+class AffordabilityAssessRequest(BaseModel):
+    purchase_name: str = Field(..., min_length=1, max_length=160)
+    purchase_price: str
+    category: str = Field(default="Shopping", min_length=1, max_length=80)
+    purchase_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    linked_jar_id: Optional[str] = None
+    wishlist_item_id: Optional[str] = None
+    recurring_monthly_cost: str = "0.00"
+    installment_months: int = Field(default=1, ge=1, le=60)
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
+class AffordabilityCompareRequest(BaseModel):
+    scenario_a: AffordabilityAssessRequest
+    scenario_b: AffordabilityAssessRequest
+
+
+class AffordabilityCompareResponse(BaseModel):
+    scenario_a: AffordabilityAssessmentResponse
+    scenario_b: AffordabilityAssessmentResponse
+    projected_balance_diff_b_minus_a: str

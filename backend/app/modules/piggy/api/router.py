@@ -10,13 +10,21 @@ from app.platform.notifications import NotificationCategory, PlatformNotificatio
 from ..repositories.sqlite_repo import PiggySQLiteRepository
 from ..schemas.models import (
     AIExplanationResponse,
+    AffordabilityAssessRequest,
     AffordabilityAssessmentResponse,
+    AffordabilityCompareRequest,
+    AffordabilityCompareResponse,
     ChallengeCatalogItem,
     ChallengeCreate,
     ChallengeResponse,
     ChallengeUpdate,
     HealthScoreResponse,
     HealthSnapshotSummary,
+    SimulationCompareRequest,
+    SimulationCompareResponse,
+    SimulationCreate,
+    SimulationResponse,
+    SimulationUpdate,
     IntelligenceInsightResponse,
     IntelligenceOverviewResponse,
     ProcessDueResponse,
@@ -78,6 +86,8 @@ from ..services.dashboard_service import PiggyDashboardService
 from ..services.intelligence_service import PiggyIntelligenceService
 from ..services.challenges_service import PiggyChallengesService
 from ..services.health_score_service import PiggyHealthScoreService
+from ..services.affordability_service import PiggyAffordabilityService
+from ..services.simulator_service import PiggySimulatorService
 from ..services.streaks_service import PiggyStreaksService
 from ..services.wishlist_service import PiggyWishlistService
 
@@ -2081,6 +2091,137 @@ def get_health_score_history(
     return hs.get_history(get_user_id(user), limit=limit)
 
 
+# ---------------------------------------------------------------------------
+# Feature 13: What-if Simulator
+# ---------------------------------------------------------------------------
+
+
+def get_simulator_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggySimulatorService:
+    return PiggySimulatorService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/simulations", response_model=List[SimulationResponse])
+def list_simulations(
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> List[SimulationResponse]:
+    return sim.list_simulations(get_user_id(user), include_archived=include_archived)
+
+
+@router.post("/simulations/preview", response_model=SimulationResponse)
+def preview_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.preview(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations", response_model=SimulationResponse, status_code=status.HTTP_201_CREATED)
+def create_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.create_simulation(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations/compare", response_model=SimulationCompareResponse)
+def compare_simulations(
+    payload: SimulationCompareRequest,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationCompareResponse:
+    try:
+        return sim.compare(get_user_id(user), payload.scenario_a_id, payload.scenario_b_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/simulations/{sim_id}", response_model=SimulationResponse)
+def get_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.get_simulation(get_user_id(user), sim_id)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.patch("/simulations/{sim_id}", response_model=SimulationResponse)
+def update_simulation(
+    sim_id: str,
+    payload: SimulationUpdate,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.update_simulation(get_user_id(user), sim_id, payload)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.delete("/simulations/{sim_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> None:
+    if not sim.delete_simulation(get_user_id(user), sim_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+
+
+# ---------------------------------------------------------------------------
+# Feature 14: Purchase Affordability Checker
+# ---------------------------------------------------------------------------
+
+
+def get_affordability_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyAffordabilityService:
+    return PiggyAffordabilityService(repository=repo, dashboard_service=dash)
+
+
+@router.post("/affordability/assess", response_model=AffordabilityAssessmentResponse)
+def assess_purchase_affordability(
+    payload: AffordabilityAssessRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityAssessmentResponse:
+    try:
+        return aff.assess(get_user_id(user), payload, reference_date=reference_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/affordability/compare", response_model=AffordabilityCompareResponse)
+def compare_purchase_affordability(
+    payload: AffordabilityCompareRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityCompareResponse:
+    try:
+        return aff.compare(
+            get_user_id(user),
+            payload.scenario_a,
+            payload.scenario_b,
+            reference_date=reference_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 @router.patch("/streaks/{streak_id}", response_model=StreakResponse)
 def update_streak(
     streak_id: str,
@@ -2136,6 +2277,137 @@ def get_health_score_history(
     hs: PiggyHealthScoreService = Depends(get_health_score_service),
 ) -> List[HealthSnapshotSummary]:
     return hs.get_history(get_user_id(user), limit=limit)
+
+
+# ---------------------------------------------------------------------------
+# Feature 13: What-if Simulator
+# ---------------------------------------------------------------------------
+
+
+def get_simulator_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggySimulatorService:
+    return PiggySimulatorService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/simulations", response_model=List[SimulationResponse])
+def list_simulations(
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> List[SimulationResponse]:
+    return sim.list_simulations(get_user_id(user), include_archived=include_archived)
+
+
+@router.post("/simulations/preview", response_model=SimulationResponse)
+def preview_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.preview(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations", response_model=SimulationResponse, status_code=status.HTTP_201_CREATED)
+def create_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.create_simulation(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations/compare", response_model=SimulationCompareResponse)
+def compare_simulations(
+    payload: SimulationCompareRequest,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationCompareResponse:
+    try:
+        return sim.compare(get_user_id(user), payload.scenario_a_id, payload.scenario_b_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/simulations/{sim_id}", response_model=SimulationResponse)
+def get_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.get_simulation(get_user_id(user), sim_id)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.patch("/simulations/{sim_id}", response_model=SimulationResponse)
+def update_simulation(
+    sim_id: str,
+    payload: SimulationUpdate,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.update_simulation(get_user_id(user), sim_id, payload)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.delete("/simulations/{sim_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> None:
+    if not sim.delete_simulation(get_user_id(user), sim_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+
+
+# ---------------------------------------------------------------------------
+# Feature 14: Purchase Affordability Checker
+# ---------------------------------------------------------------------------
+
+
+def get_affordability_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyAffordabilityService:
+    return PiggyAffordabilityService(repository=repo, dashboard_service=dash)
+
+
+@router.post("/affordability/assess", response_model=AffordabilityAssessmentResponse)
+def assess_purchase_affordability(
+    payload: AffordabilityAssessRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityAssessmentResponse:
+    try:
+        return aff.assess(get_user_id(user), payload, reference_date=reference_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/affordability/compare", response_model=AffordabilityCompareResponse)
+def compare_purchase_affordability(
+    payload: AffordabilityCompareRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityCompareResponse:
+    try:
+        return aff.compare(
+            get_user_id(user),
+            payload.scenario_a,
+            payload.scenario_b,
+            reference_date=reference_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
 @router.post("/streaks/{streak_id}/pause", response_model=StreakResponse)
@@ -2194,6 +2466,137 @@ def get_health_score_history(
     return hs.get_history(get_user_id(user), limit=limit)
 
 
+# ---------------------------------------------------------------------------
+# Feature 13: What-if Simulator
+# ---------------------------------------------------------------------------
+
+
+def get_simulator_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggySimulatorService:
+    return PiggySimulatorService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/simulations", response_model=List[SimulationResponse])
+def list_simulations(
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> List[SimulationResponse]:
+    return sim.list_simulations(get_user_id(user), include_archived=include_archived)
+
+
+@router.post("/simulations/preview", response_model=SimulationResponse)
+def preview_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.preview(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations", response_model=SimulationResponse, status_code=status.HTTP_201_CREATED)
+def create_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.create_simulation(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations/compare", response_model=SimulationCompareResponse)
+def compare_simulations(
+    payload: SimulationCompareRequest,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationCompareResponse:
+    try:
+        return sim.compare(get_user_id(user), payload.scenario_a_id, payload.scenario_b_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/simulations/{sim_id}", response_model=SimulationResponse)
+def get_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.get_simulation(get_user_id(user), sim_id)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.patch("/simulations/{sim_id}", response_model=SimulationResponse)
+def update_simulation(
+    sim_id: str,
+    payload: SimulationUpdate,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.update_simulation(get_user_id(user), sim_id, payload)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.delete("/simulations/{sim_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> None:
+    if not sim.delete_simulation(get_user_id(user), sim_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+
+
+# ---------------------------------------------------------------------------
+# Feature 14: Purchase Affordability Checker
+# ---------------------------------------------------------------------------
+
+
+def get_affordability_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyAffordabilityService:
+    return PiggyAffordabilityService(repository=repo, dashboard_service=dash)
+
+
+@router.post("/affordability/assess", response_model=AffordabilityAssessmentResponse)
+def assess_purchase_affordability(
+    payload: AffordabilityAssessRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityAssessmentResponse:
+    try:
+        return aff.assess(get_user_id(user), payload, reference_date=reference_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/affordability/compare", response_model=AffordabilityCompareResponse)
+def compare_purchase_affordability(
+    payload: AffordabilityCompareRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityCompareResponse:
+    try:
+        return aff.compare(
+            get_user_id(user),
+            payload.scenario_a,
+            payload.scenario_b,
+            reference_date=reference_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 @router.post("/streaks/{streak_id}/resume", response_model=StreakResponse)
 def resume_streak(
     streak_id: str,
@@ -2250,6 +2653,137 @@ def get_health_score_history(
     return hs.get_history(get_user_id(user), limit=limit)
 
 
+# ---------------------------------------------------------------------------
+# Feature 13: What-if Simulator
+# ---------------------------------------------------------------------------
+
+
+def get_simulator_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggySimulatorService:
+    return PiggySimulatorService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/simulations", response_model=List[SimulationResponse])
+def list_simulations(
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> List[SimulationResponse]:
+    return sim.list_simulations(get_user_id(user), include_archived=include_archived)
+
+
+@router.post("/simulations/preview", response_model=SimulationResponse)
+def preview_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.preview(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations", response_model=SimulationResponse, status_code=status.HTTP_201_CREATED)
+def create_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.create_simulation(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations/compare", response_model=SimulationCompareResponse)
+def compare_simulations(
+    payload: SimulationCompareRequest,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationCompareResponse:
+    try:
+        return sim.compare(get_user_id(user), payload.scenario_a_id, payload.scenario_b_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/simulations/{sim_id}", response_model=SimulationResponse)
+def get_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.get_simulation(get_user_id(user), sim_id)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.patch("/simulations/{sim_id}", response_model=SimulationResponse)
+def update_simulation(
+    sim_id: str,
+    payload: SimulationUpdate,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.update_simulation(get_user_id(user), sim_id, payload)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.delete("/simulations/{sim_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> None:
+    if not sim.delete_simulation(get_user_id(user), sim_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+
+
+# ---------------------------------------------------------------------------
+# Feature 14: Purchase Affordability Checker
+# ---------------------------------------------------------------------------
+
+
+def get_affordability_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyAffordabilityService:
+    return PiggyAffordabilityService(repository=repo, dashboard_service=dash)
+
+
+@router.post("/affordability/assess", response_model=AffordabilityAssessmentResponse)
+def assess_purchase_affordability(
+    payload: AffordabilityAssessRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityAssessmentResponse:
+    try:
+        return aff.assess(get_user_id(user), payload, reference_date=reference_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/affordability/compare", response_model=AffordabilityCompareResponse)
+def compare_purchase_affordability(
+    payload: AffordabilityCompareRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityCompareResponse:
+    try:
+        return aff.compare(
+            get_user_id(user),
+            payload.scenario_a,
+            payload.scenario_b,
+            reference_date=reference_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 @router.post("/streaks/{streak_id}/end", response_model=StreakResponse)
 def end_streak(
     streak_id: str,
@@ -2304,6 +2838,137 @@ def get_health_score_history(
     hs: PiggyHealthScoreService = Depends(get_health_score_service),
 ) -> List[HealthSnapshotSummary]:
     return hs.get_history(get_user_id(user), limit=limit)
+
+
+# ---------------------------------------------------------------------------
+# Feature 13: What-if Simulator
+# ---------------------------------------------------------------------------
+
+
+def get_simulator_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggySimulatorService:
+    return PiggySimulatorService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/simulations", response_model=List[SimulationResponse])
+def list_simulations(
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> List[SimulationResponse]:
+    return sim.list_simulations(get_user_id(user), include_archived=include_archived)
+
+
+@router.post("/simulations/preview", response_model=SimulationResponse)
+def preview_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.preview(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations", response_model=SimulationResponse, status_code=status.HTTP_201_CREATED)
+def create_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.create_simulation(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations/compare", response_model=SimulationCompareResponse)
+def compare_simulations(
+    payload: SimulationCompareRequest,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationCompareResponse:
+    try:
+        return sim.compare(get_user_id(user), payload.scenario_a_id, payload.scenario_b_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/simulations/{sim_id}", response_model=SimulationResponse)
+def get_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.get_simulation(get_user_id(user), sim_id)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.patch("/simulations/{sim_id}", response_model=SimulationResponse)
+def update_simulation(
+    sim_id: str,
+    payload: SimulationUpdate,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.update_simulation(get_user_id(user), sim_id, payload)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.delete("/simulations/{sim_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> None:
+    if not sim.delete_simulation(get_user_id(user), sim_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+
+
+# ---------------------------------------------------------------------------
+# Feature 14: Purchase Affordability Checker
+# ---------------------------------------------------------------------------
+
+
+def get_affordability_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyAffordabilityService:
+    return PiggyAffordabilityService(repository=repo, dashboard_service=dash)
+
+
+@router.post("/affordability/assess", response_model=AffordabilityAssessmentResponse)
+def assess_purchase_affordability(
+    payload: AffordabilityAssessRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityAssessmentResponse:
+    try:
+        return aff.assess(get_user_id(user), payload, reference_date=reference_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/affordability/compare", response_model=AffordabilityCompareResponse)
+def compare_purchase_affordability(
+    payload: AffordabilityCompareRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityCompareResponse:
+    try:
+        return aff.compare(
+            get_user_id(user),
+            payload.scenario_a,
+            payload.scenario_b,
+            reference_date=reference_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
 @router.patch("/challenges/{challenge_id}", response_model=ChallengeResponse)
@@ -2413,6 +3078,137 @@ def get_health_score_history(
     return hs.get_history(get_user_id(user), limit=limit)
 
 
+# ---------------------------------------------------------------------------
+# Feature 13: What-if Simulator
+# ---------------------------------------------------------------------------
+
+
+def get_simulator_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggySimulatorService:
+    return PiggySimulatorService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/simulations", response_model=List[SimulationResponse])
+def list_simulations(
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> List[SimulationResponse]:
+    return sim.list_simulations(get_user_id(user), include_archived=include_archived)
+
+
+@router.post("/simulations/preview", response_model=SimulationResponse)
+def preview_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.preview(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations", response_model=SimulationResponse, status_code=status.HTTP_201_CREATED)
+def create_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.create_simulation(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations/compare", response_model=SimulationCompareResponse)
+def compare_simulations(
+    payload: SimulationCompareRequest,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationCompareResponse:
+    try:
+        return sim.compare(get_user_id(user), payload.scenario_a_id, payload.scenario_b_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/simulations/{sim_id}", response_model=SimulationResponse)
+def get_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.get_simulation(get_user_id(user), sim_id)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.patch("/simulations/{sim_id}", response_model=SimulationResponse)
+def update_simulation(
+    sim_id: str,
+    payload: SimulationUpdate,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.update_simulation(get_user_id(user), sim_id, payload)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.delete("/simulations/{sim_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> None:
+    if not sim.delete_simulation(get_user_id(user), sim_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+
+
+# ---------------------------------------------------------------------------
+# Feature 14: Purchase Affordability Checker
+# ---------------------------------------------------------------------------
+
+
+def get_affordability_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyAffordabilityService:
+    return PiggyAffordabilityService(repository=repo, dashboard_service=dash)
+
+
+@router.post("/affordability/assess", response_model=AffordabilityAssessmentResponse)
+def assess_purchase_affordability(
+    payload: AffordabilityAssessRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityAssessmentResponse:
+    try:
+        return aff.assess(get_user_id(user), payload, reference_date=reference_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/affordability/compare", response_model=AffordabilityCompareResponse)
+def compare_purchase_affordability(
+    payload: AffordabilityCompareRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityCompareResponse:
+    try:
+        return aff.compare(
+            get_user_id(user),
+            payload.scenario_a,
+            payload.scenario_b,
+            reference_date=reference_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 @router.patch("/streaks/{streak_id}", response_model=StreakResponse)
 def update_streak(
     streak_id: str,
@@ -2468,6 +3264,137 @@ def get_health_score_history(
     hs: PiggyHealthScoreService = Depends(get_health_score_service),
 ) -> List[HealthSnapshotSummary]:
     return hs.get_history(get_user_id(user), limit=limit)
+
+
+# ---------------------------------------------------------------------------
+# Feature 13: What-if Simulator
+# ---------------------------------------------------------------------------
+
+
+def get_simulator_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggySimulatorService:
+    return PiggySimulatorService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/simulations", response_model=List[SimulationResponse])
+def list_simulations(
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> List[SimulationResponse]:
+    return sim.list_simulations(get_user_id(user), include_archived=include_archived)
+
+
+@router.post("/simulations/preview", response_model=SimulationResponse)
+def preview_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.preview(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations", response_model=SimulationResponse, status_code=status.HTTP_201_CREATED)
+def create_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.create_simulation(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations/compare", response_model=SimulationCompareResponse)
+def compare_simulations(
+    payload: SimulationCompareRequest,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationCompareResponse:
+    try:
+        return sim.compare(get_user_id(user), payload.scenario_a_id, payload.scenario_b_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/simulations/{sim_id}", response_model=SimulationResponse)
+def get_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.get_simulation(get_user_id(user), sim_id)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.patch("/simulations/{sim_id}", response_model=SimulationResponse)
+def update_simulation(
+    sim_id: str,
+    payload: SimulationUpdate,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.update_simulation(get_user_id(user), sim_id, payload)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.delete("/simulations/{sim_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> None:
+    if not sim.delete_simulation(get_user_id(user), sim_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+
+
+# ---------------------------------------------------------------------------
+# Feature 14: Purchase Affordability Checker
+# ---------------------------------------------------------------------------
+
+
+def get_affordability_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyAffordabilityService:
+    return PiggyAffordabilityService(repository=repo, dashboard_service=dash)
+
+
+@router.post("/affordability/assess", response_model=AffordabilityAssessmentResponse)
+def assess_purchase_affordability(
+    payload: AffordabilityAssessRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityAssessmentResponse:
+    try:
+        return aff.assess(get_user_id(user), payload, reference_date=reference_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/affordability/compare", response_model=AffordabilityCompareResponse)
+def compare_purchase_affordability(
+    payload: AffordabilityCompareRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityCompareResponse:
+    try:
+        return aff.compare(
+            get_user_id(user),
+            payload.scenario_a,
+            payload.scenario_b,
+            reference_date=reference_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
 @router.post("/streaks/{streak_id}/pause", response_model=StreakResponse)
@@ -2526,6 +3453,137 @@ def get_health_score_history(
     return hs.get_history(get_user_id(user), limit=limit)
 
 
+# ---------------------------------------------------------------------------
+# Feature 13: What-if Simulator
+# ---------------------------------------------------------------------------
+
+
+def get_simulator_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggySimulatorService:
+    return PiggySimulatorService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/simulations", response_model=List[SimulationResponse])
+def list_simulations(
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> List[SimulationResponse]:
+    return sim.list_simulations(get_user_id(user), include_archived=include_archived)
+
+
+@router.post("/simulations/preview", response_model=SimulationResponse)
+def preview_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.preview(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations", response_model=SimulationResponse, status_code=status.HTTP_201_CREATED)
+def create_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.create_simulation(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations/compare", response_model=SimulationCompareResponse)
+def compare_simulations(
+    payload: SimulationCompareRequest,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationCompareResponse:
+    try:
+        return sim.compare(get_user_id(user), payload.scenario_a_id, payload.scenario_b_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/simulations/{sim_id}", response_model=SimulationResponse)
+def get_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.get_simulation(get_user_id(user), sim_id)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.patch("/simulations/{sim_id}", response_model=SimulationResponse)
+def update_simulation(
+    sim_id: str,
+    payload: SimulationUpdate,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.update_simulation(get_user_id(user), sim_id, payload)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.delete("/simulations/{sim_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> None:
+    if not sim.delete_simulation(get_user_id(user), sim_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+
+
+# ---------------------------------------------------------------------------
+# Feature 14: Purchase Affordability Checker
+# ---------------------------------------------------------------------------
+
+
+def get_affordability_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyAffordabilityService:
+    return PiggyAffordabilityService(repository=repo, dashboard_service=dash)
+
+
+@router.post("/affordability/assess", response_model=AffordabilityAssessmentResponse)
+def assess_purchase_affordability(
+    payload: AffordabilityAssessRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityAssessmentResponse:
+    try:
+        return aff.assess(get_user_id(user), payload, reference_date=reference_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/affordability/compare", response_model=AffordabilityCompareResponse)
+def compare_purchase_affordability(
+    payload: AffordabilityCompareRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityCompareResponse:
+    try:
+        return aff.compare(
+            get_user_id(user),
+            payload.scenario_a,
+            payload.scenario_b,
+            reference_date=reference_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 @router.post("/streaks/{streak_id}/resume", response_model=StreakResponse)
 def resume_streak(
     streak_id: str,
@@ -2582,6 +3640,137 @@ def get_health_score_history(
     return hs.get_history(get_user_id(user), limit=limit)
 
 
+# ---------------------------------------------------------------------------
+# Feature 13: What-if Simulator
+# ---------------------------------------------------------------------------
+
+
+def get_simulator_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggySimulatorService:
+    return PiggySimulatorService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/simulations", response_model=List[SimulationResponse])
+def list_simulations(
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> List[SimulationResponse]:
+    return sim.list_simulations(get_user_id(user), include_archived=include_archived)
+
+
+@router.post("/simulations/preview", response_model=SimulationResponse)
+def preview_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.preview(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations", response_model=SimulationResponse, status_code=status.HTTP_201_CREATED)
+def create_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.create_simulation(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations/compare", response_model=SimulationCompareResponse)
+def compare_simulations(
+    payload: SimulationCompareRequest,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationCompareResponse:
+    try:
+        return sim.compare(get_user_id(user), payload.scenario_a_id, payload.scenario_b_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/simulations/{sim_id}", response_model=SimulationResponse)
+def get_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.get_simulation(get_user_id(user), sim_id)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.patch("/simulations/{sim_id}", response_model=SimulationResponse)
+def update_simulation(
+    sim_id: str,
+    payload: SimulationUpdate,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.update_simulation(get_user_id(user), sim_id, payload)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.delete("/simulations/{sim_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> None:
+    if not sim.delete_simulation(get_user_id(user), sim_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+
+
+# ---------------------------------------------------------------------------
+# Feature 14: Purchase Affordability Checker
+# ---------------------------------------------------------------------------
+
+
+def get_affordability_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyAffordabilityService:
+    return PiggyAffordabilityService(repository=repo, dashboard_service=dash)
+
+
+@router.post("/affordability/assess", response_model=AffordabilityAssessmentResponse)
+def assess_purchase_affordability(
+    payload: AffordabilityAssessRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityAssessmentResponse:
+    try:
+        return aff.assess(get_user_id(user), payload, reference_date=reference_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/affordability/compare", response_model=AffordabilityCompareResponse)
+def compare_purchase_affordability(
+    payload: AffordabilityCompareRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityCompareResponse:
+    try:
+        return aff.compare(
+            get_user_id(user),
+            payload.scenario_a,
+            payload.scenario_b,
+            reference_date=reference_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 @router.post("/streaks/{streak_id}/end", response_model=StreakResponse)
 def end_streak(
     streak_id: str,
@@ -2636,6 +3825,137 @@ def get_health_score_history(
     hs: PiggyHealthScoreService = Depends(get_health_score_service),
 ) -> List[HealthSnapshotSummary]:
     return hs.get_history(get_user_id(user), limit=limit)
+
+
+# ---------------------------------------------------------------------------
+# Feature 13: What-if Simulator
+# ---------------------------------------------------------------------------
+
+
+def get_simulator_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggySimulatorService:
+    return PiggySimulatorService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/simulations", response_model=List[SimulationResponse])
+def list_simulations(
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> List[SimulationResponse]:
+    return sim.list_simulations(get_user_id(user), include_archived=include_archived)
+
+
+@router.post("/simulations/preview", response_model=SimulationResponse)
+def preview_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.preview(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations", response_model=SimulationResponse, status_code=status.HTTP_201_CREATED)
+def create_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.create_simulation(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations/compare", response_model=SimulationCompareResponse)
+def compare_simulations(
+    payload: SimulationCompareRequest,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationCompareResponse:
+    try:
+        return sim.compare(get_user_id(user), payload.scenario_a_id, payload.scenario_b_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/simulations/{sim_id}", response_model=SimulationResponse)
+def get_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.get_simulation(get_user_id(user), sim_id)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.patch("/simulations/{sim_id}", response_model=SimulationResponse)
+def update_simulation(
+    sim_id: str,
+    payload: SimulationUpdate,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.update_simulation(get_user_id(user), sim_id, payload)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.delete("/simulations/{sim_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> None:
+    if not sim.delete_simulation(get_user_id(user), sim_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+
+
+# ---------------------------------------------------------------------------
+# Feature 14: Purchase Affordability Checker
+# ---------------------------------------------------------------------------
+
+
+def get_affordability_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyAffordabilityService:
+    return PiggyAffordabilityService(repository=repo, dashboard_service=dash)
+
+
+@router.post("/affordability/assess", response_model=AffordabilityAssessmentResponse)
+def assess_purchase_affordability(
+    payload: AffordabilityAssessRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityAssessmentResponse:
+    try:
+        return aff.assess(get_user_id(user), payload, reference_date=reference_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/affordability/compare", response_model=AffordabilityCompareResponse)
+def compare_purchase_affordability(
+    payload: AffordabilityCompareRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityCompareResponse:
+    try:
+        return aff.compare(
+            get_user_id(user),
+            payload.scenario_a,
+            payload.scenario_b,
+            reference_date=reference_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
 @router.post("/challenges/{challenge_id}/pause", response_model=ChallengeResponse)
@@ -2744,6 +4064,137 @@ def get_health_score_history(
     return hs.get_history(get_user_id(user), limit=limit)
 
 
+# ---------------------------------------------------------------------------
+# Feature 13: What-if Simulator
+# ---------------------------------------------------------------------------
+
+
+def get_simulator_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggySimulatorService:
+    return PiggySimulatorService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/simulations", response_model=List[SimulationResponse])
+def list_simulations(
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> List[SimulationResponse]:
+    return sim.list_simulations(get_user_id(user), include_archived=include_archived)
+
+
+@router.post("/simulations/preview", response_model=SimulationResponse)
+def preview_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.preview(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations", response_model=SimulationResponse, status_code=status.HTTP_201_CREATED)
+def create_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.create_simulation(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations/compare", response_model=SimulationCompareResponse)
+def compare_simulations(
+    payload: SimulationCompareRequest,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationCompareResponse:
+    try:
+        return sim.compare(get_user_id(user), payload.scenario_a_id, payload.scenario_b_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/simulations/{sim_id}", response_model=SimulationResponse)
+def get_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.get_simulation(get_user_id(user), sim_id)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.patch("/simulations/{sim_id}", response_model=SimulationResponse)
+def update_simulation(
+    sim_id: str,
+    payload: SimulationUpdate,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.update_simulation(get_user_id(user), sim_id, payload)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.delete("/simulations/{sim_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> None:
+    if not sim.delete_simulation(get_user_id(user), sim_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+
+
+# ---------------------------------------------------------------------------
+# Feature 14: Purchase Affordability Checker
+# ---------------------------------------------------------------------------
+
+
+def get_affordability_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyAffordabilityService:
+    return PiggyAffordabilityService(repository=repo, dashboard_service=dash)
+
+
+@router.post("/affordability/assess", response_model=AffordabilityAssessmentResponse)
+def assess_purchase_affordability(
+    payload: AffordabilityAssessRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityAssessmentResponse:
+    try:
+        return aff.assess(get_user_id(user), payload, reference_date=reference_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/affordability/compare", response_model=AffordabilityCompareResponse)
+def compare_purchase_affordability(
+    payload: AffordabilityCompareRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityCompareResponse:
+    try:
+        return aff.compare(
+            get_user_id(user),
+            payload.scenario_a,
+            payload.scenario_b,
+            reference_date=reference_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 @router.patch("/streaks/{streak_id}", response_model=StreakResponse)
 def update_streak(
     streak_id: str,
@@ -2799,6 +4250,137 @@ def get_health_score_history(
     hs: PiggyHealthScoreService = Depends(get_health_score_service),
 ) -> List[HealthSnapshotSummary]:
     return hs.get_history(get_user_id(user), limit=limit)
+
+
+# ---------------------------------------------------------------------------
+# Feature 13: What-if Simulator
+# ---------------------------------------------------------------------------
+
+
+def get_simulator_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggySimulatorService:
+    return PiggySimulatorService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/simulations", response_model=List[SimulationResponse])
+def list_simulations(
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> List[SimulationResponse]:
+    return sim.list_simulations(get_user_id(user), include_archived=include_archived)
+
+
+@router.post("/simulations/preview", response_model=SimulationResponse)
+def preview_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.preview(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations", response_model=SimulationResponse, status_code=status.HTTP_201_CREATED)
+def create_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.create_simulation(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations/compare", response_model=SimulationCompareResponse)
+def compare_simulations(
+    payload: SimulationCompareRequest,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationCompareResponse:
+    try:
+        return sim.compare(get_user_id(user), payload.scenario_a_id, payload.scenario_b_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/simulations/{sim_id}", response_model=SimulationResponse)
+def get_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.get_simulation(get_user_id(user), sim_id)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.patch("/simulations/{sim_id}", response_model=SimulationResponse)
+def update_simulation(
+    sim_id: str,
+    payload: SimulationUpdate,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.update_simulation(get_user_id(user), sim_id, payload)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.delete("/simulations/{sim_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> None:
+    if not sim.delete_simulation(get_user_id(user), sim_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+
+
+# ---------------------------------------------------------------------------
+# Feature 14: Purchase Affordability Checker
+# ---------------------------------------------------------------------------
+
+
+def get_affordability_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyAffordabilityService:
+    return PiggyAffordabilityService(repository=repo, dashboard_service=dash)
+
+
+@router.post("/affordability/assess", response_model=AffordabilityAssessmentResponse)
+def assess_purchase_affordability(
+    payload: AffordabilityAssessRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityAssessmentResponse:
+    try:
+        return aff.assess(get_user_id(user), payload, reference_date=reference_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/affordability/compare", response_model=AffordabilityCompareResponse)
+def compare_purchase_affordability(
+    payload: AffordabilityCompareRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityCompareResponse:
+    try:
+        return aff.compare(
+            get_user_id(user),
+            payload.scenario_a,
+            payload.scenario_b,
+            reference_date=reference_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
 @router.post("/streaks/{streak_id}/pause", response_model=StreakResponse)
@@ -2857,6 +4439,137 @@ def get_health_score_history(
     return hs.get_history(get_user_id(user), limit=limit)
 
 
+# ---------------------------------------------------------------------------
+# Feature 13: What-if Simulator
+# ---------------------------------------------------------------------------
+
+
+def get_simulator_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggySimulatorService:
+    return PiggySimulatorService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/simulations", response_model=List[SimulationResponse])
+def list_simulations(
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> List[SimulationResponse]:
+    return sim.list_simulations(get_user_id(user), include_archived=include_archived)
+
+
+@router.post("/simulations/preview", response_model=SimulationResponse)
+def preview_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.preview(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations", response_model=SimulationResponse, status_code=status.HTTP_201_CREATED)
+def create_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.create_simulation(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations/compare", response_model=SimulationCompareResponse)
+def compare_simulations(
+    payload: SimulationCompareRequest,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationCompareResponse:
+    try:
+        return sim.compare(get_user_id(user), payload.scenario_a_id, payload.scenario_b_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/simulations/{sim_id}", response_model=SimulationResponse)
+def get_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.get_simulation(get_user_id(user), sim_id)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.patch("/simulations/{sim_id}", response_model=SimulationResponse)
+def update_simulation(
+    sim_id: str,
+    payload: SimulationUpdate,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.update_simulation(get_user_id(user), sim_id, payload)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.delete("/simulations/{sim_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> None:
+    if not sim.delete_simulation(get_user_id(user), sim_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+
+
+# ---------------------------------------------------------------------------
+# Feature 14: Purchase Affordability Checker
+# ---------------------------------------------------------------------------
+
+
+def get_affordability_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyAffordabilityService:
+    return PiggyAffordabilityService(repository=repo, dashboard_service=dash)
+
+
+@router.post("/affordability/assess", response_model=AffordabilityAssessmentResponse)
+def assess_purchase_affordability(
+    payload: AffordabilityAssessRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityAssessmentResponse:
+    try:
+        return aff.assess(get_user_id(user), payload, reference_date=reference_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/affordability/compare", response_model=AffordabilityCompareResponse)
+def compare_purchase_affordability(
+    payload: AffordabilityCompareRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityCompareResponse:
+    try:
+        return aff.compare(
+            get_user_id(user),
+            payload.scenario_a,
+            payload.scenario_b,
+            reference_date=reference_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 @router.post("/streaks/{streak_id}/resume", response_model=StreakResponse)
 def resume_streak(
     streak_id: str,
@@ -2913,6 +4626,137 @@ def get_health_score_history(
     return hs.get_history(get_user_id(user), limit=limit)
 
 
+# ---------------------------------------------------------------------------
+# Feature 13: What-if Simulator
+# ---------------------------------------------------------------------------
+
+
+def get_simulator_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggySimulatorService:
+    return PiggySimulatorService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/simulations", response_model=List[SimulationResponse])
+def list_simulations(
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> List[SimulationResponse]:
+    return sim.list_simulations(get_user_id(user), include_archived=include_archived)
+
+
+@router.post("/simulations/preview", response_model=SimulationResponse)
+def preview_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.preview(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations", response_model=SimulationResponse, status_code=status.HTTP_201_CREATED)
+def create_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.create_simulation(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations/compare", response_model=SimulationCompareResponse)
+def compare_simulations(
+    payload: SimulationCompareRequest,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationCompareResponse:
+    try:
+        return sim.compare(get_user_id(user), payload.scenario_a_id, payload.scenario_b_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/simulations/{sim_id}", response_model=SimulationResponse)
+def get_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.get_simulation(get_user_id(user), sim_id)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.patch("/simulations/{sim_id}", response_model=SimulationResponse)
+def update_simulation(
+    sim_id: str,
+    payload: SimulationUpdate,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.update_simulation(get_user_id(user), sim_id, payload)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.delete("/simulations/{sim_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> None:
+    if not sim.delete_simulation(get_user_id(user), sim_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+
+
+# ---------------------------------------------------------------------------
+# Feature 14: Purchase Affordability Checker
+# ---------------------------------------------------------------------------
+
+
+def get_affordability_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyAffordabilityService:
+    return PiggyAffordabilityService(repository=repo, dashboard_service=dash)
+
+
+@router.post("/affordability/assess", response_model=AffordabilityAssessmentResponse)
+def assess_purchase_affordability(
+    payload: AffordabilityAssessRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityAssessmentResponse:
+    try:
+        return aff.assess(get_user_id(user), payload, reference_date=reference_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/affordability/compare", response_model=AffordabilityCompareResponse)
+def compare_purchase_affordability(
+    payload: AffordabilityCompareRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityCompareResponse:
+    try:
+        return aff.compare(
+            get_user_id(user),
+            payload.scenario_a,
+            payload.scenario_b,
+            reference_date=reference_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 @router.post("/streaks/{streak_id}/end", response_model=StreakResponse)
 def end_streak(
     streak_id: str,
@@ -2967,6 +4811,137 @@ def get_health_score_history(
     hs: PiggyHealthScoreService = Depends(get_health_score_service),
 ) -> List[HealthSnapshotSummary]:
     return hs.get_history(get_user_id(user), limit=limit)
+
+
+# ---------------------------------------------------------------------------
+# Feature 13: What-if Simulator
+# ---------------------------------------------------------------------------
+
+
+def get_simulator_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggySimulatorService:
+    return PiggySimulatorService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/simulations", response_model=List[SimulationResponse])
+def list_simulations(
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> List[SimulationResponse]:
+    return sim.list_simulations(get_user_id(user), include_archived=include_archived)
+
+
+@router.post("/simulations/preview", response_model=SimulationResponse)
+def preview_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.preview(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations", response_model=SimulationResponse, status_code=status.HTTP_201_CREATED)
+def create_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.create_simulation(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations/compare", response_model=SimulationCompareResponse)
+def compare_simulations(
+    payload: SimulationCompareRequest,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationCompareResponse:
+    try:
+        return sim.compare(get_user_id(user), payload.scenario_a_id, payload.scenario_b_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/simulations/{sim_id}", response_model=SimulationResponse)
+def get_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.get_simulation(get_user_id(user), sim_id)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.patch("/simulations/{sim_id}", response_model=SimulationResponse)
+def update_simulation(
+    sim_id: str,
+    payload: SimulationUpdate,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.update_simulation(get_user_id(user), sim_id, payload)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.delete("/simulations/{sim_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> None:
+    if not sim.delete_simulation(get_user_id(user), sim_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+
+
+# ---------------------------------------------------------------------------
+# Feature 14: Purchase Affordability Checker
+# ---------------------------------------------------------------------------
+
+
+def get_affordability_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyAffordabilityService:
+    return PiggyAffordabilityService(repository=repo, dashboard_service=dash)
+
+
+@router.post("/affordability/assess", response_model=AffordabilityAssessmentResponse)
+def assess_purchase_affordability(
+    payload: AffordabilityAssessRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityAssessmentResponse:
+    try:
+        return aff.assess(get_user_id(user), payload, reference_date=reference_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/affordability/compare", response_model=AffordabilityCompareResponse)
+def compare_purchase_affordability(
+    payload: AffordabilityCompareRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityCompareResponse:
+    try:
+        return aff.compare(
+            get_user_id(user),
+            payload.scenario_a,
+            payload.scenario_b,
+            reference_date=reference_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
 @router.post("/challenges/{challenge_id}/resume", response_model=ChallengeResponse)
@@ -3075,6 +5050,137 @@ def get_health_score_history(
     return hs.get_history(get_user_id(user), limit=limit)
 
 
+# ---------------------------------------------------------------------------
+# Feature 13: What-if Simulator
+# ---------------------------------------------------------------------------
+
+
+def get_simulator_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggySimulatorService:
+    return PiggySimulatorService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/simulations", response_model=List[SimulationResponse])
+def list_simulations(
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> List[SimulationResponse]:
+    return sim.list_simulations(get_user_id(user), include_archived=include_archived)
+
+
+@router.post("/simulations/preview", response_model=SimulationResponse)
+def preview_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.preview(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations", response_model=SimulationResponse, status_code=status.HTTP_201_CREATED)
+def create_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.create_simulation(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations/compare", response_model=SimulationCompareResponse)
+def compare_simulations(
+    payload: SimulationCompareRequest,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationCompareResponse:
+    try:
+        return sim.compare(get_user_id(user), payload.scenario_a_id, payload.scenario_b_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/simulations/{sim_id}", response_model=SimulationResponse)
+def get_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.get_simulation(get_user_id(user), sim_id)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.patch("/simulations/{sim_id}", response_model=SimulationResponse)
+def update_simulation(
+    sim_id: str,
+    payload: SimulationUpdate,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.update_simulation(get_user_id(user), sim_id, payload)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.delete("/simulations/{sim_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> None:
+    if not sim.delete_simulation(get_user_id(user), sim_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+
+
+# ---------------------------------------------------------------------------
+# Feature 14: Purchase Affordability Checker
+# ---------------------------------------------------------------------------
+
+
+def get_affordability_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyAffordabilityService:
+    return PiggyAffordabilityService(repository=repo, dashboard_service=dash)
+
+
+@router.post("/affordability/assess", response_model=AffordabilityAssessmentResponse)
+def assess_purchase_affordability(
+    payload: AffordabilityAssessRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityAssessmentResponse:
+    try:
+        return aff.assess(get_user_id(user), payload, reference_date=reference_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/affordability/compare", response_model=AffordabilityCompareResponse)
+def compare_purchase_affordability(
+    payload: AffordabilityCompareRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityCompareResponse:
+    try:
+        return aff.compare(
+            get_user_id(user),
+            payload.scenario_a,
+            payload.scenario_b,
+            reference_date=reference_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 @router.patch("/streaks/{streak_id}", response_model=StreakResponse)
 def update_streak(
     streak_id: str,
@@ -3130,6 +5236,137 @@ def get_health_score_history(
     hs: PiggyHealthScoreService = Depends(get_health_score_service),
 ) -> List[HealthSnapshotSummary]:
     return hs.get_history(get_user_id(user), limit=limit)
+
+
+# ---------------------------------------------------------------------------
+# Feature 13: What-if Simulator
+# ---------------------------------------------------------------------------
+
+
+def get_simulator_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggySimulatorService:
+    return PiggySimulatorService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/simulations", response_model=List[SimulationResponse])
+def list_simulations(
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> List[SimulationResponse]:
+    return sim.list_simulations(get_user_id(user), include_archived=include_archived)
+
+
+@router.post("/simulations/preview", response_model=SimulationResponse)
+def preview_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.preview(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations", response_model=SimulationResponse, status_code=status.HTTP_201_CREATED)
+def create_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.create_simulation(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations/compare", response_model=SimulationCompareResponse)
+def compare_simulations(
+    payload: SimulationCompareRequest,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationCompareResponse:
+    try:
+        return sim.compare(get_user_id(user), payload.scenario_a_id, payload.scenario_b_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/simulations/{sim_id}", response_model=SimulationResponse)
+def get_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.get_simulation(get_user_id(user), sim_id)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.patch("/simulations/{sim_id}", response_model=SimulationResponse)
+def update_simulation(
+    sim_id: str,
+    payload: SimulationUpdate,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.update_simulation(get_user_id(user), sim_id, payload)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.delete("/simulations/{sim_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> None:
+    if not sim.delete_simulation(get_user_id(user), sim_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+
+
+# ---------------------------------------------------------------------------
+# Feature 14: Purchase Affordability Checker
+# ---------------------------------------------------------------------------
+
+
+def get_affordability_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyAffordabilityService:
+    return PiggyAffordabilityService(repository=repo, dashboard_service=dash)
+
+
+@router.post("/affordability/assess", response_model=AffordabilityAssessmentResponse)
+def assess_purchase_affordability(
+    payload: AffordabilityAssessRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityAssessmentResponse:
+    try:
+        return aff.assess(get_user_id(user), payload, reference_date=reference_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/affordability/compare", response_model=AffordabilityCompareResponse)
+def compare_purchase_affordability(
+    payload: AffordabilityCompareRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityCompareResponse:
+    try:
+        return aff.compare(
+            get_user_id(user),
+            payload.scenario_a,
+            payload.scenario_b,
+            reference_date=reference_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
 @router.post("/streaks/{streak_id}/pause", response_model=StreakResponse)
@@ -3188,6 +5425,137 @@ def get_health_score_history(
     return hs.get_history(get_user_id(user), limit=limit)
 
 
+# ---------------------------------------------------------------------------
+# Feature 13: What-if Simulator
+# ---------------------------------------------------------------------------
+
+
+def get_simulator_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggySimulatorService:
+    return PiggySimulatorService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/simulations", response_model=List[SimulationResponse])
+def list_simulations(
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> List[SimulationResponse]:
+    return sim.list_simulations(get_user_id(user), include_archived=include_archived)
+
+
+@router.post("/simulations/preview", response_model=SimulationResponse)
+def preview_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.preview(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations", response_model=SimulationResponse, status_code=status.HTTP_201_CREATED)
+def create_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.create_simulation(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations/compare", response_model=SimulationCompareResponse)
+def compare_simulations(
+    payload: SimulationCompareRequest,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationCompareResponse:
+    try:
+        return sim.compare(get_user_id(user), payload.scenario_a_id, payload.scenario_b_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/simulations/{sim_id}", response_model=SimulationResponse)
+def get_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.get_simulation(get_user_id(user), sim_id)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.patch("/simulations/{sim_id}", response_model=SimulationResponse)
+def update_simulation(
+    sim_id: str,
+    payload: SimulationUpdate,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.update_simulation(get_user_id(user), sim_id, payload)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.delete("/simulations/{sim_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> None:
+    if not sim.delete_simulation(get_user_id(user), sim_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+
+
+# ---------------------------------------------------------------------------
+# Feature 14: Purchase Affordability Checker
+# ---------------------------------------------------------------------------
+
+
+def get_affordability_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyAffordabilityService:
+    return PiggyAffordabilityService(repository=repo, dashboard_service=dash)
+
+
+@router.post("/affordability/assess", response_model=AffordabilityAssessmentResponse)
+def assess_purchase_affordability(
+    payload: AffordabilityAssessRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityAssessmentResponse:
+    try:
+        return aff.assess(get_user_id(user), payload, reference_date=reference_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/affordability/compare", response_model=AffordabilityCompareResponse)
+def compare_purchase_affordability(
+    payload: AffordabilityCompareRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityCompareResponse:
+    try:
+        return aff.compare(
+            get_user_id(user),
+            payload.scenario_a,
+            payload.scenario_b,
+            reference_date=reference_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 @router.post("/streaks/{streak_id}/resume", response_model=StreakResponse)
 def resume_streak(
     streak_id: str,
@@ -3244,6 +5612,137 @@ def get_health_score_history(
     return hs.get_history(get_user_id(user), limit=limit)
 
 
+# ---------------------------------------------------------------------------
+# Feature 13: What-if Simulator
+# ---------------------------------------------------------------------------
+
+
+def get_simulator_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggySimulatorService:
+    return PiggySimulatorService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/simulations", response_model=List[SimulationResponse])
+def list_simulations(
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> List[SimulationResponse]:
+    return sim.list_simulations(get_user_id(user), include_archived=include_archived)
+
+
+@router.post("/simulations/preview", response_model=SimulationResponse)
+def preview_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.preview(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations", response_model=SimulationResponse, status_code=status.HTTP_201_CREATED)
+def create_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.create_simulation(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations/compare", response_model=SimulationCompareResponse)
+def compare_simulations(
+    payload: SimulationCompareRequest,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationCompareResponse:
+    try:
+        return sim.compare(get_user_id(user), payload.scenario_a_id, payload.scenario_b_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/simulations/{sim_id}", response_model=SimulationResponse)
+def get_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.get_simulation(get_user_id(user), sim_id)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.patch("/simulations/{sim_id}", response_model=SimulationResponse)
+def update_simulation(
+    sim_id: str,
+    payload: SimulationUpdate,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.update_simulation(get_user_id(user), sim_id, payload)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.delete("/simulations/{sim_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> None:
+    if not sim.delete_simulation(get_user_id(user), sim_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+
+
+# ---------------------------------------------------------------------------
+# Feature 14: Purchase Affordability Checker
+# ---------------------------------------------------------------------------
+
+
+def get_affordability_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyAffordabilityService:
+    return PiggyAffordabilityService(repository=repo, dashboard_service=dash)
+
+
+@router.post("/affordability/assess", response_model=AffordabilityAssessmentResponse)
+def assess_purchase_affordability(
+    payload: AffordabilityAssessRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityAssessmentResponse:
+    try:
+        return aff.assess(get_user_id(user), payload, reference_date=reference_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/affordability/compare", response_model=AffordabilityCompareResponse)
+def compare_purchase_affordability(
+    payload: AffordabilityCompareRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityCompareResponse:
+    try:
+        return aff.compare(
+            get_user_id(user),
+            payload.scenario_a,
+            payload.scenario_b,
+            reference_date=reference_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 @router.post("/streaks/{streak_id}/end", response_model=StreakResponse)
 def end_streak(
     streak_id: str,
@@ -3298,6 +5797,137 @@ def get_health_score_history(
     hs: PiggyHealthScoreService = Depends(get_health_score_service),
 ) -> List[HealthSnapshotSummary]:
     return hs.get_history(get_user_id(user), limit=limit)
+
+
+# ---------------------------------------------------------------------------
+# Feature 13: What-if Simulator
+# ---------------------------------------------------------------------------
+
+
+def get_simulator_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggySimulatorService:
+    return PiggySimulatorService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/simulations", response_model=List[SimulationResponse])
+def list_simulations(
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> List[SimulationResponse]:
+    return sim.list_simulations(get_user_id(user), include_archived=include_archived)
+
+
+@router.post("/simulations/preview", response_model=SimulationResponse)
+def preview_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.preview(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations", response_model=SimulationResponse, status_code=status.HTTP_201_CREATED)
+def create_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.create_simulation(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations/compare", response_model=SimulationCompareResponse)
+def compare_simulations(
+    payload: SimulationCompareRequest,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationCompareResponse:
+    try:
+        return sim.compare(get_user_id(user), payload.scenario_a_id, payload.scenario_b_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/simulations/{sim_id}", response_model=SimulationResponse)
+def get_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.get_simulation(get_user_id(user), sim_id)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.patch("/simulations/{sim_id}", response_model=SimulationResponse)
+def update_simulation(
+    sim_id: str,
+    payload: SimulationUpdate,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.update_simulation(get_user_id(user), sim_id, payload)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.delete("/simulations/{sim_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> None:
+    if not sim.delete_simulation(get_user_id(user), sim_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+
+
+# ---------------------------------------------------------------------------
+# Feature 14: Purchase Affordability Checker
+# ---------------------------------------------------------------------------
+
+
+def get_affordability_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyAffordabilityService:
+    return PiggyAffordabilityService(repository=repo, dashboard_service=dash)
+
+
+@router.post("/affordability/assess", response_model=AffordabilityAssessmentResponse)
+def assess_purchase_affordability(
+    payload: AffordabilityAssessRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityAssessmentResponse:
+    try:
+        return aff.assess(get_user_id(user), payload, reference_date=reference_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/affordability/compare", response_model=AffordabilityCompareResponse)
+def compare_purchase_affordability(
+    payload: AffordabilityCompareRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityCompareResponse:
+    try:
+        return aff.compare(
+            get_user_id(user),
+            payload.scenario_a,
+            payload.scenario_b,
+            reference_date=reference_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
 @router.post("/challenges/{challenge_id}/abandon", response_model=ChallengeResponse)
@@ -3406,6 +6036,137 @@ def get_health_score_history(
     return hs.get_history(get_user_id(user), limit=limit)
 
 
+# ---------------------------------------------------------------------------
+# Feature 13: What-if Simulator
+# ---------------------------------------------------------------------------
+
+
+def get_simulator_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggySimulatorService:
+    return PiggySimulatorService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/simulations", response_model=List[SimulationResponse])
+def list_simulations(
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> List[SimulationResponse]:
+    return sim.list_simulations(get_user_id(user), include_archived=include_archived)
+
+
+@router.post("/simulations/preview", response_model=SimulationResponse)
+def preview_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.preview(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations", response_model=SimulationResponse, status_code=status.HTTP_201_CREATED)
+def create_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.create_simulation(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations/compare", response_model=SimulationCompareResponse)
+def compare_simulations(
+    payload: SimulationCompareRequest,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationCompareResponse:
+    try:
+        return sim.compare(get_user_id(user), payload.scenario_a_id, payload.scenario_b_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/simulations/{sim_id}", response_model=SimulationResponse)
+def get_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.get_simulation(get_user_id(user), sim_id)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.patch("/simulations/{sim_id}", response_model=SimulationResponse)
+def update_simulation(
+    sim_id: str,
+    payload: SimulationUpdate,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.update_simulation(get_user_id(user), sim_id, payload)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.delete("/simulations/{sim_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> None:
+    if not sim.delete_simulation(get_user_id(user), sim_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+
+
+# ---------------------------------------------------------------------------
+# Feature 14: Purchase Affordability Checker
+# ---------------------------------------------------------------------------
+
+
+def get_affordability_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyAffordabilityService:
+    return PiggyAffordabilityService(repository=repo, dashboard_service=dash)
+
+
+@router.post("/affordability/assess", response_model=AffordabilityAssessmentResponse)
+def assess_purchase_affordability(
+    payload: AffordabilityAssessRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityAssessmentResponse:
+    try:
+        return aff.assess(get_user_id(user), payload, reference_date=reference_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/affordability/compare", response_model=AffordabilityCompareResponse)
+def compare_purchase_affordability(
+    payload: AffordabilityCompareRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityCompareResponse:
+    try:
+        return aff.compare(
+            get_user_id(user),
+            payload.scenario_a,
+            payload.scenario_b,
+            reference_date=reference_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 @router.patch("/streaks/{streak_id}", response_model=StreakResponse)
 def update_streak(
     streak_id: str,
@@ -3461,6 +6222,137 @@ def get_health_score_history(
     hs: PiggyHealthScoreService = Depends(get_health_score_service),
 ) -> List[HealthSnapshotSummary]:
     return hs.get_history(get_user_id(user), limit=limit)
+
+
+# ---------------------------------------------------------------------------
+# Feature 13: What-if Simulator
+# ---------------------------------------------------------------------------
+
+
+def get_simulator_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggySimulatorService:
+    return PiggySimulatorService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/simulations", response_model=List[SimulationResponse])
+def list_simulations(
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> List[SimulationResponse]:
+    return sim.list_simulations(get_user_id(user), include_archived=include_archived)
+
+
+@router.post("/simulations/preview", response_model=SimulationResponse)
+def preview_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.preview(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations", response_model=SimulationResponse, status_code=status.HTTP_201_CREATED)
+def create_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.create_simulation(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations/compare", response_model=SimulationCompareResponse)
+def compare_simulations(
+    payload: SimulationCompareRequest,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationCompareResponse:
+    try:
+        return sim.compare(get_user_id(user), payload.scenario_a_id, payload.scenario_b_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/simulations/{sim_id}", response_model=SimulationResponse)
+def get_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.get_simulation(get_user_id(user), sim_id)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.patch("/simulations/{sim_id}", response_model=SimulationResponse)
+def update_simulation(
+    sim_id: str,
+    payload: SimulationUpdate,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.update_simulation(get_user_id(user), sim_id, payload)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.delete("/simulations/{sim_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> None:
+    if not sim.delete_simulation(get_user_id(user), sim_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+
+
+# ---------------------------------------------------------------------------
+# Feature 14: Purchase Affordability Checker
+# ---------------------------------------------------------------------------
+
+
+def get_affordability_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyAffordabilityService:
+    return PiggyAffordabilityService(repository=repo, dashboard_service=dash)
+
+
+@router.post("/affordability/assess", response_model=AffordabilityAssessmentResponse)
+def assess_purchase_affordability(
+    payload: AffordabilityAssessRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityAssessmentResponse:
+    try:
+        return aff.assess(get_user_id(user), payload, reference_date=reference_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/affordability/compare", response_model=AffordabilityCompareResponse)
+def compare_purchase_affordability(
+    payload: AffordabilityCompareRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityCompareResponse:
+    try:
+        return aff.compare(
+            get_user_id(user),
+            payload.scenario_a,
+            payload.scenario_b,
+            reference_date=reference_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
 @router.post("/streaks/{streak_id}/pause", response_model=StreakResponse)
@@ -3519,6 +6411,137 @@ def get_health_score_history(
     return hs.get_history(get_user_id(user), limit=limit)
 
 
+# ---------------------------------------------------------------------------
+# Feature 13: What-if Simulator
+# ---------------------------------------------------------------------------
+
+
+def get_simulator_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggySimulatorService:
+    return PiggySimulatorService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/simulations", response_model=List[SimulationResponse])
+def list_simulations(
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> List[SimulationResponse]:
+    return sim.list_simulations(get_user_id(user), include_archived=include_archived)
+
+
+@router.post("/simulations/preview", response_model=SimulationResponse)
+def preview_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.preview(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations", response_model=SimulationResponse, status_code=status.HTTP_201_CREATED)
+def create_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.create_simulation(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations/compare", response_model=SimulationCompareResponse)
+def compare_simulations(
+    payload: SimulationCompareRequest,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationCompareResponse:
+    try:
+        return sim.compare(get_user_id(user), payload.scenario_a_id, payload.scenario_b_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/simulations/{sim_id}", response_model=SimulationResponse)
+def get_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.get_simulation(get_user_id(user), sim_id)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.patch("/simulations/{sim_id}", response_model=SimulationResponse)
+def update_simulation(
+    sim_id: str,
+    payload: SimulationUpdate,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.update_simulation(get_user_id(user), sim_id, payload)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.delete("/simulations/{sim_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> None:
+    if not sim.delete_simulation(get_user_id(user), sim_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+
+
+# ---------------------------------------------------------------------------
+# Feature 14: Purchase Affordability Checker
+# ---------------------------------------------------------------------------
+
+
+def get_affordability_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyAffordabilityService:
+    return PiggyAffordabilityService(repository=repo, dashboard_service=dash)
+
+
+@router.post("/affordability/assess", response_model=AffordabilityAssessmentResponse)
+def assess_purchase_affordability(
+    payload: AffordabilityAssessRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityAssessmentResponse:
+    try:
+        return aff.assess(get_user_id(user), payload, reference_date=reference_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/affordability/compare", response_model=AffordabilityCompareResponse)
+def compare_purchase_affordability(
+    payload: AffordabilityCompareRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityCompareResponse:
+    try:
+        return aff.compare(
+            get_user_id(user),
+            payload.scenario_a,
+            payload.scenario_b,
+            reference_date=reference_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 @router.post("/streaks/{streak_id}/resume", response_model=StreakResponse)
 def resume_streak(
     streak_id: str,
@@ -3575,6 +6598,137 @@ def get_health_score_history(
     return hs.get_history(get_user_id(user), limit=limit)
 
 
+# ---------------------------------------------------------------------------
+# Feature 13: What-if Simulator
+# ---------------------------------------------------------------------------
+
+
+def get_simulator_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggySimulatorService:
+    return PiggySimulatorService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/simulations", response_model=List[SimulationResponse])
+def list_simulations(
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> List[SimulationResponse]:
+    return sim.list_simulations(get_user_id(user), include_archived=include_archived)
+
+
+@router.post("/simulations/preview", response_model=SimulationResponse)
+def preview_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.preview(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations", response_model=SimulationResponse, status_code=status.HTTP_201_CREATED)
+def create_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.create_simulation(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations/compare", response_model=SimulationCompareResponse)
+def compare_simulations(
+    payload: SimulationCompareRequest,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationCompareResponse:
+    try:
+        return sim.compare(get_user_id(user), payload.scenario_a_id, payload.scenario_b_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/simulations/{sim_id}", response_model=SimulationResponse)
+def get_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.get_simulation(get_user_id(user), sim_id)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.patch("/simulations/{sim_id}", response_model=SimulationResponse)
+def update_simulation(
+    sim_id: str,
+    payload: SimulationUpdate,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.update_simulation(get_user_id(user), sim_id, payload)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.delete("/simulations/{sim_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> None:
+    if not sim.delete_simulation(get_user_id(user), sim_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+
+
+# ---------------------------------------------------------------------------
+# Feature 14: Purchase Affordability Checker
+# ---------------------------------------------------------------------------
+
+
+def get_affordability_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyAffordabilityService:
+    return PiggyAffordabilityService(repository=repo, dashboard_service=dash)
+
+
+@router.post("/affordability/assess", response_model=AffordabilityAssessmentResponse)
+def assess_purchase_affordability(
+    payload: AffordabilityAssessRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityAssessmentResponse:
+    try:
+        return aff.assess(get_user_id(user), payload, reference_date=reference_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/affordability/compare", response_model=AffordabilityCompareResponse)
+def compare_purchase_affordability(
+    payload: AffordabilityCompareRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityCompareResponse:
+    try:
+        return aff.compare(
+            get_user_id(user),
+            payload.scenario_a,
+            payload.scenario_b,
+            reference_date=reference_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 @router.post("/streaks/{streak_id}/end", response_model=StreakResponse)
 def end_streak(
     streak_id: str,
@@ -3629,3 +6783,134 @@ def get_health_score_history(
     hs: PiggyHealthScoreService = Depends(get_health_score_service),
 ) -> List[HealthSnapshotSummary]:
     return hs.get_history(get_user_id(user), limit=limit)
+
+
+# ---------------------------------------------------------------------------
+# Feature 13: What-if Simulator
+# ---------------------------------------------------------------------------
+
+
+def get_simulator_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggySimulatorService:
+    return PiggySimulatorService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/simulations", response_model=List[SimulationResponse])
+def list_simulations(
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> List[SimulationResponse]:
+    return sim.list_simulations(get_user_id(user), include_archived=include_archived)
+
+
+@router.post("/simulations/preview", response_model=SimulationResponse)
+def preview_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.preview(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations", response_model=SimulationResponse, status_code=status.HTTP_201_CREATED)
+def create_simulation(
+    payload: SimulationCreate,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    return sim.create_simulation(get_user_id(user), payload, reference_date=reference_date)
+
+
+@router.post("/simulations/compare", response_model=SimulationCompareResponse)
+def compare_simulations(
+    payload: SimulationCompareRequest,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationCompareResponse:
+    try:
+        return sim.compare(get_user_id(user), payload.scenario_a_id, payload.scenario_b_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/simulations/{sim_id}", response_model=SimulationResponse)
+def get_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.get_simulation(get_user_id(user), sim_id)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.patch("/simulations/{sim_id}", response_model=SimulationResponse)
+def update_simulation(
+    sim_id: str,
+    payload: SimulationUpdate,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> SimulationResponse:
+    s = sim.update_simulation(get_user_id(user), sim_id, payload)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+    return s
+
+
+@router.delete("/simulations/{sim_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_simulation(
+    sim_id: str,
+    user: Any = Depends(get_current_user),
+    sim: PiggySimulatorService = Depends(get_simulator_service),
+) -> None:
+    if not sim.delete_simulation(get_user_id(user), sim_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Simulation not found")
+
+
+# ---------------------------------------------------------------------------
+# Feature 14: Purchase Affordability Checker
+# ---------------------------------------------------------------------------
+
+
+def get_affordability_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyAffordabilityService:
+    return PiggyAffordabilityService(repository=repo, dashboard_service=dash)
+
+
+@router.post("/affordability/assess", response_model=AffordabilityAssessmentResponse)
+def assess_purchase_affordability(
+    payload: AffordabilityAssessRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityAssessmentResponse:
+    try:
+        return aff.assess(get_user_id(user), payload, reference_date=reference_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/affordability/compare", response_model=AffordabilityCompareResponse)
+def compare_purchase_affordability(
+    payload: AffordabilityCompareRequest,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    aff: PiggyAffordabilityService = Depends(get_affordability_service),
+) -> AffordabilityCompareResponse:
+    try:
+        return aff.compare(
+            get_user_id(user),
+            payload.scenario_a,
+            payload.scenario_b,
+            reference_date=reference_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc

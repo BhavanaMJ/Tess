@@ -1618,3 +1618,44 @@ class HealthScoreModel {
     );
   }
 }
+
+class SimulationModel {
+  final String? id;
+  final String name;
+  final String scenarioType;
+  final int durationMonths;
+  final String baselineAvailableBalance;
+  final String projectedFinalBalance;
+  final String projectedTotalSavings;
+  final int? monthsToTarget;
+  final String calculationVersion;
+
+  const SimulationModel({
+    this.id,
+    required this.name,
+    required this.scenarioType,
+    required this.durationMonths,
+    required this.baselineAvailableBalance,
+    required this.projectedFinalBalance,
+    required this.projectedTotalSavings,
+    this.monthsToTarget,
+    required this.calculationVersion,
+  });
+
+  factory SimulationModel.fromJson(Map<String, dynamic> json) {
+    return SimulationModel(
+      id: json['id'] as String?,
+      name: json['name'] as String? ?? '',
+      scenarioType: json['scenario_type'] as String? ?? 'SAVINGS_PROJECTION',
+      durationMonths: json['duration_months'] as int? ?? 12,
+      baselineAvailableBalance:
+          json['baseline_available_balance'] as String? ?? '0.00',
+      projectedFinalBalance:
+          json['projected_final_balance'] as String? ?? '0.00',
+      projectedTotalSavings:
+          json['projected_total_savings'] as String? ?? '0.00',
+      monthsToTarget: json['months_to_target'] as int?,
+      calculationVersion: json['calculation_version'] as String? ?? 'sim-v1.0',
+    );
+  }
+}

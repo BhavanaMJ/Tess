@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:tess/piggy/features/dashboard/screens/affordability_checker_screen.dart';
 import 'package:tess/piggy/features/dashboard/controllers/piggy_dashboard_controller.dart';
 import 'package:tess/piggy/features/dashboard/models/dashboard_models.dart';
 import 'package:tess/piggy/features/dashboard/services/piggy_api_service.dart';
@@ -209,6 +210,20 @@ class _WishlistPlannerScreenState extends State<WishlistPlannerScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Wishlist & Purchase Planner'),
+        actions: [
+          IconButton(
+            tooltip: 'Affordability Checker',
+            icon: const Icon(Icons.calculate_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => AffordabilityCheckerScreen(
+                  controller: widget.controller,
+                  apiService: _api,
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _openCreateDialog,
