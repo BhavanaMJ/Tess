@@ -854,6 +854,66 @@ class AffordabilityCompareResponse(BaseModel):
     projected_balance_diff_b_minus_a: str
 
 
+# ---------------------------------------------------------------------------
+# Feature 15: Emergency Fund Tracker
+# ---------------------------------------------------------------------------
+
+
+
+class EmergencyFundSetupRequest(BaseModel):
+    name: str = Field(default="Emergency Fund", min_length=1, max_length=160)
+    target_coverage_months: int = Field(default=6, ge=1, le=60)
+    monthly_essential_expenses: str
+    linked_jar_id: Optional[str] = None
+    monthly_contribution_target: Optional[str] = None
+    status: str = "ACTIVE"
+
+
+class EmergencyFundContributionRequest(BaseModel):
+    amount: str
+    activity_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
+class EmergencyFundWithdrawalRequest(BaseModel):
+    amount: str
+    reason: str = Field(..., min_length=1, max_length=160)
+    activity_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
+class EmergencyFundActivityResponse(BaseModel):
+    id: str
+    fund_id: str
+    activity_type: str
+    amount: str
+    reason: Optional[str] = None
+    notes: Optional[str] = None
+    activity_date: str
+    is_reversed: bool = False
+    reversed_at: Optional[str] = None
+    created_at: str
+
+
+class EmergencyFundResponse(BaseModel):
+    id: Optional[str] = None
+    user_id: str
+    is_configured: bool = True
+    name: str = "Emergency Fund"
+    target_coverage_months: int = 6
+    monthly_essential_expenses: str = "0.00"
+    target_amount: str = "0.00"
+    current_balance: str = "0.00"
+    remaining_amount: str = "0.00"
+    progress_pct: str = "0.00"
+    coverage_months: Optional[str] = None
+    linked_jar_id: Optional[str] = None
+    monthly_contribution_target: Optional[str] = None
+    status: str = "ACTIVE"
+    recommendation: str = ""
+    recent_activities: List[EmergencyFundActivityResponse] = Field(default_factory=list)
+
+
 
 
 class CalendarEventResponse(BaseModel):
@@ -1502,6 +1562,66 @@ class AffordabilityCompareResponse(BaseModel):
     projected_balance_diff_b_minus_a: str
 
 
+# ---------------------------------------------------------------------------
+# Feature 15: Emergency Fund Tracker
+# ---------------------------------------------------------------------------
+
+
+
+class EmergencyFundSetupRequest(BaseModel):
+    name: str = Field(default="Emergency Fund", min_length=1, max_length=160)
+    target_coverage_months: int = Field(default=6, ge=1, le=60)
+    monthly_essential_expenses: str
+    linked_jar_id: Optional[str] = None
+    monthly_contribution_target: Optional[str] = None
+    status: str = "ACTIVE"
+
+
+class EmergencyFundContributionRequest(BaseModel):
+    amount: str
+    activity_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
+class EmergencyFundWithdrawalRequest(BaseModel):
+    amount: str
+    reason: str = Field(..., min_length=1, max_length=160)
+    activity_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
+class EmergencyFundActivityResponse(BaseModel):
+    id: str
+    fund_id: str
+    activity_type: str
+    amount: str
+    reason: Optional[str] = None
+    notes: Optional[str] = None
+    activity_date: str
+    is_reversed: bool = False
+    reversed_at: Optional[str] = None
+    created_at: str
+
+
+class EmergencyFundResponse(BaseModel):
+    id: Optional[str] = None
+    user_id: str
+    is_configured: bool = True
+    name: str = "Emergency Fund"
+    target_coverage_months: int = 6
+    monthly_essential_expenses: str = "0.00"
+    target_amount: str = "0.00"
+    current_balance: str = "0.00"
+    remaining_amount: str = "0.00"
+    progress_pct: str = "0.00"
+    coverage_months: Optional[str] = None
+    linked_jar_id: Optional[str] = None
+    monthly_contribution_target: Optional[str] = None
+    status: str = "ACTIVE"
+    recommendation: str = ""
+    recent_activities: List[EmergencyFundActivityResponse] = Field(default_factory=list)
+
+
 
 
 class AffordabilityAssessmentResponse(BaseModel):
@@ -1846,6 +1966,66 @@ class AffordabilityCompareResponse(BaseModel):
     projected_balance_diff_b_minus_a: str
 
 
+
+# ---------------------------------------------------------------------------
+# Feature 15: Emergency Fund Tracker
+# ---------------------------------------------------------------------------
+
+
+class EmergencyFundSetupRequest(BaseModel):
+    name: str = Field(default="Emergency Fund", min_length=1, max_length=160)
+    target_coverage_months: int = Field(default=6, ge=1, le=60)
+    monthly_essential_expenses: str
+    linked_jar_id: Optional[str] = None
+    monthly_contribution_target: Optional[str] = None
+    status: str = "ACTIVE"
+
+
+class EmergencyFundContributionRequest(BaseModel):
+    amount: str
+    activity_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
+class EmergencyFundWithdrawalRequest(BaseModel):
+    amount: str
+    reason: str = Field(..., min_length=1, max_length=160)
+    activity_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
+class EmergencyFundActivityResponse(BaseModel):
+    id: str
+    fund_id: str
+    activity_type: str
+    amount: str
+    reason: Optional[str] = None
+    notes: Optional[str] = None
+    activity_date: str
+    is_reversed: bool = False
+    reversed_at: Optional[str] = None
+    created_at: str
+
+
+class EmergencyFundResponse(BaseModel):
+    id: Optional[str] = None
+    user_id: str
+    is_configured: bool = True
+    name: str = "Emergency Fund"
+    target_coverage_months: int = 6
+    monthly_essential_expenses: str = "0.00"
+    target_amount: str = "0.00"
+    current_balance: str = "0.00"
+    remaining_amount: str = "0.00"
+    progress_pct: str = "0.00"
+    coverage_months: Optional[str] = None
+    linked_jar_id: Optional[str] = None
+    monthly_contribution_target: Optional[str] = None
+    status: str = "ACTIVE"
+    recommendation: str = ""
+    recent_activities: List[EmergencyFundActivityResponse] = Field(default_factory=list)
+
+
 # ---------------------------------------------------------------------------
 # Feature 12: Financial Health Score
 # ---------------------------------------------------------------------------
@@ -2007,6 +2187,66 @@ class AffordabilityCompareResponse(BaseModel):
     scenario_a: AffordabilityAssessmentResponse
     scenario_b: AffordabilityAssessmentResponse
     projected_balance_diff_b_minus_a: str
+
+
+
+# ---------------------------------------------------------------------------
+# Feature 15: Emergency Fund Tracker
+# ---------------------------------------------------------------------------
+
+
+class EmergencyFundSetupRequest(BaseModel):
+    name: str = Field(default="Emergency Fund", min_length=1, max_length=160)
+    target_coverage_months: int = Field(default=6, ge=1, le=60)
+    monthly_essential_expenses: str
+    linked_jar_id: Optional[str] = None
+    monthly_contribution_target: Optional[str] = None
+    status: str = "ACTIVE"
+
+
+class EmergencyFundContributionRequest(BaseModel):
+    amount: str
+    activity_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
+class EmergencyFundWithdrawalRequest(BaseModel):
+    amount: str
+    reason: str = Field(..., min_length=1, max_length=160)
+    activity_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
+class EmergencyFundActivityResponse(BaseModel):
+    id: str
+    fund_id: str
+    activity_type: str
+    amount: str
+    reason: Optional[str] = None
+    notes: Optional[str] = None
+    activity_date: str
+    is_reversed: bool = False
+    reversed_at: Optional[str] = None
+    created_at: str
+
+
+class EmergencyFundResponse(BaseModel):
+    id: Optional[str] = None
+    user_id: str
+    is_configured: bool = True
+    name: str = "Emergency Fund"
+    target_coverage_months: int = 6
+    monthly_essential_expenses: str = "0.00"
+    target_amount: str = "0.00"
+    current_balance: str = "0.00"
+    remaining_amount: str = "0.00"
+    progress_pct: str = "0.00"
+    coverage_months: Optional[str] = None
+    linked_jar_id: Optional[str] = None
+    monthly_contribution_target: Optional[str] = None
+    status: str = "ACTIVE"
+    recommendation: str = ""
+    recent_activities: List[EmergencyFundActivityResponse] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -2236,3 +2476,62 @@ class AffordabilityCompareResponse(BaseModel):
     scenario_a: AffordabilityAssessmentResponse
     scenario_b: AffordabilityAssessmentResponse
     projected_balance_diff_b_minus_a: str
+
+
+# ---------------------------------------------------------------------------
+# Feature 15: Emergency Fund Tracker
+# ---------------------------------------------------------------------------
+
+
+class EmergencyFundSetupRequest(BaseModel):
+    name: str = Field(default="Emergency Fund", min_length=1, max_length=160)
+    target_coverage_months: int = Field(default=6, ge=1, le=60)
+    monthly_essential_expenses: str
+    linked_jar_id: Optional[str] = None
+    monthly_contribution_target: Optional[str] = None
+    status: str = "ACTIVE"
+
+
+class EmergencyFundContributionRequest(BaseModel):
+    amount: str
+    activity_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
+class EmergencyFundWithdrawalRequest(BaseModel):
+    amount: str
+    reason: str = Field(..., min_length=1, max_length=160)
+    activity_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
+class EmergencyFundActivityResponse(BaseModel):
+    id: str
+    fund_id: str
+    activity_type: str
+    amount: str
+    reason: Optional[str] = None
+    notes: Optional[str] = None
+    activity_date: str
+    is_reversed: bool = False
+    reversed_at: Optional[str] = None
+    created_at: str
+
+
+class EmergencyFundResponse(BaseModel):
+    id: Optional[str] = None
+    user_id: str
+    is_configured: bool = True
+    name: str = "Emergency Fund"
+    target_coverage_months: int = 6
+    monthly_essential_expenses: str = "0.00"
+    target_amount: str = "0.00"
+    current_balance: str = "0.00"
+    remaining_amount: str = "0.00"
+    progress_pct: str = "0.00"
+    coverage_months: Optional[str] = None
+    linked_jar_id: Optional[str] = None
+    monthly_contribution_target: Optional[str] = None
+    status: str = "ACTIVE"
+    recommendation: str = ""
+    recent_activities: List[EmergencyFundActivityResponse] = Field(default_factory=list)

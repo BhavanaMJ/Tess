@@ -94,6 +94,8 @@ TABLE_OWNERS: Dict[str, str] = {
     "piggy_savings_streak_milestones": "piggy",
     "piggy_financial_health_snapshots": "piggy",
     "piggy_simulations": "piggy",
+    "piggy_emergency_funds": "piggy",
+    "piggy_emergency_fund_activities": "piggy",
 }
 
 # Zero API-to-API imports allowed

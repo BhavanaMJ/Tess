@@ -1659,3 +1659,80 @@ class SimulationModel {
     );
   }
 }
+
+class EmergencyFundActivityModel {
+  final String id;
+  final String activityType;
+  final String amount;
+  final String? reason;
+  final String activityDate;
+  final bool isReversed;
+
+  const EmergencyFundActivityModel({
+    required this.id,
+    required this.activityType,
+    required this.amount,
+    this.reason,
+    required this.activityDate,
+    required this.isReversed,
+  });
+
+  factory EmergencyFundActivityModel.fromJson(Map<String, dynamic> json) {
+    return EmergencyFundActivityModel(
+      id: json['id'] as String? ?? '',
+      activityType: json['activity_type'] as String? ?? 'CONTRIBUTION',
+      amount: json['amount'] as String? ?? '0.00',
+      reason: json['reason'] as String?,
+      activityDate: json['activity_date'] as String? ?? '',
+      isReversed: json['is_reversed'] as bool? ?? false,
+    );
+  }
+}
+
+class EmergencyFundModel {
+  final bool isConfigured;
+  final String name;
+  final int targetCoverageMonths;
+  final String monthlyEssentialExpenses;
+  final String targetAmount;
+  final String currentBalance;
+  final String remainingAmount;
+  final String progressPct;
+  final String? coverageMonths;
+  final String recommendation;
+  final List<EmergencyFundActivityModel> recentActivities;
+
+  const EmergencyFundModel({
+    required this.isConfigured,
+    required this.name,
+    required this.targetCoverageMonths,
+    required this.monthlyEssentialExpenses,
+    required this.targetAmount,
+    required this.currentBalance,
+    required this.remainingAmount,
+    required this.progressPct,
+    this.coverageMonths,
+    required this.recommendation,
+    required this.recentActivities,
+  });
+
+  factory EmergencyFundModel.fromJson(Map<String, dynamic> json) {
+    return EmergencyFundModel(
+      isConfigured: json['is_configured'] as bool? ?? false,
+      name: json['name'] as String? ?? 'Emergency Fund',
+      targetCoverageMonths: json['target_coverage_months'] as int? ?? 6,
+      monthlyEssentialExpenses:
+          json['monthly_essential_expenses'] as String? ?? '0.00',
+      targetAmount: json['target_amount'] as String? ?? '0.00',
+      currentBalance: json['current_balance'] as String? ?? '0.00',
+      remainingAmount: json['remaining_amount'] as String? ?? '0.00',
+      progressPct: json['progress_pct'] as String? ?? '0.00',
+      coverageMonths: json['coverage_months'] as String?,
+      recommendation: json['recommendation'] as String? ?? '',
+      recentActivities: (json['recent_activities'] as List<dynamic>? ?? [])
+          .map((e) =>
+              EmergencyFundActivityModel.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+}

@@ -933,4 +933,59 @@ class PiggyApiService {
     );
     return AffordabilityAssessmentModel.fromJson(res as Map<String, dynamic>);
   }
+
+  // ---------------------------------------------------------------------------
+  // Feature 15: Emergency Fund Tracker
+  // ---------------------------------------------------------------------------
+
+  Future<EmergencyFundModel> getEmergencyFund() async {
+    final res = await _apiClient.get('$_prefix/emergency-fund');
+    return EmergencyFundModel.fromJson(res as Map<String, dynamic>);
+  }
+
+  Future<EmergencyFundModel> setupEmergencyFund({
+    required String name,
+    required int targetCoverageMonths,
+    required String monthlyEssentialExpenses,
+  }) async {
+    final res = await _apiClient.post(
+      '$_prefix/emergency-fund',
+      body: {
+        'name': name,
+        'target_coverage_months': targetCoverageMonths,
+        'monthly_essential_expenses': monthlyEssentialExpenses,
+      },
+    );
+    return EmergencyFundModel.fromJson(res as Map<String, dynamic>);
+  }
+
+  Future<EmergencyFundModel> contributeEmergencyFund({
+    required String amount,
+    String? notes,
+  }) async {
+    final res = await _apiClient.post(
+      '$_prefix/emergency-fund/contributions',
+      body: {
+        'amount': amount,
+        if (notes != null && notes.isNotEmpty) 'notes': notes,
+      },
+    );
+    return EmergencyFundModel.fromJson(res as Map<String, dynamic>);
+  }
+
+  Future<EmergencyFundModel> withdrawEmergencyFund({
+    required String amount,
+    required String reason,
+    String? notes,
+  }) async {
+    final res = await _apiClient.post(
+      '$_prefix/emergency-fund/withdrawals',
+      body: {
+        'amount': amount,
+        'reason': reason,
+        if (notes != null && notes.isNotEmpty) 'notes': notes,
+      },
+    );
+    return EmergencyFundModel.fromJson(res as Map<String, dynamic>);
+  }
 }

@@ -74,6 +74,11 @@ _MIGRATION_020_PATH = (
     / "migrations"
     / "020_piggy_what_if_simulator.sql"
 )
+_MIGRATION_021_PATH = (
+    Path(__file__).resolve().parent.parent.parent.parent.parent
+    / "migrations"
+    / "021_piggy_emergency_fund_tracker.sql"
+)
 
 _BUILTIN_EXPENSE_CATEGORIES = [
     ("cat_exp_food", "Food & Dining", "restaurant", "#ED8298"),
@@ -134,6 +139,7 @@ class PiggySQLiteRepository:
         sql_018 = _MIGRATION_018_PATH.read_text(encoding="utf-8")
         sql_019 = _MIGRATION_019_PATH.read_text(encoding="utf-8")
         sql_020 = _MIGRATION_020_PATH.read_text(encoding="utf-8")
+        sql_021 = _MIGRATION_021_PATH.read_text(encoding="utf-8")
         with self._get_connection() as conn:
             conn.executescript(sql)
             conn.executescript(sql_010)
@@ -147,6 +153,7 @@ class PiggySQLiteRepository:
             conn.executescript(sql_018)
             conn.executescript(sql_019)
             conn.executescript(sql_020)
+            conn.executescript(sql_021)
             cols = {
                 row["name"]
                 for row in conn.execute("PRAGMA table_info(piggy_transactions)").fetchall()
@@ -2976,6 +2983,203 @@ class PiggySQLiteRepository:
             conn.commit()
             return cur.rowcount > 0
 
+    # ------------------------------------------------------------------
+    # Feature 15: Emergency Fund Tracker
+    # ------------------------------------------------------------------
+
+    def get_emergency_fund(self, user_id: str) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_emergency_funds WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def upsert_emergency_fund(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        with self._get_connection() as conn:
+            existing = conn.execute(
+                "SELECT id FROM piggy_emergency_funds WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+            if existing:
+                conn.execute(
+                    """
+                    UPDATE piggy_emergency_funds
+                    SET name = ?, target_coverage_months = ?, monthly_essential_expenses = ?,
+                        target_amount = ?, linked_jar_id = ?, monthly_contribution_target = ?,
+                        status = ?, updated_at = ?
+                    WHERE user_id = ?
+                    """,
+                    (
+                        data["name"],
+                        data["target_coverage_months"],
+                        data["monthly_essential_expenses"],
+                        data["target_amount"],
+                        data.get("linked_jar_id"),
+                        data.get("monthly_contribution_target"),
+                        data.get("status", "ACTIVE"),
+                        now,
+                        user_id,
+                    ),
+                )
+            else:
+                ef_id = f"ef_{uuid.uuid4().hex[:12]}"
+                conn.execute(
+                    """
+                    INSERT INTO piggy_emergency_funds (
+                        id, user_id, name, target_coverage_months, monthly_essential_expenses,
+                        target_amount, protected_balance, linked_jar_id,
+                        monthly_contribution_target, status, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, '0.00', ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        ef_id,
+                        user_id,
+                        data["name"],
+                        data["target_coverage_months"],
+                        data["monthly_essential_expenses"],
+                        data["target_amount"],
+                        data.get("linked_jar_id"),
+                        data.get("monthly_contribution_target"),
+                        data.get("status", "ACTIVE"),
+                        now,
+                        now,
+                    ),
+                )
+            conn.commit()
+        return self.get_emergency_fund(user_id)  # type: ignore[return-value]
+
+    def record_emergency_fund_activity(
+        self,
+        user_id: str,
+        fund_id: str,
+        activity_type: str,
+        amount: str,
+        activity_date: str,
+        reason: Optional[str] = None,
+        notes: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        from decimal import Decimal
+
+        now = _now_iso()
+        act_id = f"efa_{uuid.uuid4().hex[:12]}"
+        amt_d = Decimal(amount)
+        conn = self._get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            f_row = conn.execute(
+                "SELECT protected_balance FROM piggy_emergency_funds WHERE id = ? AND user_id = ?",
+                (fund_id, user_id),
+            ).fetchone()
+            if not f_row:
+                conn.rollback()
+                raise LookupError("Emergency fund not found")
+            cur_bal = Decimal(f_row["protected_balance"])
+            if activity_type == "WITHDRAWAL":
+                if amt_d > cur_bal:
+                    conn.rollback()
+                    raise ValueError("Withdrawal amount exceeds protected emergency fund balance.")
+                new_bal = cur_bal - amt_d
+            else:
+                new_bal = cur_bal + amt_d
+
+            conn.execute(
+                "UPDATE piggy_emergency_funds SET protected_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+                (f"{new_bal.quantize(Decimal('0.01')):.2f}", now, fund_id, user_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO piggy_emergency_fund_activities (
+                    id, fund_id, user_id, activity_type, amount, reason, notes,
+                    activity_date, is_reversed, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (act_id, fund_id, user_id, activity_type, amount, reason, notes, activity_date, now),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_emergency_fund_activities WHERE id = ?",
+                (act_id,),
+            ).fetchone()
+            return dict(row)
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def list_emergency_fund_activities(
+        self, user_id: str, fund_id: str
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_emergency_fund_activities
+                WHERE fund_id = ? AND user_id = ?
+                ORDER BY created_at DESC
+                """,
+                (fund_id, user_id),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def reverse_emergency_fund_activity(
+        self, user_id: str, fund_id: str, act_id: str
+    ) -> Dict[str, Any]:
+        from decimal import Decimal
+
+        now = _now_iso()
+        conn = self._get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            act = conn.execute(
+                "SELECT * FROM piggy_emergency_fund_activities WHERE id = ? AND fund_id = ? AND user_id = ?",
+                (act_id, fund_id, user_id),
+            ).fetchone()
+            if not act:
+                conn.rollback()
+                raise LookupError("Activity not found")
+            if act["is_reversed"]:
+                conn.rollback()
+                raise ValueError("Activity has already been reversed.")
+            f_row = conn.execute(
+                "SELECT protected_balance FROM piggy_emergency_funds WHERE id = ? AND user_id = ?",
+                (fund_id, user_id),
+            ).fetchone()
+            cur_bal = Decimal(f_row["protected_balance"])
+            amt_d = Decimal(act["amount"])
+            if act["activity_type"] == "CONTRIBUTION":
+                if amt_d > cur_bal:
+                    conn.rollback()
+                    raise ValueError("Cannot reverse contribution: insufficient balance.")
+                new_bal = cur_bal - amt_d
+            else:
+                new_bal = cur_bal + amt_d
+
+            conn.execute(
+                "UPDATE piggy_emergency_funds SET protected_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+                (f"{new_bal.quantize(Decimal('0.01')):.2f}", now, fund_id, user_id),
+            )
+            conn.execute(
+                "UPDATE piggy_emergency_fund_activities SET is_reversed = 1, reversed_at = ? WHERE id = ?",
+                (now, act_id),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_emergency_fund_activities WHERE id = ?",
+                (act_id,),
+            ).fetchone()
+            return dict(row)
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
+
     def upsert_intelligence_insights(
         self, user_id: str, insights: List[Dict[str, Any]]
     ) -> List[Dict[str, Any]]:
@@ -3818,6 +4022,203 @@ class PiggySQLiteRepository:
             conn.commit()
             return cur.rowcount > 0
 
+    # ------------------------------------------------------------------
+    # Feature 15: Emergency Fund Tracker
+    # ------------------------------------------------------------------
+
+    def get_emergency_fund(self, user_id: str) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_emergency_funds WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def upsert_emergency_fund(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        with self._get_connection() as conn:
+            existing = conn.execute(
+                "SELECT id FROM piggy_emergency_funds WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+            if existing:
+                conn.execute(
+                    """
+                    UPDATE piggy_emergency_funds
+                    SET name = ?, target_coverage_months = ?, monthly_essential_expenses = ?,
+                        target_amount = ?, linked_jar_id = ?, monthly_contribution_target = ?,
+                        status = ?, updated_at = ?
+                    WHERE user_id = ?
+                    """,
+                    (
+                        data["name"],
+                        data["target_coverage_months"],
+                        data["monthly_essential_expenses"],
+                        data["target_amount"],
+                        data.get("linked_jar_id"),
+                        data.get("monthly_contribution_target"),
+                        data.get("status", "ACTIVE"),
+                        now,
+                        user_id,
+                    ),
+                )
+            else:
+                ef_id = f"ef_{uuid.uuid4().hex[:12]}"
+                conn.execute(
+                    """
+                    INSERT INTO piggy_emergency_funds (
+                        id, user_id, name, target_coverage_months, monthly_essential_expenses,
+                        target_amount, protected_balance, linked_jar_id,
+                        monthly_contribution_target, status, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, '0.00', ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        ef_id,
+                        user_id,
+                        data["name"],
+                        data["target_coverage_months"],
+                        data["monthly_essential_expenses"],
+                        data["target_amount"],
+                        data.get("linked_jar_id"),
+                        data.get("monthly_contribution_target"),
+                        data.get("status", "ACTIVE"),
+                        now,
+                        now,
+                    ),
+                )
+            conn.commit()
+        return self.get_emergency_fund(user_id)  # type: ignore[return-value]
+
+    def record_emergency_fund_activity(
+        self,
+        user_id: str,
+        fund_id: str,
+        activity_type: str,
+        amount: str,
+        activity_date: str,
+        reason: Optional[str] = None,
+        notes: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        from decimal import Decimal
+
+        now = _now_iso()
+        act_id = f"efa_{uuid.uuid4().hex[:12]}"
+        amt_d = Decimal(amount)
+        conn = self._get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            f_row = conn.execute(
+                "SELECT protected_balance FROM piggy_emergency_funds WHERE id = ? AND user_id = ?",
+                (fund_id, user_id),
+            ).fetchone()
+            if not f_row:
+                conn.rollback()
+                raise LookupError("Emergency fund not found")
+            cur_bal = Decimal(f_row["protected_balance"])
+            if activity_type == "WITHDRAWAL":
+                if amt_d > cur_bal:
+                    conn.rollback()
+                    raise ValueError("Withdrawal amount exceeds protected emergency fund balance.")
+                new_bal = cur_bal - amt_d
+            else:
+                new_bal = cur_bal + amt_d
+
+            conn.execute(
+                "UPDATE piggy_emergency_funds SET protected_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+                (f"{new_bal.quantize(Decimal('0.01')):.2f}", now, fund_id, user_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO piggy_emergency_fund_activities (
+                    id, fund_id, user_id, activity_type, amount, reason, notes,
+                    activity_date, is_reversed, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (act_id, fund_id, user_id, activity_type, amount, reason, notes, activity_date, now),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_emergency_fund_activities WHERE id = ?",
+                (act_id,),
+            ).fetchone()
+            return dict(row)
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def list_emergency_fund_activities(
+        self, user_id: str, fund_id: str
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_emergency_fund_activities
+                WHERE fund_id = ? AND user_id = ?
+                ORDER BY created_at DESC
+                """,
+                (fund_id, user_id),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def reverse_emergency_fund_activity(
+        self, user_id: str, fund_id: str, act_id: str
+    ) -> Dict[str, Any]:
+        from decimal import Decimal
+
+        now = _now_iso()
+        conn = self._get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            act = conn.execute(
+                "SELECT * FROM piggy_emergency_fund_activities WHERE id = ? AND fund_id = ? AND user_id = ?",
+                (act_id, fund_id, user_id),
+            ).fetchone()
+            if not act:
+                conn.rollback()
+                raise LookupError("Activity not found")
+            if act["is_reversed"]:
+                conn.rollback()
+                raise ValueError("Activity has already been reversed.")
+            f_row = conn.execute(
+                "SELECT protected_balance FROM piggy_emergency_funds WHERE id = ? AND user_id = ?",
+                (fund_id, user_id),
+            ).fetchone()
+            cur_bal = Decimal(f_row["protected_balance"])
+            amt_d = Decimal(act["amount"])
+            if act["activity_type"] == "CONTRIBUTION":
+                if amt_d > cur_bal:
+                    conn.rollback()
+                    raise ValueError("Cannot reverse contribution: insufficient balance.")
+                new_bal = cur_bal - amt_d
+            else:
+                new_bal = cur_bal + amt_d
+
+            conn.execute(
+                "UPDATE piggy_emergency_funds SET protected_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+                (f"{new_bal.quantize(Decimal('0.01')):.2f}", now, fund_id, user_id),
+            )
+            conn.execute(
+                "UPDATE piggy_emergency_fund_activities SET is_reversed = 1, reversed_at = ? WHERE id = ?",
+                (now, act_id),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_emergency_fund_activities WHERE id = ?",
+                (act_id,),
+            ).fetchone()
+            return dict(row)
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
+
     def mark_intelligence_insight_read(
         self, user_id: str, insight_id: str
     ) -> Optional[Dict[str, Any]]:
@@ -4589,6 +4990,203 @@ class PiggySQLiteRepository:
             )
             conn.commit()
             return cur.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Feature 15: Emergency Fund Tracker
+    # ------------------------------------------------------------------
+
+    def get_emergency_fund(self, user_id: str) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_emergency_funds WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def upsert_emergency_fund(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        with self._get_connection() as conn:
+            existing = conn.execute(
+                "SELECT id FROM piggy_emergency_funds WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+            if existing:
+                conn.execute(
+                    """
+                    UPDATE piggy_emergency_funds
+                    SET name = ?, target_coverage_months = ?, monthly_essential_expenses = ?,
+                        target_amount = ?, linked_jar_id = ?, monthly_contribution_target = ?,
+                        status = ?, updated_at = ?
+                    WHERE user_id = ?
+                    """,
+                    (
+                        data["name"],
+                        data["target_coverage_months"],
+                        data["monthly_essential_expenses"],
+                        data["target_amount"],
+                        data.get("linked_jar_id"),
+                        data.get("monthly_contribution_target"),
+                        data.get("status", "ACTIVE"),
+                        now,
+                        user_id,
+                    ),
+                )
+            else:
+                ef_id = f"ef_{uuid.uuid4().hex[:12]}"
+                conn.execute(
+                    """
+                    INSERT INTO piggy_emergency_funds (
+                        id, user_id, name, target_coverage_months, monthly_essential_expenses,
+                        target_amount, protected_balance, linked_jar_id,
+                        monthly_contribution_target, status, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, '0.00', ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        ef_id,
+                        user_id,
+                        data["name"],
+                        data["target_coverage_months"],
+                        data["monthly_essential_expenses"],
+                        data["target_amount"],
+                        data.get("linked_jar_id"),
+                        data.get("monthly_contribution_target"),
+                        data.get("status", "ACTIVE"),
+                        now,
+                        now,
+                    ),
+                )
+            conn.commit()
+        return self.get_emergency_fund(user_id)  # type: ignore[return-value]
+
+    def record_emergency_fund_activity(
+        self,
+        user_id: str,
+        fund_id: str,
+        activity_type: str,
+        amount: str,
+        activity_date: str,
+        reason: Optional[str] = None,
+        notes: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        from decimal import Decimal
+
+        now = _now_iso()
+        act_id = f"efa_{uuid.uuid4().hex[:12]}"
+        amt_d = Decimal(amount)
+        conn = self._get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            f_row = conn.execute(
+                "SELECT protected_balance FROM piggy_emergency_funds WHERE id = ? AND user_id = ?",
+                (fund_id, user_id),
+            ).fetchone()
+            if not f_row:
+                conn.rollback()
+                raise LookupError("Emergency fund not found")
+            cur_bal = Decimal(f_row["protected_balance"])
+            if activity_type == "WITHDRAWAL":
+                if amt_d > cur_bal:
+                    conn.rollback()
+                    raise ValueError("Withdrawal amount exceeds protected emergency fund balance.")
+                new_bal = cur_bal - amt_d
+            else:
+                new_bal = cur_bal + amt_d
+
+            conn.execute(
+                "UPDATE piggy_emergency_funds SET protected_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+                (f"{new_bal.quantize(Decimal('0.01')):.2f}", now, fund_id, user_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO piggy_emergency_fund_activities (
+                    id, fund_id, user_id, activity_type, amount, reason, notes,
+                    activity_date, is_reversed, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (act_id, fund_id, user_id, activity_type, amount, reason, notes, activity_date, now),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_emergency_fund_activities WHERE id = ?",
+                (act_id,),
+            ).fetchone()
+            return dict(row)
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def list_emergency_fund_activities(
+        self, user_id: str, fund_id: str
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_emergency_fund_activities
+                WHERE fund_id = ? AND user_id = ?
+                ORDER BY created_at DESC
+                """,
+                (fund_id, user_id),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def reverse_emergency_fund_activity(
+        self, user_id: str, fund_id: str, act_id: str
+    ) -> Dict[str, Any]:
+        from decimal import Decimal
+
+        now = _now_iso()
+        conn = self._get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            act = conn.execute(
+                "SELECT * FROM piggy_emergency_fund_activities WHERE id = ? AND fund_id = ? AND user_id = ?",
+                (act_id, fund_id, user_id),
+            ).fetchone()
+            if not act:
+                conn.rollback()
+                raise LookupError("Activity not found")
+            if act["is_reversed"]:
+                conn.rollback()
+                raise ValueError("Activity has already been reversed.")
+            f_row = conn.execute(
+                "SELECT protected_balance FROM piggy_emergency_funds WHERE id = ? AND user_id = ?",
+                (fund_id, user_id),
+            ).fetchone()
+            cur_bal = Decimal(f_row["protected_balance"])
+            amt_d = Decimal(act["amount"])
+            if act["activity_type"] == "CONTRIBUTION":
+                if amt_d > cur_bal:
+                    conn.rollback()
+                    raise ValueError("Cannot reverse contribution: insufficient balance.")
+                new_bal = cur_bal - amt_d
+            else:
+                new_bal = cur_bal + amt_d
+
+            conn.execute(
+                "UPDATE piggy_emergency_funds SET protected_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+                (f"{new_bal.quantize(Decimal('0.01')):.2f}", now, fund_id, user_id),
+            )
+            conn.execute(
+                "UPDATE piggy_emergency_fund_activities SET is_reversed = 1, reversed_at = ? WHERE id = ?",
+                (now, act_id),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_emergency_fund_activities WHERE id = ?",
+                (act_id,),
+            ).fetchone()
+            return dict(row)
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
 
     def approve_occurrence(self, user_id: str, occ_id: str) -> Dict[str, Any]:
         now = _now_iso()
@@ -5471,6 +6069,203 @@ class PiggySQLiteRepository:
             conn.commit()
             return cur.rowcount > 0
 
+    # ------------------------------------------------------------------
+    # Feature 15: Emergency Fund Tracker
+    # ------------------------------------------------------------------
+
+    def get_emergency_fund(self, user_id: str) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_emergency_funds WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def upsert_emergency_fund(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        with self._get_connection() as conn:
+            existing = conn.execute(
+                "SELECT id FROM piggy_emergency_funds WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+            if existing:
+                conn.execute(
+                    """
+                    UPDATE piggy_emergency_funds
+                    SET name = ?, target_coverage_months = ?, monthly_essential_expenses = ?,
+                        target_amount = ?, linked_jar_id = ?, monthly_contribution_target = ?,
+                        status = ?, updated_at = ?
+                    WHERE user_id = ?
+                    """,
+                    (
+                        data["name"],
+                        data["target_coverage_months"],
+                        data["monthly_essential_expenses"],
+                        data["target_amount"],
+                        data.get("linked_jar_id"),
+                        data.get("monthly_contribution_target"),
+                        data.get("status", "ACTIVE"),
+                        now,
+                        user_id,
+                    ),
+                )
+            else:
+                ef_id = f"ef_{uuid.uuid4().hex[:12]}"
+                conn.execute(
+                    """
+                    INSERT INTO piggy_emergency_funds (
+                        id, user_id, name, target_coverage_months, monthly_essential_expenses,
+                        target_amount, protected_balance, linked_jar_id,
+                        monthly_contribution_target, status, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, '0.00', ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        ef_id,
+                        user_id,
+                        data["name"],
+                        data["target_coverage_months"],
+                        data["monthly_essential_expenses"],
+                        data["target_amount"],
+                        data.get("linked_jar_id"),
+                        data.get("monthly_contribution_target"),
+                        data.get("status", "ACTIVE"),
+                        now,
+                        now,
+                    ),
+                )
+            conn.commit()
+        return self.get_emergency_fund(user_id)  # type: ignore[return-value]
+
+    def record_emergency_fund_activity(
+        self,
+        user_id: str,
+        fund_id: str,
+        activity_type: str,
+        amount: str,
+        activity_date: str,
+        reason: Optional[str] = None,
+        notes: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        from decimal import Decimal
+
+        now = _now_iso()
+        act_id = f"efa_{uuid.uuid4().hex[:12]}"
+        amt_d = Decimal(amount)
+        conn = self._get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            f_row = conn.execute(
+                "SELECT protected_balance FROM piggy_emergency_funds WHERE id = ? AND user_id = ?",
+                (fund_id, user_id),
+            ).fetchone()
+            if not f_row:
+                conn.rollback()
+                raise LookupError("Emergency fund not found")
+            cur_bal = Decimal(f_row["protected_balance"])
+            if activity_type == "WITHDRAWAL":
+                if amt_d > cur_bal:
+                    conn.rollback()
+                    raise ValueError("Withdrawal amount exceeds protected emergency fund balance.")
+                new_bal = cur_bal - amt_d
+            else:
+                new_bal = cur_bal + amt_d
+
+            conn.execute(
+                "UPDATE piggy_emergency_funds SET protected_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+                (f"{new_bal.quantize(Decimal('0.01')):.2f}", now, fund_id, user_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO piggy_emergency_fund_activities (
+                    id, fund_id, user_id, activity_type, amount, reason, notes,
+                    activity_date, is_reversed, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (act_id, fund_id, user_id, activity_type, amount, reason, notes, activity_date, now),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_emergency_fund_activities WHERE id = ?",
+                (act_id,),
+            ).fetchone()
+            return dict(row)
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def list_emergency_fund_activities(
+        self, user_id: str, fund_id: str
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_emergency_fund_activities
+                WHERE fund_id = ? AND user_id = ?
+                ORDER BY created_at DESC
+                """,
+                (fund_id, user_id),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def reverse_emergency_fund_activity(
+        self, user_id: str, fund_id: str, act_id: str
+    ) -> Dict[str, Any]:
+        from decimal import Decimal
+
+        now = _now_iso()
+        conn = self._get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            act = conn.execute(
+                "SELECT * FROM piggy_emergency_fund_activities WHERE id = ? AND fund_id = ? AND user_id = ?",
+                (act_id, fund_id, user_id),
+            ).fetchone()
+            if not act:
+                conn.rollback()
+                raise LookupError("Activity not found")
+            if act["is_reversed"]:
+                conn.rollback()
+                raise ValueError("Activity has already been reversed.")
+            f_row = conn.execute(
+                "SELECT protected_balance FROM piggy_emergency_funds WHERE id = ? AND user_id = ?",
+                (fund_id, user_id),
+            ).fetchone()
+            cur_bal = Decimal(f_row["protected_balance"])
+            amt_d = Decimal(act["amount"])
+            if act["activity_type"] == "CONTRIBUTION":
+                if amt_d > cur_bal:
+                    conn.rollback()
+                    raise ValueError("Cannot reverse contribution: insufficient balance.")
+                new_bal = cur_bal - amt_d
+            else:
+                new_bal = cur_bal + amt_d
+
+            conn.execute(
+                "UPDATE piggy_emergency_funds SET protected_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+                (f"{new_bal.quantize(Decimal('0.01')):.2f}", now, fund_id, user_id),
+            )
+            conn.execute(
+                "UPDATE piggy_emergency_fund_activities SET is_reversed = 1, reversed_at = ? WHERE id = ?",
+                (now, act_id),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_emergency_fund_activities WHERE id = ?",
+                (act_id,),
+            ).fetchone()
+            return dict(row)
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
+
     def upsert_intelligence_insights(
         self, user_id: str, insights: List[Dict[str, Any]]
     ) -> List[Dict[str, Any]]:
@@ -6313,6 +7108,203 @@ class PiggySQLiteRepository:
             conn.commit()
             return cur.rowcount > 0
 
+    # ------------------------------------------------------------------
+    # Feature 15: Emergency Fund Tracker
+    # ------------------------------------------------------------------
+
+    def get_emergency_fund(self, user_id: str) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_emergency_funds WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def upsert_emergency_fund(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        with self._get_connection() as conn:
+            existing = conn.execute(
+                "SELECT id FROM piggy_emergency_funds WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+            if existing:
+                conn.execute(
+                    """
+                    UPDATE piggy_emergency_funds
+                    SET name = ?, target_coverage_months = ?, monthly_essential_expenses = ?,
+                        target_amount = ?, linked_jar_id = ?, monthly_contribution_target = ?,
+                        status = ?, updated_at = ?
+                    WHERE user_id = ?
+                    """,
+                    (
+                        data["name"],
+                        data["target_coverage_months"],
+                        data["monthly_essential_expenses"],
+                        data["target_amount"],
+                        data.get("linked_jar_id"),
+                        data.get("monthly_contribution_target"),
+                        data.get("status", "ACTIVE"),
+                        now,
+                        user_id,
+                    ),
+                )
+            else:
+                ef_id = f"ef_{uuid.uuid4().hex[:12]}"
+                conn.execute(
+                    """
+                    INSERT INTO piggy_emergency_funds (
+                        id, user_id, name, target_coverage_months, monthly_essential_expenses,
+                        target_amount, protected_balance, linked_jar_id,
+                        monthly_contribution_target, status, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, '0.00', ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        ef_id,
+                        user_id,
+                        data["name"],
+                        data["target_coverage_months"],
+                        data["monthly_essential_expenses"],
+                        data["target_amount"],
+                        data.get("linked_jar_id"),
+                        data.get("monthly_contribution_target"),
+                        data.get("status", "ACTIVE"),
+                        now,
+                        now,
+                    ),
+                )
+            conn.commit()
+        return self.get_emergency_fund(user_id)  # type: ignore[return-value]
+
+    def record_emergency_fund_activity(
+        self,
+        user_id: str,
+        fund_id: str,
+        activity_type: str,
+        amount: str,
+        activity_date: str,
+        reason: Optional[str] = None,
+        notes: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        from decimal import Decimal
+
+        now = _now_iso()
+        act_id = f"efa_{uuid.uuid4().hex[:12]}"
+        amt_d = Decimal(amount)
+        conn = self._get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            f_row = conn.execute(
+                "SELECT protected_balance FROM piggy_emergency_funds WHERE id = ? AND user_id = ?",
+                (fund_id, user_id),
+            ).fetchone()
+            if not f_row:
+                conn.rollback()
+                raise LookupError("Emergency fund not found")
+            cur_bal = Decimal(f_row["protected_balance"])
+            if activity_type == "WITHDRAWAL":
+                if amt_d > cur_bal:
+                    conn.rollback()
+                    raise ValueError("Withdrawal amount exceeds protected emergency fund balance.")
+                new_bal = cur_bal - amt_d
+            else:
+                new_bal = cur_bal + amt_d
+
+            conn.execute(
+                "UPDATE piggy_emergency_funds SET protected_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+                (f"{new_bal.quantize(Decimal('0.01')):.2f}", now, fund_id, user_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO piggy_emergency_fund_activities (
+                    id, fund_id, user_id, activity_type, amount, reason, notes,
+                    activity_date, is_reversed, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (act_id, fund_id, user_id, activity_type, amount, reason, notes, activity_date, now),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_emergency_fund_activities WHERE id = ?",
+                (act_id,),
+            ).fetchone()
+            return dict(row)
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def list_emergency_fund_activities(
+        self, user_id: str, fund_id: str
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_emergency_fund_activities
+                WHERE fund_id = ? AND user_id = ?
+                ORDER BY created_at DESC
+                """,
+                (fund_id, user_id),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def reverse_emergency_fund_activity(
+        self, user_id: str, fund_id: str, act_id: str
+    ) -> Dict[str, Any]:
+        from decimal import Decimal
+
+        now = _now_iso()
+        conn = self._get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            act = conn.execute(
+                "SELECT * FROM piggy_emergency_fund_activities WHERE id = ? AND fund_id = ? AND user_id = ?",
+                (act_id, fund_id, user_id),
+            ).fetchone()
+            if not act:
+                conn.rollback()
+                raise LookupError("Activity not found")
+            if act["is_reversed"]:
+                conn.rollback()
+                raise ValueError("Activity has already been reversed.")
+            f_row = conn.execute(
+                "SELECT protected_balance FROM piggy_emergency_funds WHERE id = ? AND user_id = ?",
+                (fund_id, user_id),
+            ).fetchone()
+            cur_bal = Decimal(f_row["protected_balance"])
+            amt_d = Decimal(act["amount"])
+            if act["activity_type"] == "CONTRIBUTION":
+                if amt_d > cur_bal:
+                    conn.rollback()
+                    raise ValueError("Cannot reverse contribution: insufficient balance.")
+                new_bal = cur_bal - amt_d
+            else:
+                new_bal = cur_bal + amt_d
+
+            conn.execute(
+                "UPDATE piggy_emergency_funds SET protected_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+                (f"{new_bal.quantize(Decimal('0.01')):.2f}", now, fund_id, user_id),
+            )
+            conn.execute(
+                "UPDATE piggy_emergency_fund_activities SET is_reversed = 1, reversed_at = ? WHERE id = ?",
+                (now, act_id),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_emergency_fund_activities WHERE id = ?",
+                (act_id,),
+            ).fetchone()
+            return dict(row)
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
+
     def mark_intelligence_insight_read(
         self, user_id: str, insight_id: str
     ) -> Optional[Dict[str, Any]]:
@@ -7084,6 +8076,203 @@ class PiggySQLiteRepository:
             )
             conn.commit()
             return cur.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Feature 15: Emergency Fund Tracker
+    # ------------------------------------------------------------------
+
+    def get_emergency_fund(self, user_id: str) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_emergency_funds WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def upsert_emergency_fund(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        with self._get_connection() as conn:
+            existing = conn.execute(
+                "SELECT id FROM piggy_emergency_funds WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+            if existing:
+                conn.execute(
+                    """
+                    UPDATE piggy_emergency_funds
+                    SET name = ?, target_coverage_months = ?, monthly_essential_expenses = ?,
+                        target_amount = ?, linked_jar_id = ?, monthly_contribution_target = ?,
+                        status = ?, updated_at = ?
+                    WHERE user_id = ?
+                    """,
+                    (
+                        data["name"],
+                        data["target_coverage_months"],
+                        data["monthly_essential_expenses"],
+                        data["target_amount"],
+                        data.get("linked_jar_id"),
+                        data.get("monthly_contribution_target"),
+                        data.get("status", "ACTIVE"),
+                        now,
+                        user_id,
+                    ),
+                )
+            else:
+                ef_id = f"ef_{uuid.uuid4().hex[:12]}"
+                conn.execute(
+                    """
+                    INSERT INTO piggy_emergency_funds (
+                        id, user_id, name, target_coverage_months, monthly_essential_expenses,
+                        target_amount, protected_balance, linked_jar_id,
+                        monthly_contribution_target, status, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, '0.00', ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        ef_id,
+                        user_id,
+                        data["name"],
+                        data["target_coverage_months"],
+                        data["monthly_essential_expenses"],
+                        data["target_amount"],
+                        data.get("linked_jar_id"),
+                        data.get("monthly_contribution_target"),
+                        data.get("status", "ACTIVE"),
+                        now,
+                        now,
+                    ),
+                )
+            conn.commit()
+        return self.get_emergency_fund(user_id)  # type: ignore[return-value]
+
+    def record_emergency_fund_activity(
+        self,
+        user_id: str,
+        fund_id: str,
+        activity_type: str,
+        amount: str,
+        activity_date: str,
+        reason: Optional[str] = None,
+        notes: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        from decimal import Decimal
+
+        now = _now_iso()
+        act_id = f"efa_{uuid.uuid4().hex[:12]}"
+        amt_d = Decimal(amount)
+        conn = self._get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            f_row = conn.execute(
+                "SELECT protected_balance FROM piggy_emergency_funds WHERE id = ? AND user_id = ?",
+                (fund_id, user_id),
+            ).fetchone()
+            if not f_row:
+                conn.rollback()
+                raise LookupError("Emergency fund not found")
+            cur_bal = Decimal(f_row["protected_balance"])
+            if activity_type == "WITHDRAWAL":
+                if amt_d > cur_bal:
+                    conn.rollback()
+                    raise ValueError("Withdrawal amount exceeds protected emergency fund balance.")
+                new_bal = cur_bal - amt_d
+            else:
+                new_bal = cur_bal + amt_d
+
+            conn.execute(
+                "UPDATE piggy_emergency_funds SET protected_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+                (f"{new_bal.quantize(Decimal('0.01')):.2f}", now, fund_id, user_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO piggy_emergency_fund_activities (
+                    id, fund_id, user_id, activity_type, amount, reason, notes,
+                    activity_date, is_reversed, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (act_id, fund_id, user_id, activity_type, amount, reason, notes, activity_date, now),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_emergency_fund_activities WHERE id = ?",
+                (act_id,),
+            ).fetchone()
+            return dict(row)
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def list_emergency_fund_activities(
+        self, user_id: str, fund_id: str
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_emergency_fund_activities
+                WHERE fund_id = ? AND user_id = ?
+                ORDER BY created_at DESC
+                """,
+                (fund_id, user_id),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def reverse_emergency_fund_activity(
+        self, user_id: str, fund_id: str, act_id: str
+    ) -> Dict[str, Any]:
+        from decimal import Decimal
+
+        now = _now_iso()
+        conn = self._get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            act = conn.execute(
+                "SELECT * FROM piggy_emergency_fund_activities WHERE id = ? AND fund_id = ? AND user_id = ?",
+                (act_id, fund_id, user_id),
+            ).fetchone()
+            if not act:
+                conn.rollback()
+                raise LookupError("Activity not found")
+            if act["is_reversed"]:
+                conn.rollback()
+                raise ValueError("Activity has already been reversed.")
+            f_row = conn.execute(
+                "SELECT protected_balance FROM piggy_emergency_funds WHERE id = ? AND user_id = ?",
+                (fund_id, user_id),
+            ).fetchone()
+            cur_bal = Decimal(f_row["protected_balance"])
+            amt_d = Decimal(act["amount"])
+            if act["activity_type"] == "CONTRIBUTION":
+                if amt_d > cur_bal:
+                    conn.rollback()
+                    raise ValueError("Cannot reverse contribution: insufficient balance.")
+                new_bal = cur_bal - amt_d
+            else:
+                new_bal = cur_bal + amt_d
+
+            conn.execute(
+                "UPDATE piggy_emergency_funds SET protected_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+                (f"{new_bal.quantize(Decimal('0.01')):.2f}", now, fund_id, user_id),
+            )
+            conn.execute(
+                "UPDATE piggy_emergency_fund_activities SET is_reversed = 1, reversed_at = ? WHERE id = ?",
+                (now, act_id),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_emergency_fund_activities WHERE id = ?",
+                (act_id,),
+            ).fetchone()
+            return dict(row)
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
 
     def skip_occurrence(self, user_id: str, occ_id: str) -> Dict[str, Any]:
         now = _now_iso()
@@ -7921,6 +9110,203 @@ class PiggySQLiteRepository:
             conn.commit()
             return cur.rowcount > 0
 
+    # ------------------------------------------------------------------
+    # Feature 15: Emergency Fund Tracker
+    # ------------------------------------------------------------------
+
+    def get_emergency_fund(self, user_id: str) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_emergency_funds WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def upsert_emergency_fund(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        with self._get_connection() as conn:
+            existing = conn.execute(
+                "SELECT id FROM piggy_emergency_funds WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+            if existing:
+                conn.execute(
+                    """
+                    UPDATE piggy_emergency_funds
+                    SET name = ?, target_coverage_months = ?, monthly_essential_expenses = ?,
+                        target_amount = ?, linked_jar_id = ?, monthly_contribution_target = ?,
+                        status = ?, updated_at = ?
+                    WHERE user_id = ?
+                    """,
+                    (
+                        data["name"],
+                        data["target_coverage_months"],
+                        data["monthly_essential_expenses"],
+                        data["target_amount"],
+                        data.get("linked_jar_id"),
+                        data.get("monthly_contribution_target"),
+                        data.get("status", "ACTIVE"),
+                        now,
+                        user_id,
+                    ),
+                )
+            else:
+                ef_id = f"ef_{uuid.uuid4().hex[:12]}"
+                conn.execute(
+                    """
+                    INSERT INTO piggy_emergency_funds (
+                        id, user_id, name, target_coverage_months, monthly_essential_expenses,
+                        target_amount, protected_balance, linked_jar_id,
+                        monthly_contribution_target, status, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, '0.00', ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        ef_id,
+                        user_id,
+                        data["name"],
+                        data["target_coverage_months"],
+                        data["monthly_essential_expenses"],
+                        data["target_amount"],
+                        data.get("linked_jar_id"),
+                        data.get("monthly_contribution_target"),
+                        data.get("status", "ACTIVE"),
+                        now,
+                        now,
+                    ),
+                )
+            conn.commit()
+        return self.get_emergency_fund(user_id)  # type: ignore[return-value]
+
+    def record_emergency_fund_activity(
+        self,
+        user_id: str,
+        fund_id: str,
+        activity_type: str,
+        amount: str,
+        activity_date: str,
+        reason: Optional[str] = None,
+        notes: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        from decimal import Decimal
+
+        now = _now_iso()
+        act_id = f"efa_{uuid.uuid4().hex[:12]}"
+        amt_d = Decimal(amount)
+        conn = self._get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            f_row = conn.execute(
+                "SELECT protected_balance FROM piggy_emergency_funds WHERE id = ? AND user_id = ?",
+                (fund_id, user_id),
+            ).fetchone()
+            if not f_row:
+                conn.rollback()
+                raise LookupError("Emergency fund not found")
+            cur_bal = Decimal(f_row["protected_balance"])
+            if activity_type == "WITHDRAWAL":
+                if amt_d > cur_bal:
+                    conn.rollback()
+                    raise ValueError("Withdrawal amount exceeds protected emergency fund balance.")
+                new_bal = cur_bal - amt_d
+            else:
+                new_bal = cur_bal + amt_d
+
+            conn.execute(
+                "UPDATE piggy_emergency_funds SET protected_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+                (f"{new_bal.quantize(Decimal('0.01')):.2f}", now, fund_id, user_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO piggy_emergency_fund_activities (
+                    id, fund_id, user_id, activity_type, amount, reason, notes,
+                    activity_date, is_reversed, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (act_id, fund_id, user_id, activity_type, amount, reason, notes, activity_date, now),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_emergency_fund_activities WHERE id = ?",
+                (act_id,),
+            ).fetchone()
+            return dict(row)
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def list_emergency_fund_activities(
+        self, user_id: str, fund_id: str
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_emergency_fund_activities
+                WHERE fund_id = ? AND user_id = ?
+                ORDER BY created_at DESC
+                """,
+                (fund_id, user_id),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def reverse_emergency_fund_activity(
+        self, user_id: str, fund_id: str, act_id: str
+    ) -> Dict[str, Any]:
+        from decimal import Decimal
+
+        now = _now_iso()
+        conn = self._get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            act = conn.execute(
+                "SELECT * FROM piggy_emergency_fund_activities WHERE id = ? AND fund_id = ? AND user_id = ?",
+                (act_id, fund_id, user_id),
+            ).fetchone()
+            if not act:
+                conn.rollback()
+                raise LookupError("Activity not found")
+            if act["is_reversed"]:
+                conn.rollback()
+                raise ValueError("Activity has already been reversed.")
+            f_row = conn.execute(
+                "SELECT protected_balance FROM piggy_emergency_funds WHERE id = ? AND user_id = ?",
+                (fund_id, user_id),
+            ).fetchone()
+            cur_bal = Decimal(f_row["protected_balance"])
+            amt_d = Decimal(act["amount"])
+            if act["activity_type"] == "CONTRIBUTION":
+                if amt_d > cur_bal:
+                    conn.rollback()
+                    raise ValueError("Cannot reverse contribution: insufficient balance.")
+                new_bal = cur_bal - amt_d
+            else:
+                new_bal = cur_bal + amt_d
+
+            conn.execute(
+                "UPDATE piggy_emergency_funds SET protected_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+                (f"{new_bal.quantize(Decimal('0.01')):.2f}", now, fund_id, user_id),
+            )
+            conn.execute(
+                "UPDATE piggy_emergency_fund_activities SET is_reversed = 1, reversed_at = ? WHERE id = ?",
+                (now, act_id),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_emergency_fund_activities WHERE id = ?",
+                (act_id,),
+            ).fetchone()
+            return dict(row)
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
+
     def upsert_intelligence_insights(
         self, user_id: str, insights: List[Dict[str, Any]]
     ) -> List[Dict[str, Any]]:
@@ -8763,6 +10149,203 @@ class PiggySQLiteRepository:
             conn.commit()
             return cur.rowcount > 0
 
+    # ------------------------------------------------------------------
+    # Feature 15: Emergency Fund Tracker
+    # ------------------------------------------------------------------
+
+    def get_emergency_fund(self, user_id: str) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_emergency_funds WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def upsert_emergency_fund(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        with self._get_connection() as conn:
+            existing = conn.execute(
+                "SELECT id FROM piggy_emergency_funds WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+            if existing:
+                conn.execute(
+                    """
+                    UPDATE piggy_emergency_funds
+                    SET name = ?, target_coverage_months = ?, monthly_essential_expenses = ?,
+                        target_amount = ?, linked_jar_id = ?, monthly_contribution_target = ?,
+                        status = ?, updated_at = ?
+                    WHERE user_id = ?
+                    """,
+                    (
+                        data["name"],
+                        data["target_coverage_months"],
+                        data["monthly_essential_expenses"],
+                        data["target_amount"],
+                        data.get("linked_jar_id"),
+                        data.get("monthly_contribution_target"),
+                        data.get("status", "ACTIVE"),
+                        now,
+                        user_id,
+                    ),
+                )
+            else:
+                ef_id = f"ef_{uuid.uuid4().hex[:12]}"
+                conn.execute(
+                    """
+                    INSERT INTO piggy_emergency_funds (
+                        id, user_id, name, target_coverage_months, monthly_essential_expenses,
+                        target_amount, protected_balance, linked_jar_id,
+                        monthly_contribution_target, status, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, '0.00', ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        ef_id,
+                        user_id,
+                        data["name"],
+                        data["target_coverage_months"],
+                        data["monthly_essential_expenses"],
+                        data["target_amount"],
+                        data.get("linked_jar_id"),
+                        data.get("monthly_contribution_target"),
+                        data.get("status", "ACTIVE"),
+                        now,
+                        now,
+                    ),
+                )
+            conn.commit()
+        return self.get_emergency_fund(user_id)  # type: ignore[return-value]
+
+    def record_emergency_fund_activity(
+        self,
+        user_id: str,
+        fund_id: str,
+        activity_type: str,
+        amount: str,
+        activity_date: str,
+        reason: Optional[str] = None,
+        notes: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        from decimal import Decimal
+
+        now = _now_iso()
+        act_id = f"efa_{uuid.uuid4().hex[:12]}"
+        amt_d = Decimal(amount)
+        conn = self._get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            f_row = conn.execute(
+                "SELECT protected_balance FROM piggy_emergency_funds WHERE id = ? AND user_id = ?",
+                (fund_id, user_id),
+            ).fetchone()
+            if not f_row:
+                conn.rollback()
+                raise LookupError("Emergency fund not found")
+            cur_bal = Decimal(f_row["protected_balance"])
+            if activity_type == "WITHDRAWAL":
+                if amt_d > cur_bal:
+                    conn.rollback()
+                    raise ValueError("Withdrawal amount exceeds protected emergency fund balance.")
+                new_bal = cur_bal - amt_d
+            else:
+                new_bal = cur_bal + amt_d
+
+            conn.execute(
+                "UPDATE piggy_emergency_funds SET protected_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+                (f"{new_bal.quantize(Decimal('0.01')):.2f}", now, fund_id, user_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO piggy_emergency_fund_activities (
+                    id, fund_id, user_id, activity_type, amount, reason, notes,
+                    activity_date, is_reversed, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (act_id, fund_id, user_id, activity_type, amount, reason, notes, activity_date, now),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_emergency_fund_activities WHERE id = ?",
+                (act_id,),
+            ).fetchone()
+            return dict(row)
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def list_emergency_fund_activities(
+        self, user_id: str, fund_id: str
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_emergency_fund_activities
+                WHERE fund_id = ? AND user_id = ?
+                ORDER BY created_at DESC
+                """,
+                (fund_id, user_id),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def reverse_emergency_fund_activity(
+        self, user_id: str, fund_id: str, act_id: str
+    ) -> Dict[str, Any]:
+        from decimal import Decimal
+
+        now = _now_iso()
+        conn = self._get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            act = conn.execute(
+                "SELECT * FROM piggy_emergency_fund_activities WHERE id = ? AND fund_id = ? AND user_id = ?",
+                (act_id, fund_id, user_id),
+            ).fetchone()
+            if not act:
+                conn.rollback()
+                raise LookupError("Activity not found")
+            if act["is_reversed"]:
+                conn.rollback()
+                raise ValueError("Activity has already been reversed.")
+            f_row = conn.execute(
+                "SELECT protected_balance FROM piggy_emergency_funds WHERE id = ? AND user_id = ?",
+                (fund_id, user_id),
+            ).fetchone()
+            cur_bal = Decimal(f_row["protected_balance"])
+            amt_d = Decimal(act["amount"])
+            if act["activity_type"] == "CONTRIBUTION":
+                if amt_d > cur_bal:
+                    conn.rollback()
+                    raise ValueError("Cannot reverse contribution: insufficient balance.")
+                new_bal = cur_bal - amt_d
+            else:
+                new_bal = cur_bal + amt_d
+
+            conn.execute(
+                "UPDATE piggy_emergency_funds SET protected_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+                (f"{new_bal.quantize(Decimal('0.01')):.2f}", now, fund_id, user_id),
+            )
+            conn.execute(
+                "UPDATE piggy_emergency_fund_activities SET is_reversed = 1, reversed_at = ? WHERE id = ?",
+                (now, act_id),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_emergency_fund_activities WHERE id = ?",
+                (act_id,),
+            ).fetchone()
+            return dict(row)
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
+
     def mark_intelligence_insight_read(
         self, user_id: str, insight_id: str
     ) -> Optional[Dict[str, Any]]:
@@ -9534,3 +11117,200 @@ class PiggySQLiteRepository:
             )
             conn.commit()
             return cur.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Feature 15: Emergency Fund Tracker
+    # ------------------------------------------------------------------
+
+    def get_emergency_fund(self, user_id: str) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_emergency_funds WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def upsert_emergency_fund(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        with self._get_connection() as conn:
+            existing = conn.execute(
+                "SELECT id FROM piggy_emergency_funds WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+            if existing:
+                conn.execute(
+                    """
+                    UPDATE piggy_emergency_funds
+                    SET name = ?, target_coverage_months = ?, monthly_essential_expenses = ?,
+                        target_amount = ?, linked_jar_id = ?, monthly_contribution_target = ?,
+                        status = ?, updated_at = ?
+                    WHERE user_id = ?
+                    """,
+                    (
+                        data["name"],
+                        data["target_coverage_months"],
+                        data["monthly_essential_expenses"],
+                        data["target_amount"],
+                        data.get("linked_jar_id"),
+                        data.get("monthly_contribution_target"),
+                        data.get("status", "ACTIVE"),
+                        now,
+                        user_id,
+                    ),
+                )
+            else:
+                ef_id = f"ef_{uuid.uuid4().hex[:12]}"
+                conn.execute(
+                    """
+                    INSERT INTO piggy_emergency_funds (
+                        id, user_id, name, target_coverage_months, monthly_essential_expenses,
+                        target_amount, protected_balance, linked_jar_id,
+                        monthly_contribution_target, status, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, '0.00', ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        ef_id,
+                        user_id,
+                        data["name"],
+                        data["target_coverage_months"],
+                        data["monthly_essential_expenses"],
+                        data["target_amount"],
+                        data.get("linked_jar_id"),
+                        data.get("monthly_contribution_target"),
+                        data.get("status", "ACTIVE"),
+                        now,
+                        now,
+                    ),
+                )
+            conn.commit()
+        return self.get_emergency_fund(user_id)  # type: ignore[return-value]
+
+    def record_emergency_fund_activity(
+        self,
+        user_id: str,
+        fund_id: str,
+        activity_type: str,
+        amount: str,
+        activity_date: str,
+        reason: Optional[str] = None,
+        notes: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        from decimal import Decimal
+
+        now = _now_iso()
+        act_id = f"efa_{uuid.uuid4().hex[:12]}"
+        amt_d = Decimal(amount)
+        conn = self._get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            f_row = conn.execute(
+                "SELECT protected_balance FROM piggy_emergency_funds WHERE id = ? AND user_id = ?",
+                (fund_id, user_id),
+            ).fetchone()
+            if not f_row:
+                conn.rollback()
+                raise LookupError("Emergency fund not found")
+            cur_bal = Decimal(f_row["protected_balance"])
+            if activity_type == "WITHDRAWAL":
+                if amt_d > cur_bal:
+                    conn.rollback()
+                    raise ValueError("Withdrawal amount exceeds protected emergency fund balance.")
+                new_bal = cur_bal - amt_d
+            else:
+                new_bal = cur_bal + amt_d
+
+            conn.execute(
+                "UPDATE piggy_emergency_funds SET protected_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+                (f"{new_bal.quantize(Decimal('0.01')):.2f}", now, fund_id, user_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO piggy_emergency_fund_activities (
+                    id, fund_id, user_id, activity_type, amount, reason, notes,
+                    activity_date, is_reversed, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (act_id, fund_id, user_id, activity_type, amount, reason, notes, activity_date, now),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_emergency_fund_activities WHERE id = ?",
+                (act_id,),
+            ).fetchone()
+            return dict(row)
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def list_emergency_fund_activities(
+        self, user_id: str, fund_id: str
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_emergency_fund_activities
+                WHERE fund_id = ? AND user_id = ?
+                ORDER BY created_at DESC
+                """,
+                (fund_id, user_id),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def reverse_emergency_fund_activity(
+        self, user_id: str, fund_id: str, act_id: str
+    ) -> Dict[str, Any]:
+        from decimal import Decimal
+
+        now = _now_iso()
+        conn = self._get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            act = conn.execute(
+                "SELECT * FROM piggy_emergency_fund_activities WHERE id = ? AND fund_id = ? AND user_id = ?",
+                (act_id, fund_id, user_id),
+            ).fetchone()
+            if not act:
+                conn.rollback()
+                raise LookupError("Activity not found")
+            if act["is_reversed"]:
+                conn.rollback()
+                raise ValueError("Activity has already been reversed.")
+            f_row = conn.execute(
+                "SELECT protected_balance FROM piggy_emergency_funds WHERE id = ? AND user_id = ?",
+                (fund_id, user_id),
+            ).fetchone()
+            cur_bal = Decimal(f_row["protected_balance"])
+            amt_d = Decimal(act["amount"])
+            if act["activity_type"] == "CONTRIBUTION":
+                if amt_d > cur_bal:
+                    conn.rollback()
+                    raise ValueError("Cannot reverse contribution: insufficient balance.")
+                new_bal = cur_bal - amt_d
+            else:
+                new_bal = cur_bal + amt_d
+
+            conn.execute(
+                "UPDATE piggy_emergency_funds SET protected_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+                (f"{new_bal.quantize(Decimal('0.01')):.2f}", now, fund_id, user_id),
+            )
+            conn.execute(
+                "UPDATE piggy_emergency_fund_activities SET is_reversed = 1, reversed_at = ? WHERE id = ?",
+                (now, act_id),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_emergency_fund_activities WHERE id = ?",
+                (act_id,),
+            ).fetchone()
+            return dict(row)
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()

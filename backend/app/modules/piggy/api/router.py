@@ -14,6 +14,10 @@ from ..schemas.models import (
     AffordabilityAssessmentResponse,
     AffordabilityCompareRequest,
     AffordabilityCompareResponse,
+    EmergencyFundContributionRequest,
+    EmergencyFundResponse,
+    EmergencyFundSetupRequest,
+    EmergencyFundWithdrawalRequest,
     ChallengeCatalogItem,
     ChallengeCreate,
     ChallengeResponse,
@@ -87,6 +91,7 @@ from ..services.intelligence_service import PiggyIntelligenceService
 from ..services.challenges_service import PiggyChallengesService
 from ..services.health_score_service import PiggyHealthScoreService
 from ..services.affordability_service import PiggyAffordabilityService
+from ..services.emergency_fund_service import PiggyEmergencyFundService
 from ..services.simulator_service import PiggySimulatorService
 from ..services.streaks_service import PiggyStreaksService
 from ..services.wishlist_service import PiggyWishlistService
@@ -2222,6 +2227,82 @@ def compare_purchase_affordability(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Feature 15: Emergency Fund Tracker
+# ---------------------------------------------------------------------------
+
+
+def get_emergency_fund_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyEmergencyFundService:
+    return PiggyEmergencyFundService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/emergency-fund", response_model=EmergencyFundResponse)
+def get_emergency_fund(
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    return ef.get_fund(get_user_id(user))
+
+
+@router.post("/emergency-fund", response_model=EmergencyFundResponse)
+def setup_emergency_fund(
+    payload: EmergencyFundSetupRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.setup_fund(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/contributions", response_model=EmergencyFundResponse)
+def contribute_emergency_fund(
+    payload: EmergencyFundContributionRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.contribute(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/withdrawals", response_model=EmergencyFundResponse)
+def withdraw_emergency_fund(
+    payload: EmergencyFundWithdrawalRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.withdraw(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/activities/{activity_id}/reverse", response_model=EmergencyFundResponse)
+def reverse_emergency_fund_activity(
+    activity_id: str,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.reverse_activity(get_user_id(user), activity_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 @router.patch("/streaks/{streak_id}", response_model=StreakResponse)
 def update_streak(
     streak_id: str,
@@ -2406,6 +2487,82 @@ def compare_purchase_affordability(
             payload.scenario_b,
             reference_date=reference_date,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Feature 15: Emergency Fund Tracker
+# ---------------------------------------------------------------------------
+
+
+def get_emergency_fund_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyEmergencyFundService:
+    return PiggyEmergencyFundService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/emergency-fund", response_model=EmergencyFundResponse)
+def get_emergency_fund(
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    return ef.get_fund(get_user_id(user))
+
+
+@router.post("/emergency-fund", response_model=EmergencyFundResponse)
+def setup_emergency_fund(
+    payload: EmergencyFundSetupRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.setup_fund(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/contributions", response_model=EmergencyFundResponse)
+def contribute_emergency_fund(
+    payload: EmergencyFundContributionRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.contribute(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/withdrawals", response_model=EmergencyFundResponse)
+def withdraw_emergency_fund(
+    payload: EmergencyFundWithdrawalRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.withdraw(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/activities/{activity_id}/reverse", response_model=EmergencyFundResponse)
+def reverse_emergency_fund_activity(
+    activity_id: str,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.reverse_activity(get_user_id(user), activity_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
@@ -2597,6 +2754,82 @@ def compare_purchase_affordability(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Feature 15: Emergency Fund Tracker
+# ---------------------------------------------------------------------------
+
+
+def get_emergency_fund_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyEmergencyFundService:
+    return PiggyEmergencyFundService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/emergency-fund", response_model=EmergencyFundResponse)
+def get_emergency_fund(
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    return ef.get_fund(get_user_id(user))
+
+
+@router.post("/emergency-fund", response_model=EmergencyFundResponse)
+def setup_emergency_fund(
+    payload: EmergencyFundSetupRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.setup_fund(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/contributions", response_model=EmergencyFundResponse)
+def contribute_emergency_fund(
+    payload: EmergencyFundContributionRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.contribute(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/withdrawals", response_model=EmergencyFundResponse)
+def withdraw_emergency_fund(
+    payload: EmergencyFundWithdrawalRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.withdraw(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/activities/{activity_id}/reverse", response_model=EmergencyFundResponse)
+def reverse_emergency_fund_activity(
+    activity_id: str,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.reverse_activity(get_user_id(user), activity_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 @router.post("/streaks/{streak_id}/resume", response_model=StreakResponse)
 def resume_streak(
     streak_id: str,
@@ -2784,6 +3017,82 @@ def compare_purchase_affordability(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Feature 15: Emergency Fund Tracker
+# ---------------------------------------------------------------------------
+
+
+def get_emergency_fund_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyEmergencyFundService:
+    return PiggyEmergencyFundService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/emergency-fund", response_model=EmergencyFundResponse)
+def get_emergency_fund(
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    return ef.get_fund(get_user_id(user))
+
+
+@router.post("/emergency-fund", response_model=EmergencyFundResponse)
+def setup_emergency_fund(
+    payload: EmergencyFundSetupRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.setup_fund(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/contributions", response_model=EmergencyFundResponse)
+def contribute_emergency_fund(
+    payload: EmergencyFundContributionRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.contribute(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/withdrawals", response_model=EmergencyFundResponse)
+def withdraw_emergency_fund(
+    payload: EmergencyFundWithdrawalRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.withdraw(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/activities/{activity_id}/reverse", response_model=EmergencyFundResponse)
+def reverse_emergency_fund_activity(
+    activity_id: str,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.reverse_activity(get_user_id(user), activity_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 @router.post("/streaks/{streak_id}/end", response_model=StreakResponse)
 def end_streak(
     streak_id: str,
@@ -2967,6 +3276,82 @@ def compare_purchase_affordability(
             payload.scenario_b,
             reference_date=reference_date,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Feature 15: Emergency Fund Tracker
+# ---------------------------------------------------------------------------
+
+
+def get_emergency_fund_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyEmergencyFundService:
+    return PiggyEmergencyFundService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/emergency-fund", response_model=EmergencyFundResponse)
+def get_emergency_fund(
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    return ef.get_fund(get_user_id(user))
+
+
+@router.post("/emergency-fund", response_model=EmergencyFundResponse)
+def setup_emergency_fund(
+    payload: EmergencyFundSetupRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.setup_fund(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/contributions", response_model=EmergencyFundResponse)
+def contribute_emergency_fund(
+    payload: EmergencyFundContributionRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.contribute(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/withdrawals", response_model=EmergencyFundResponse)
+def withdraw_emergency_fund(
+    payload: EmergencyFundWithdrawalRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.withdraw(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/activities/{activity_id}/reverse", response_model=EmergencyFundResponse)
+def reverse_emergency_fund_activity(
+    activity_id: str,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.reverse_activity(get_user_id(user), activity_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
@@ -3209,6 +3594,82 @@ def compare_purchase_affordability(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Feature 15: Emergency Fund Tracker
+# ---------------------------------------------------------------------------
+
+
+def get_emergency_fund_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyEmergencyFundService:
+    return PiggyEmergencyFundService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/emergency-fund", response_model=EmergencyFundResponse)
+def get_emergency_fund(
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    return ef.get_fund(get_user_id(user))
+
+
+@router.post("/emergency-fund", response_model=EmergencyFundResponse)
+def setup_emergency_fund(
+    payload: EmergencyFundSetupRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.setup_fund(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/contributions", response_model=EmergencyFundResponse)
+def contribute_emergency_fund(
+    payload: EmergencyFundContributionRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.contribute(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/withdrawals", response_model=EmergencyFundResponse)
+def withdraw_emergency_fund(
+    payload: EmergencyFundWithdrawalRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.withdraw(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/activities/{activity_id}/reverse", response_model=EmergencyFundResponse)
+def reverse_emergency_fund_activity(
+    activity_id: str,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.reverse_activity(get_user_id(user), activity_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 @router.patch("/streaks/{streak_id}", response_model=StreakResponse)
 def update_streak(
     streak_id: str,
@@ -3393,6 +3854,82 @@ def compare_purchase_affordability(
             payload.scenario_b,
             reference_date=reference_date,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Feature 15: Emergency Fund Tracker
+# ---------------------------------------------------------------------------
+
+
+def get_emergency_fund_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyEmergencyFundService:
+    return PiggyEmergencyFundService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/emergency-fund", response_model=EmergencyFundResponse)
+def get_emergency_fund(
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    return ef.get_fund(get_user_id(user))
+
+
+@router.post("/emergency-fund", response_model=EmergencyFundResponse)
+def setup_emergency_fund(
+    payload: EmergencyFundSetupRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.setup_fund(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/contributions", response_model=EmergencyFundResponse)
+def contribute_emergency_fund(
+    payload: EmergencyFundContributionRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.contribute(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/withdrawals", response_model=EmergencyFundResponse)
+def withdraw_emergency_fund(
+    payload: EmergencyFundWithdrawalRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.withdraw(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/activities/{activity_id}/reverse", response_model=EmergencyFundResponse)
+def reverse_emergency_fund_activity(
+    activity_id: str,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.reverse_activity(get_user_id(user), activity_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
@@ -3584,6 +4121,82 @@ def compare_purchase_affordability(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Feature 15: Emergency Fund Tracker
+# ---------------------------------------------------------------------------
+
+
+def get_emergency_fund_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyEmergencyFundService:
+    return PiggyEmergencyFundService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/emergency-fund", response_model=EmergencyFundResponse)
+def get_emergency_fund(
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    return ef.get_fund(get_user_id(user))
+
+
+@router.post("/emergency-fund", response_model=EmergencyFundResponse)
+def setup_emergency_fund(
+    payload: EmergencyFundSetupRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.setup_fund(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/contributions", response_model=EmergencyFundResponse)
+def contribute_emergency_fund(
+    payload: EmergencyFundContributionRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.contribute(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/withdrawals", response_model=EmergencyFundResponse)
+def withdraw_emergency_fund(
+    payload: EmergencyFundWithdrawalRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.withdraw(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/activities/{activity_id}/reverse", response_model=EmergencyFundResponse)
+def reverse_emergency_fund_activity(
+    activity_id: str,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.reverse_activity(get_user_id(user), activity_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 @router.post("/streaks/{streak_id}/resume", response_model=StreakResponse)
 def resume_streak(
     streak_id: str,
@@ -3771,6 +4384,82 @@ def compare_purchase_affordability(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Feature 15: Emergency Fund Tracker
+# ---------------------------------------------------------------------------
+
+
+def get_emergency_fund_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyEmergencyFundService:
+    return PiggyEmergencyFundService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/emergency-fund", response_model=EmergencyFundResponse)
+def get_emergency_fund(
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    return ef.get_fund(get_user_id(user))
+
+
+@router.post("/emergency-fund", response_model=EmergencyFundResponse)
+def setup_emergency_fund(
+    payload: EmergencyFundSetupRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.setup_fund(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/contributions", response_model=EmergencyFundResponse)
+def contribute_emergency_fund(
+    payload: EmergencyFundContributionRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.contribute(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/withdrawals", response_model=EmergencyFundResponse)
+def withdraw_emergency_fund(
+    payload: EmergencyFundWithdrawalRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.withdraw(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/activities/{activity_id}/reverse", response_model=EmergencyFundResponse)
+def reverse_emergency_fund_activity(
+    activity_id: str,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.reverse_activity(get_user_id(user), activity_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 @router.post("/streaks/{streak_id}/end", response_model=StreakResponse)
 def end_streak(
     streak_id: str,
@@ -3954,6 +4643,82 @@ def compare_purchase_affordability(
             payload.scenario_b,
             reference_date=reference_date,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Feature 15: Emergency Fund Tracker
+# ---------------------------------------------------------------------------
+
+
+def get_emergency_fund_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyEmergencyFundService:
+    return PiggyEmergencyFundService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/emergency-fund", response_model=EmergencyFundResponse)
+def get_emergency_fund(
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    return ef.get_fund(get_user_id(user))
+
+
+@router.post("/emergency-fund", response_model=EmergencyFundResponse)
+def setup_emergency_fund(
+    payload: EmergencyFundSetupRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.setup_fund(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/contributions", response_model=EmergencyFundResponse)
+def contribute_emergency_fund(
+    payload: EmergencyFundContributionRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.contribute(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/withdrawals", response_model=EmergencyFundResponse)
+def withdraw_emergency_fund(
+    payload: EmergencyFundWithdrawalRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.withdraw(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/activities/{activity_id}/reverse", response_model=EmergencyFundResponse)
+def reverse_emergency_fund_activity(
+    activity_id: str,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.reverse_activity(get_user_id(user), activity_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
@@ -4195,6 +4960,82 @@ def compare_purchase_affordability(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Feature 15: Emergency Fund Tracker
+# ---------------------------------------------------------------------------
+
+
+def get_emergency_fund_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyEmergencyFundService:
+    return PiggyEmergencyFundService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/emergency-fund", response_model=EmergencyFundResponse)
+def get_emergency_fund(
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    return ef.get_fund(get_user_id(user))
+
+
+@router.post("/emergency-fund", response_model=EmergencyFundResponse)
+def setup_emergency_fund(
+    payload: EmergencyFundSetupRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.setup_fund(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/contributions", response_model=EmergencyFundResponse)
+def contribute_emergency_fund(
+    payload: EmergencyFundContributionRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.contribute(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/withdrawals", response_model=EmergencyFundResponse)
+def withdraw_emergency_fund(
+    payload: EmergencyFundWithdrawalRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.withdraw(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/activities/{activity_id}/reverse", response_model=EmergencyFundResponse)
+def reverse_emergency_fund_activity(
+    activity_id: str,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.reverse_activity(get_user_id(user), activity_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 @router.patch("/streaks/{streak_id}", response_model=StreakResponse)
 def update_streak(
     streak_id: str,
@@ -4379,6 +5220,82 @@ def compare_purchase_affordability(
             payload.scenario_b,
             reference_date=reference_date,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Feature 15: Emergency Fund Tracker
+# ---------------------------------------------------------------------------
+
+
+def get_emergency_fund_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyEmergencyFundService:
+    return PiggyEmergencyFundService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/emergency-fund", response_model=EmergencyFundResponse)
+def get_emergency_fund(
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    return ef.get_fund(get_user_id(user))
+
+
+@router.post("/emergency-fund", response_model=EmergencyFundResponse)
+def setup_emergency_fund(
+    payload: EmergencyFundSetupRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.setup_fund(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/contributions", response_model=EmergencyFundResponse)
+def contribute_emergency_fund(
+    payload: EmergencyFundContributionRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.contribute(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/withdrawals", response_model=EmergencyFundResponse)
+def withdraw_emergency_fund(
+    payload: EmergencyFundWithdrawalRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.withdraw(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/activities/{activity_id}/reverse", response_model=EmergencyFundResponse)
+def reverse_emergency_fund_activity(
+    activity_id: str,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.reverse_activity(get_user_id(user), activity_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
@@ -4570,6 +5487,82 @@ def compare_purchase_affordability(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Feature 15: Emergency Fund Tracker
+# ---------------------------------------------------------------------------
+
+
+def get_emergency_fund_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyEmergencyFundService:
+    return PiggyEmergencyFundService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/emergency-fund", response_model=EmergencyFundResponse)
+def get_emergency_fund(
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    return ef.get_fund(get_user_id(user))
+
+
+@router.post("/emergency-fund", response_model=EmergencyFundResponse)
+def setup_emergency_fund(
+    payload: EmergencyFundSetupRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.setup_fund(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/contributions", response_model=EmergencyFundResponse)
+def contribute_emergency_fund(
+    payload: EmergencyFundContributionRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.contribute(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/withdrawals", response_model=EmergencyFundResponse)
+def withdraw_emergency_fund(
+    payload: EmergencyFundWithdrawalRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.withdraw(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/activities/{activity_id}/reverse", response_model=EmergencyFundResponse)
+def reverse_emergency_fund_activity(
+    activity_id: str,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.reverse_activity(get_user_id(user), activity_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 @router.post("/streaks/{streak_id}/resume", response_model=StreakResponse)
 def resume_streak(
     streak_id: str,
@@ -4757,6 +5750,82 @@ def compare_purchase_affordability(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Feature 15: Emergency Fund Tracker
+# ---------------------------------------------------------------------------
+
+
+def get_emergency_fund_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyEmergencyFundService:
+    return PiggyEmergencyFundService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/emergency-fund", response_model=EmergencyFundResponse)
+def get_emergency_fund(
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    return ef.get_fund(get_user_id(user))
+
+
+@router.post("/emergency-fund", response_model=EmergencyFundResponse)
+def setup_emergency_fund(
+    payload: EmergencyFundSetupRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.setup_fund(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/contributions", response_model=EmergencyFundResponse)
+def contribute_emergency_fund(
+    payload: EmergencyFundContributionRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.contribute(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/withdrawals", response_model=EmergencyFundResponse)
+def withdraw_emergency_fund(
+    payload: EmergencyFundWithdrawalRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.withdraw(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/activities/{activity_id}/reverse", response_model=EmergencyFundResponse)
+def reverse_emergency_fund_activity(
+    activity_id: str,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.reverse_activity(get_user_id(user), activity_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 @router.post("/streaks/{streak_id}/end", response_model=StreakResponse)
 def end_streak(
     streak_id: str,
@@ -4940,6 +6009,82 @@ def compare_purchase_affordability(
             payload.scenario_b,
             reference_date=reference_date,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Feature 15: Emergency Fund Tracker
+# ---------------------------------------------------------------------------
+
+
+def get_emergency_fund_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyEmergencyFundService:
+    return PiggyEmergencyFundService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/emergency-fund", response_model=EmergencyFundResponse)
+def get_emergency_fund(
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    return ef.get_fund(get_user_id(user))
+
+
+@router.post("/emergency-fund", response_model=EmergencyFundResponse)
+def setup_emergency_fund(
+    payload: EmergencyFundSetupRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.setup_fund(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/contributions", response_model=EmergencyFundResponse)
+def contribute_emergency_fund(
+    payload: EmergencyFundContributionRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.contribute(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/withdrawals", response_model=EmergencyFundResponse)
+def withdraw_emergency_fund(
+    payload: EmergencyFundWithdrawalRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.withdraw(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/activities/{activity_id}/reverse", response_model=EmergencyFundResponse)
+def reverse_emergency_fund_activity(
+    activity_id: str,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.reverse_activity(get_user_id(user), activity_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
@@ -5181,6 +6326,82 @@ def compare_purchase_affordability(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Feature 15: Emergency Fund Tracker
+# ---------------------------------------------------------------------------
+
+
+def get_emergency_fund_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyEmergencyFundService:
+    return PiggyEmergencyFundService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/emergency-fund", response_model=EmergencyFundResponse)
+def get_emergency_fund(
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    return ef.get_fund(get_user_id(user))
+
+
+@router.post("/emergency-fund", response_model=EmergencyFundResponse)
+def setup_emergency_fund(
+    payload: EmergencyFundSetupRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.setup_fund(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/contributions", response_model=EmergencyFundResponse)
+def contribute_emergency_fund(
+    payload: EmergencyFundContributionRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.contribute(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/withdrawals", response_model=EmergencyFundResponse)
+def withdraw_emergency_fund(
+    payload: EmergencyFundWithdrawalRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.withdraw(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/activities/{activity_id}/reverse", response_model=EmergencyFundResponse)
+def reverse_emergency_fund_activity(
+    activity_id: str,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.reverse_activity(get_user_id(user), activity_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 @router.patch("/streaks/{streak_id}", response_model=StreakResponse)
 def update_streak(
     streak_id: str,
@@ -5365,6 +6586,82 @@ def compare_purchase_affordability(
             payload.scenario_b,
             reference_date=reference_date,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Feature 15: Emergency Fund Tracker
+# ---------------------------------------------------------------------------
+
+
+def get_emergency_fund_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyEmergencyFundService:
+    return PiggyEmergencyFundService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/emergency-fund", response_model=EmergencyFundResponse)
+def get_emergency_fund(
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    return ef.get_fund(get_user_id(user))
+
+
+@router.post("/emergency-fund", response_model=EmergencyFundResponse)
+def setup_emergency_fund(
+    payload: EmergencyFundSetupRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.setup_fund(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/contributions", response_model=EmergencyFundResponse)
+def contribute_emergency_fund(
+    payload: EmergencyFundContributionRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.contribute(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/withdrawals", response_model=EmergencyFundResponse)
+def withdraw_emergency_fund(
+    payload: EmergencyFundWithdrawalRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.withdraw(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/activities/{activity_id}/reverse", response_model=EmergencyFundResponse)
+def reverse_emergency_fund_activity(
+    activity_id: str,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.reverse_activity(get_user_id(user), activity_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
@@ -5556,6 +6853,82 @@ def compare_purchase_affordability(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Feature 15: Emergency Fund Tracker
+# ---------------------------------------------------------------------------
+
+
+def get_emergency_fund_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyEmergencyFundService:
+    return PiggyEmergencyFundService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/emergency-fund", response_model=EmergencyFundResponse)
+def get_emergency_fund(
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    return ef.get_fund(get_user_id(user))
+
+
+@router.post("/emergency-fund", response_model=EmergencyFundResponse)
+def setup_emergency_fund(
+    payload: EmergencyFundSetupRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.setup_fund(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/contributions", response_model=EmergencyFundResponse)
+def contribute_emergency_fund(
+    payload: EmergencyFundContributionRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.contribute(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/withdrawals", response_model=EmergencyFundResponse)
+def withdraw_emergency_fund(
+    payload: EmergencyFundWithdrawalRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.withdraw(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/activities/{activity_id}/reverse", response_model=EmergencyFundResponse)
+def reverse_emergency_fund_activity(
+    activity_id: str,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.reverse_activity(get_user_id(user), activity_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 @router.post("/streaks/{streak_id}/resume", response_model=StreakResponse)
 def resume_streak(
     streak_id: str,
@@ -5743,6 +7116,82 @@ def compare_purchase_affordability(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Feature 15: Emergency Fund Tracker
+# ---------------------------------------------------------------------------
+
+
+def get_emergency_fund_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyEmergencyFundService:
+    return PiggyEmergencyFundService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/emergency-fund", response_model=EmergencyFundResponse)
+def get_emergency_fund(
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    return ef.get_fund(get_user_id(user))
+
+
+@router.post("/emergency-fund", response_model=EmergencyFundResponse)
+def setup_emergency_fund(
+    payload: EmergencyFundSetupRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.setup_fund(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/contributions", response_model=EmergencyFundResponse)
+def contribute_emergency_fund(
+    payload: EmergencyFundContributionRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.contribute(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/withdrawals", response_model=EmergencyFundResponse)
+def withdraw_emergency_fund(
+    payload: EmergencyFundWithdrawalRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.withdraw(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/activities/{activity_id}/reverse", response_model=EmergencyFundResponse)
+def reverse_emergency_fund_activity(
+    activity_id: str,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.reverse_activity(get_user_id(user), activity_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 @router.post("/streaks/{streak_id}/end", response_model=StreakResponse)
 def end_streak(
     streak_id: str,
@@ -5926,6 +7375,82 @@ def compare_purchase_affordability(
             payload.scenario_b,
             reference_date=reference_date,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Feature 15: Emergency Fund Tracker
+# ---------------------------------------------------------------------------
+
+
+def get_emergency_fund_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyEmergencyFundService:
+    return PiggyEmergencyFundService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/emergency-fund", response_model=EmergencyFundResponse)
+def get_emergency_fund(
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    return ef.get_fund(get_user_id(user))
+
+
+@router.post("/emergency-fund", response_model=EmergencyFundResponse)
+def setup_emergency_fund(
+    payload: EmergencyFundSetupRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.setup_fund(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/contributions", response_model=EmergencyFundResponse)
+def contribute_emergency_fund(
+    payload: EmergencyFundContributionRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.contribute(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/withdrawals", response_model=EmergencyFundResponse)
+def withdraw_emergency_fund(
+    payload: EmergencyFundWithdrawalRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.withdraw(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/activities/{activity_id}/reverse", response_model=EmergencyFundResponse)
+def reverse_emergency_fund_activity(
+    activity_id: str,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.reverse_activity(get_user_id(user), activity_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
@@ -6167,6 +7692,82 @@ def compare_purchase_affordability(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Feature 15: Emergency Fund Tracker
+# ---------------------------------------------------------------------------
+
+
+def get_emergency_fund_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyEmergencyFundService:
+    return PiggyEmergencyFundService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/emergency-fund", response_model=EmergencyFundResponse)
+def get_emergency_fund(
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    return ef.get_fund(get_user_id(user))
+
+
+@router.post("/emergency-fund", response_model=EmergencyFundResponse)
+def setup_emergency_fund(
+    payload: EmergencyFundSetupRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.setup_fund(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/contributions", response_model=EmergencyFundResponse)
+def contribute_emergency_fund(
+    payload: EmergencyFundContributionRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.contribute(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/withdrawals", response_model=EmergencyFundResponse)
+def withdraw_emergency_fund(
+    payload: EmergencyFundWithdrawalRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.withdraw(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/activities/{activity_id}/reverse", response_model=EmergencyFundResponse)
+def reverse_emergency_fund_activity(
+    activity_id: str,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.reverse_activity(get_user_id(user), activity_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 @router.patch("/streaks/{streak_id}", response_model=StreakResponse)
 def update_streak(
     streak_id: str,
@@ -6351,6 +7952,82 @@ def compare_purchase_affordability(
             payload.scenario_b,
             reference_date=reference_date,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Feature 15: Emergency Fund Tracker
+# ---------------------------------------------------------------------------
+
+
+def get_emergency_fund_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyEmergencyFundService:
+    return PiggyEmergencyFundService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/emergency-fund", response_model=EmergencyFundResponse)
+def get_emergency_fund(
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    return ef.get_fund(get_user_id(user))
+
+
+@router.post("/emergency-fund", response_model=EmergencyFundResponse)
+def setup_emergency_fund(
+    payload: EmergencyFundSetupRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.setup_fund(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/contributions", response_model=EmergencyFundResponse)
+def contribute_emergency_fund(
+    payload: EmergencyFundContributionRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.contribute(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/withdrawals", response_model=EmergencyFundResponse)
+def withdraw_emergency_fund(
+    payload: EmergencyFundWithdrawalRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.withdraw(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/activities/{activity_id}/reverse", response_model=EmergencyFundResponse)
+def reverse_emergency_fund_activity(
+    activity_id: str,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.reverse_activity(get_user_id(user), activity_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
@@ -6542,6 +8219,82 @@ def compare_purchase_affordability(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Feature 15: Emergency Fund Tracker
+# ---------------------------------------------------------------------------
+
+
+def get_emergency_fund_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyEmergencyFundService:
+    return PiggyEmergencyFundService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/emergency-fund", response_model=EmergencyFundResponse)
+def get_emergency_fund(
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    return ef.get_fund(get_user_id(user))
+
+
+@router.post("/emergency-fund", response_model=EmergencyFundResponse)
+def setup_emergency_fund(
+    payload: EmergencyFundSetupRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.setup_fund(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/contributions", response_model=EmergencyFundResponse)
+def contribute_emergency_fund(
+    payload: EmergencyFundContributionRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.contribute(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/withdrawals", response_model=EmergencyFundResponse)
+def withdraw_emergency_fund(
+    payload: EmergencyFundWithdrawalRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.withdraw(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/activities/{activity_id}/reverse", response_model=EmergencyFundResponse)
+def reverse_emergency_fund_activity(
+    activity_id: str,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.reverse_activity(get_user_id(user), activity_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 @router.post("/streaks/{streak_id}/resume", response_model=StreakResponse)
 def resume_streak(
     streak_id: str,
@@ -6729,6 +8482,82 @@ def compare_purchase_affordability(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Feature 15: Emergency Fund Tracker
+# ---------------------------------------------------------------------------
+
+
+def get_emergency_fund_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyEmergencyFundService:
+    return PiggyEmergencyFundService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/emergency-fund", response_model=EmergencyFundResponse)
+def get_emergency_fund(
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    return ef.get_fund(get_user_id(user))
+
+
+@router.post("/emergency-fund", response_model=EmergencyFundResponse)
+def setup_emergency_fund(
+    payload: EmergencyFundSetupRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.setup_fund(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/contributions", response_model=EmergencyFundResponse)
+def contribute_emergency_fund(
+    payload: EmergencyFundContributionRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.contribute(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/withdrawals", response_model=EmergencyFundResponse)
+def withdraw_emergency_fund(
+    payload: EmergencyFundWithdrawalRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.withdraw(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/activities/{activity_id}/reverse", response_model=EmergencyFundResponse)
+def reverse_emergency_fund_activity(
+    activity_id: str,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.reverse_activity(get_user_id(user), activity_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 @router.post("/streaks/{streak_id}/end", response_model=StreakResponse)
 def end_streak(
     streak_id: str,
@@ -6912,5 +8741,81 @@ def compare_purchase_affordability(
             payload.scenario_b,
             reference_date=reference_date,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Feature 15: Emergency Fund Tracker
+# ---------------------------------------------------------------------------
+
+
+def get_emergency_fund_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyEmergencyFundService:
+    return PiggyEmergencyFundService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/emergency-fund", response_model=EmergencyFundResponse)
+def get_emergency_fund(
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    return ef.get_fund(get_user_id(user))
+
+
+@router.post("/emergency-fund", response_model=EmergencyFundResponse)
+def setup_emergency_fund(
+    payload: EmergencyFundSetupRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.setup_fund(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/contributions", response_model=EmergencyFundResponse)
+def contribute_emergency_fund(
+    payload: EmergencyFundContributionRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.contribute(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/withdrawals", response_model=EmergencyFundResponse)
+def withdraw_emergency_fund(
+    payload: EmergencyFundWithdrawalRequest,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.withdraw(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/emergency-fund/activities/{activity_id}/reverse", response_model=EmergencyFundResponse)
+def reverse_emergency_fund_activity(
+    activity_id: str,
+    user: Any = Depends(get_current_user),
+    ef: PiggyEmergencyFundService = Depends(get_emergency_fund_service),
+) -> EmergencyFundResponse:
+    try:
+        return ef.reverse_activity(get_user_id(user), activity_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
