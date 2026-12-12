@@ -1278,3 +1278,217 @@ class AIExplanationModel {
     );
   }
 }
+
+class WishlistItemModel {
+  final String id;
+  final String name;
+  final String? description;
+  final String? productUrl;
+  final String estimatedPrice;
+  final String category;
+  final String priority;
+  final String? desiredPurchaseDate;
+  final String? notes;
+  final String status;
+  final String? actualPrice;
+  final String? linkedTransactionId;
+
+  const WishlistItemModel({
+    required this.id,
+    required this.name,
+    this.description,
+    this.productUrl,
+    required this.estimatedPrice,
+    required this.category,
+    required this.priority,
+    this.desiredPurchaseDate,
+    this.notes,
+    required this.status,
+    this.actualPrice,
+    this.linkedTransactionId,
+  });
+
+  factory WishlistItemModel.fromJson(Map<String, dynamic> json) {
+    return WishlistItemModel(
+      id: json['id'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      description: json['description'] as String?,
+      productUrl: json['product_url'] as String?,
+      estimatedPrice: json['estimated_price'] as String? ?? '0.00',
+      category: json['category'] as String? ?? 'Shopping',
+      priority: json['priority'] as String? ?? 'MEDIUM',
+      desiredPurchaseDate: json['desired_purchase_date'] as String?,
+      notes: json['notes'] as String?,
+      status: json['status'] as String? ?? 'WISHLIST',
+      actualPrice: json['actual_price'] as String?,
+      linkedTransactionId: json['linked_transaction_id'] as String?,
+    );
+  }
+}
+
+class PurchasePlanModel {
+  final String id;
+  final String wishlistItemId;
+  final String? itemName;
+  final String targetAmount;
+  final String? plannedDate;
+  final String priority;
+  final String? linkedJarId;
+  final String jarSavedAmount;
+  final String remainingAmount;
+  final String progressPct;
+  final String status;
+
+  const PurchasePlanModel({
+    required this.id,
+    required this.wishlistItemId,
+    this.itemName,
+    required this.targetAmount,
+    this.plannedDate,
+    required this.priority,
+    this.linkedJarId,
+    required this.jarSavedAmount,
+    required this.remainingAmount,
+    required this.progressPct,
+    required this.status,
+  });
+
+  factory PurchasePlanModel.fromJson(Map<String, dynamic> json) {
+    return PurchasePlanModel(
+      id: json['id'] as String? ?? '',
+      wishlistItemId: json['wishlist_item_id'] as String? ?? '',
+      itemName: json['item_name'] as String?,
+      targetAmount: json['target_amount'] as String? ?? '0.00',
+      plannedDate: json['planned_date'] as String?,
+      priority: json['priority'] as String? ?? 'MEDIUM',
+      linkedJarId: json['linked_jar_id'] as String?,
+      jarSavedAmount: json['jar_saved_amount'] as String? ?? '0.00',
+      remainingAmount: json['remaining_amount'] as String? ?? '0.00',
+      progressPct: json['progress_pct'] as String? ?? '0.00',
+      status: json['status'] as String? ?? 'ACTIVE',
+    );
+  }
+}
+
+class AffordabilityAssessmentModel {
+  final String wishlistItemId;
+  final String estimatedPrice;
+  final String availableBalance;
+  final String linkedJarBalance;
+  final String upcomingBillsTotal;
+  final String pendingRecurringTotal;
+  final String remainingProjectedBalance;
+  final String outcome;
+  final String explanation;
+  final String limitations;
+
+  const AffordabilityAssessmentModel({
+    required this.wishlistItemId,
+    required this.estimatedPrice,
+    required this.availableBalance,
+    required this.linkedJarBalance,
+    required this.upcomingBillsTotal,
+    required this.pendingRecurringTotal,
+    required this.remainingProjectedBalance,
+    required this.outcome,
+    required this.explanation,
+    required this.limitations,
+  });
+
+  factory AffordabilityAssessmentModel.fromJson(Map<String, dynamic> json) {
+    return AffordabilityAssessmentModel(
+      wishlistItemId: json['wishlist_item_id'] as String? ?? '',
+      estimatedPrice: json['estimated_price'] as String? ?? '0.00',
+      availableBalance: json['available_balance'] as String? ?? '0.00',
+      linkedJarBalance: json['linked_jar_balance'] as String? ?? '0.00',
+      upcomingBillsTotal: json['upcoming_bills_total'] as String? ?? '0.00',
+      pendingRecurringTotal:
+          json['pending_recurring_total'] as String? ?? '0.00',
+      remainingProjectedBalance:
+          json['remaining_projected_balance'] as String? ?? '0.00',
+      outcome: json['outcome'] as String? ?? 'INSUFFICIENT_DATA',
+      explanation: json['explanation'] as String? ?? '',
+      limitations: json['limitations'] as String? ?? '',
+    );
+  }
+}
+
+class ChallengeCatalogItemModel {
+  final String templateKey;
+  final String title;
+  final String description;
+  final String challengeType;
+  final String suggestedTargetAmount;
+  final int suggestedDays;
+  final String? category;
+
+  const ChallengeCatalogItemModel({
+    required this.templateKey,
+    required this.title,
+    required this.description,
+    required this.challengeType,
+    required this.suggestedTargetAmount,
+    required this.suggestedDays,
+    this.category,
+  });
+
+  factory ChallengeCatalogItemModel.fromJson(Map<String, dynamic> json) {
+    return ChallengeCatalogItemModel(
+      templateKey: json['template_key'] as String? ?? '',
+      title: json['title'] as String? ?? '',
+      description: json['description'] as String? ?? '',
+      challengeType: json['challenge_type'] as String? ?? 'SAVINGS_TARGET',
+      suggestedTargetAmount:
+          json['suggested_target_amount'] as String? ?? '0.00',
+      suggestedDays: json['suggested_days'] as int? ?? 30,
+      category: json['category'] as String?,
+    );
+  }
+}
+
+class ChallengeModel {
+  final String id;
+  final String title;
+  final String? description;
+  final String challengeType;
+  final String targetAmount;
+  final String currentValue;
+  final String remainingValue;
+  final String progressPct;
+  final String startDate;
+  final String endDate;
+  final int daysRemaining;
+  final String status;
+
+  const ChallengeModel({
+    required this.id,
+    required this.title,
+    this.description,
+    required this.challengeType,
+    required this.targetAmount,
+    required this.currentValue,
+    required this.remainingValue,
+    required this.progressPct,
+    required this.startDate,
+    required this.endDate,
+    required this.daysRemaining,
+    required this.status,
+  });
+
+  factory ChallengeModel.fromJson(Map<String, dynamic> json) {
+    return ChallengeModel(
+      id: json['id'] as String? ?? '',
+      title: json['title'] as String? ?? '',
+      description: json['description'] as String?,
+      challengeType: json['challenge_type'] as String? ?? 'SAVINGS_TARGET',
+      targetAmount: json['target_amount'] as String? ?? '0.00',
+      currentValue: json['current_value'] as String? ?? '0.00',
+      remainingValue: json['remaining_value'] as String? ?? '0.00',
+      progressPct: json['progress_pct'] as String? ?? '0.00',
+      startDate: json['start_date'] as String? ?? '',
+      endDate: json['end_date'] as String? ?? '',
+      daysRemaining: json['days_remaining'] as int? ?? 0,
+      status: json['status'] as String? ?? 'ACTIVE',
+    );
+  }
+}

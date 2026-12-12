@@ -49,6 +49,16 @@ _MIGRATION_015_PATH = (
     / "migrations"
     / "015_piggy_financial_intelligence.sql"
 )
+_MIGRATION_016_PATH = (
+    Path(__file__).resolve().parent.parent.parent.parent.parent
+    / "migrations"
+    / "016_piggy_wishlist_purchase_planner.sql"
+)
+_MIGRATION_017_PATH = (
+    Path(__file__).resolve().parent.parent.parent.parent.parent
+    / "migrations"
+    / "017_piggy_challenges.sql"
+)
 
 _BUILTIN_EXPENSE_CATEGORIES = [
     ("cat_exp_food", "Food & Dining", "restaurant", "#ED8298"),
@@ -104,6 +114,8 @@ class PiggySQLiteRepository:
         sql_013 = _MIGRATION_013_PATH.read_text(encoding="utf-8")
         sql_014 = _MIGRATION_014_PATH.read_text(encoding="utf-8")
         sql_015 = _MIGRATION_015_PATH.read_text(encoding="utf-8")
+        sql_016 = _MIGRATION_016_PATH.read_text(encoding="utf-8")
+        sql_017 = _MIGRATION_017_PATH.read_text(encoding="utf-8")
         with self._get_connection() as conn:
             conn.executescript(sql)
             conn.executescript(sql_010)
@@ -112,6 +124,8 @@ class PiggySQLiteRepository:
             conn.executescript(sql_013)
             conn.executescript(sql_014)
             conn.executescript(sql_015)
+            conn.executescript(sql_016)
+            conn.executescript(sql_017)
             cols = {
                 row["name"]
                 for row in conn.execute("PRAGMA table_info(piggy_transactions)").fetchall()
@@ -2191,6 +2205,430 @@ class PiggySQLiteRepository:
             ).fetchone()
             return dict(row) if row else None
 
+    # ------------------------------------------------------------------
+    # Feature 09: Wishlist & Purchase Planner
+    # ------------------------------------------------------------------
+
+    def list_wishlist_items(
+        self,
+        user_id: str,
+        search: Optional[str] = None,
+        category: Optional[str] = None,
+        priority: Optional[str] = None,
+        status: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if search:
+            clauses.append("(LOWER(name) LIKE ? OR LOWER(COALESCE(notes, '')) LIKE ?)")
+            q = f"%{search.strip().lower()}%"
+            params.extend([q, q])
+        if category:
+            clauses.append("category = ?")
+            params.append(category)
+        if priority:
+            clauses.append("priority = ?")
+            params.append(priority.upper())
+        if status:
+            clauses.append("status = ?")
+            params.append(status.upper())
+
+        sql = f"""
+            SELECT * FROM piggy_wishlist_items
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE priority
+                    WHEN 'ESSENTIAL' THEN 0
+                    WHEN 'HIGH' THEN 1
+                    WHEN 'MEDIUM' THEN 2
+                    ELSE 3
+                END ASC,
+                created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_wishlist_item(
+        self, user_id: str, item_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_wishlist_item(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        item_id = f"wish_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_wishlist_items (
+                    id, user_id, name, description, product_url, image_url,
+                    estimated_price, currency, decimal_places, category, priority,
+                    desired_purchase_date, notes, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'INR', 2, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    item_id,
+                    user_id,
+                    data["name"],
+                    data.get("description"),
+                    data.get("product_url"),
+                    data.get("image_url"),
+                    data["estimated_price"],
+                    data.get("category", "Shopping"),
+                    data.get("priority", "MEDIUM"),
+                    data.get("desired_purchase_date"),
+                    data.get("notes"),
+                    data.get("status", "WISHLIST"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ?", (item_id,)
+            ).fetchone()
+            return dict(row)
+
+    def update_wishlist_item(
+        self, user_id: str, item_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {
+            "name",
+            "description",
+            "product_url",
+            "image_url",
+            "estimated_price",
+            "category",
+            "priority",
+            "desired_purchase_date",
+            "notes",
+            "status",
+        }
+        fields = {k: v for k, v in updates.items() if k in allowed and v is not None}
+        if not fields:
+            return self.get_wishlist_item(user_id, item_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [item_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_wishlist_items SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def delete_wishlist_item(self, user_id: str, item_id: str) -> bool:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT status, linked_transaction_id FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            if not row:
+                return False
+            if row["status"] == "PURCHASED" or row["linked_transaction_id"]:
+                raise ValueError("Cannot delete a purchased wishlist item with a linked transaction; archive or cancel it instead.")
+            conn.execute(
+                "DELETE FROM piggy_purchase_plans WHERE wishlist_item_id = ? AND user_id = ?",
+                (item_id, user_id),
+            )
+            conn.execute(
+                "DELETE FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            )
+            conn.commit()
+            return True
+
+    def list_purchase_plans(
+        self, user_id: str, status: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = ["p.user_id = ?"]
+        params: List[Any] = [user_id]
+        if status:
+            clauses.append("p.status = ?")
+            params.append(status.upper())
+        sql = f"""
+            SELECT p.*, w.name AS item_name, w.category AS item_category
+            FROM piggy_purchase_plans p
+            LEFT JOIN piggy_wishlist_items w ON p.wishlist_item_id = w.id
+            WHERE {' AND '.join(clauses)}
+            ORDER BY p.created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_purchase_plan(
+        self, user_id: str, plan_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                """
+                SELECT p.*, w.name AS item_name, w.category AS item_category
+                FROM piggy_purchase_plans p
+                LEFT JOIN piggy_wishlist_items w ON p.wishlist_item_id = w.id
+                WHERE p.id = ? AND p.user_id = ?
+                """,
+                (plan_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_purchase_plan(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        plan_id = f"plan_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_purchase_plans (
+                    id, user_id, wishlist_item_id, target_amount, planned_date,
+                    priority, linked_jar_id, notes, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+                """,
+                (
+                    plan_id,
+                    user_id,
+                    data["wishlist_item_id"],
+                    data["target_amount"],
+                    data.get("planned_date"),
+                    data.get("priority", "MEDIUM"),
+                    data.get("linked_jar_id"),
+                    data.get("notes"),
+                    now,
+                    now,
+                ),
+            )
+            conn.execute(
+                "UPDATE piggy_wishlist_items SET status = 'PLANNED', updated_at = ? WHERE id = ? AND user_id = ? AND status = 'WISHLIST'",
+                (now, data["wishlist_item_id"], user_id),
+            )
+            conn.commit()
+        return self.get_purchase_plan(user_id, plan_id)  # type: ignore[return-value]
+
+    def update_purchase_plan(
+        self, user_id: str, plan_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {"target_amount", "planned_date", "priority", "linked_jar_id", "notes", "status"}
+        fields = {k: v for k, v in updates.items() if k in allowed}
+        if not fields:
+            return self.get_purchase_plan(user_id, plan_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [plan_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_purchase_plans SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_purchase_plan(user_id, plan_id)
+
+    def mark_purchase_completed(
+        self,
+        user_id: str,
+        item_id: str,
+        tx_id: str,
+        actual_price: str,
+        plan_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        with self._get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE;")
+            item_row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            if not item_row:
+                conn.rollback()
+                raise LookupError("Wishlist item not found")
+            if item_row["status"] == "PURCHASED" or item_row["linked_transaction_id"]:
+                conn.rollback()
+                raise ValueError("Wishlist item has already been purchased.")
+            conn.execute(
+                """
+                UPDATE piggy_wishlist_items
+                SET status = 'PURCHASED', actual_price = ?, linked_transaction_id = ?,
+                    purchased_at = ?, updated_at = ?
+                WHERE id = ? AND user_id = ?
+                """,
+                (actual_price, tx_id, now, now, item_id, user_id),
+            )
+            if plan_id:
+                conn.execute(
+                    """
+                    UPDATE piggy_purchase_plans
+                    SET status = 'COMPLETED', linked_transaction_id = ?,
+                        completed_at = ?, updated_at = ?
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (tx_id, now, now, plan_id, user_id),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE piggy_purchase_plans
+                    SET status = 'COMPLETED', linked_transaction_id = ?,
+                        completed_at = ?, updated_at = ?
+                    WHERE wishlist_item_id = ? AND user_id = ? AND status IN ('ACTIVE', 'PAUSED')
+                    """,
+                    (tx_id, now, now, item_id, user_id),
+                )
+            conn.commit()
+        return self.get_wishlist_item(user_id, item_id)  # type: ignore[return-value]
+
+    # ------------------------------------------------------------------
+    # Feature 10: Challenges
+    # ------------------------------------------------------------------
+
+    def list_challenges(
+        self, user_id: str, status: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if status:
+            clauses.append("status = ?")
+            params.append(status.upper())
+        sql = f"""
+            SELECT * FROM piggy_challenges
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE status WHEN 'ACTIVE' THEN 0 WHEN 'PAUSED' THEN 1 ELSE 2 END ASC,
+                end_date ASC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_challenge(
+        self, user_id: str, challenge_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_challenges WHERE id = ? AND user_id = ?",
+                (challenge_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_challenge(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        chal_id = f"chal_{uuid.uuid4().hex[:12]}"
+        excl_json = _json.dumps(data.get("excluded_categories") or [])
+        with self._get_connection() as conn:
+            if data.get("template_key"):
+                dup = conn.execute(
+                    "SELECT id FROM piggy_challenges WHERE user_id = ? AND template_key = ? AND status IN ('ACTIVE', 'PAUSED')",
+                    (user_id, data["template_key"]),
+                ).fetchone()
+                if dup:
+                    raise ValueError("An active or paused challenge from this template already exists.")
+            conn.execute(
+                """
+                INSERT INTO piggy_challenges (
+                    id, user_id, template_key, title, description, challenge_type,
+                    target_amount, category, excluded_categories_json, linked_jar_id,
+                    linked_budget_plan_id, start_date, end_date, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+                """,
+                (
+                    chal_id,
+                    user_id,
+                    data.get("template_key"),
+                    data["title"],
+                    data.get("description"),
+                    data["challenge_type"],
+                    data.get("target_amount", "0.00"),
+                    data.get("category"),
+                    excl_json,
+                    data.get("linked_jar_id"),
+                    data.get("linked_budget_plan_id"),
+                    data["start_date"],
+                    data["end_date"],
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_challenge(user_id, chal_id)  # type: ignore[return-value]
+
+    def update_challenge(
+        self, user_id: str, challenge_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {
+            "title",
+            "description",
+            "target_amount",
+            "end_date",
+            "status",
+            "completed_at",
+            "paused_at",
+            "abandoned_at",
+        }
+        fields = {k: v for k, v in updates.items() if k in allowed}
+        if not fields:
+            return self.get_challenge(user_id, challenge_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [challenge_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_challenges SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_challenge(user_id, challenge_id)
+
+    def upsert_challenge_milestone(
+        self, user_id: str, challenge_id: str, milestone_pct: int
+    ) -> None:
+        now = _now_iso()
+        ms_id = f"cms_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO piggy_challenge_milestones (
+                    id, challenge_id, user_id, milestone_pct, achieved_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (ms_id, challenge_id, user_id, milestone_pct, now),
+            )
+            conn.commit()
+
+    def list_challenge_milestones(
+        self, user_id: str, challenge_id: str
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_challenge_milestones
+                WHERE challenge_id = ? AND user_id = ?
+                ORDER BY milestone_pct ASC
+                """,
+                (challenge_id, user_id),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
     def upsert_intelligence_insights(
         self, user_id: str, insights: List[Dict[str, Any]]
     ) -> List[Dict[str, Any]]:
@@ -2283,6 +2721,430 @@ class PiggySQLiteRepository:
             ).fetchone()
             return dict(row) if row else None
 
+    # ------------------------------------------------------------------
+    # Feature 09: Wishlist & Purchase Planner
+    # ------------------------------------------------------------------
+
+    def list_wishlist_items(
+        self,
+        user_id: str,
+        search: Optional[str] = None,
+        category: Optional[str] = None,
+        priority: Optional[str] = None,
+        status: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if search:
+            clauses.append("(LOWER(name) LIKE ? OR LOWER(COALESCE(notes, '')) LIKE ?)")
+            q = f"%{search.strip().lower()}%"
+            params.extend([q, q])
+        if category:
+            clauses.append("category = ?")
+            params.append(category)
+        if priority:
+            clauses.append("priority = ?")
+            params.append(priority.upper())
+        if status:
+            clauses.append("status = ?")
+            params.append(status.upper())
+
+        sql = f"""
+            SELECT * FROM piggy_wishlist_items
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE priority
+                    WHEN 'ESSENTIAL' THEN 0
+                    WHEN 'HIGH' THEN 1
+                    WHEN 'MEDIUM' THEN 2
+                    ELSE 3
+                END ASC,
+                created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_wishlist_item(
+        self, user_id: str, item_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_wishlist_item(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        item_id = f"wish_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_wishlist_items (
+                    id, user_id, name, description, product_url, image_url,
+                    estimated_price, currency, decimal_places, category, priority,
+                    desired_purchase_date, notes, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'INR', 2, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    item_id,
+                    user_id,
+                    data["name"],
+                    data.get("description"),
+                    data.get("product_url"),
+                    data.get("image_url"),
+                    data["estimated_price"],
+                    data.get("category", "Shopping"),
+                    data.get("priority", "MEDIUM"),
+                    data.get("desired_purchase_date"),
+                    data.get("notes"),
+                    data.get("status", "WISHLIST"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ?", (item_id,)
+            ).fetchone()
+            return dict(row)
+
+    def update_wishlist_item(
+        self, user_id: str, item_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {
+            "name",
+            "description",
+            "product_url",
+            "image_url",
+            "estimated_price",
+            "category",
+            "priority",
+            "desired_purchase_date",
+            "notes",
+            "status",
+        }
+        fields = {k: v for k, v in updates.items() if k in allowed and v is not None}
+        if not fields:
+            return self.get_wishlist_item(user_id, item_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [item_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_wishlist_items SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def delete_wishlist_item(self, user_id: str, item_id: str) -> bool:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT status, linked_transaction_id FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            if not row:
+                return False
+            if row["status"] == "PURCHASED" or row["linked_transaction_id"]:
+                raise ValueError("Cannot delete a purchased wishlist item with a linked transaction; archive or cancel it instead.")
+            conn.execute(
+                "DELETE FROM piggy_purchase_plans WHERE wishlist_item_id = ? AND user_id = ?",
+                (item_id, user_id),
+            )
+            conn.execute(
+                "DELETE FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            )
+            conn.commit()
+            return True
+
+    def list_purchase_plans(
+        self, user_id: str, status: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = ["p.user_id = ?"]
+        params: List[Any] = [user_id]
+        if status:
+            clauses.append("p.status = ?")
+            params.append(status.upper())
+        sql = f"""
+            SELECT p.*, w.name AS item_name, w.category AS item_category
+            FROM piggy_purchase_plans p
+            LEFT JOIN piggy_wishlist_items w ON p.wishlist_item_id = w.id
+            WHERE {' AND '.join(clauses)}
+            ORDER BY p.created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_purchase_plan(
+        self, user_id: str, plan_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                """
+                SELECT p.*, w.name AS item_name, w.category AS item_category
+                FROM piggy_purchase_plans p
+                LEFT JOIN piggy_wishlist_items w ON p.wishlist_item_id = w.id
+                WHERE p.id = ? AND p.user_id = ?
+                """,
+                (plan_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_purchase_plan(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        plan_id = f"plan_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_purchase_plans (
+                    id, user_id, wishlist_item_id, target_amount, planned_date,
+                    priority, linked_jar_id, notes, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+                """,
+                (
+                    plan_id,
+                    user_id,
+                    data["wishlist_item_id"],
+                    data["target_amount"],
+                    data.get("planned_date"),
+                    data.get("priority", "MEDIUM"),
+                    data.get("linked_jar_id"),
+                    data.get("notes"),
+                    now,
+                    now,
+                ),
+            )
+            conn.execute(
+                "UPDATE piggy_wishlist_items SET status = 'PLANNED', updated_at = ? WHERE id = ? AND user_id = ? AND status = 'WISHLIST'",
+                (now, data["wishlist_item_id"], user_id),
+            )
+            conn.commit()
+        return self.get_purchase_plan(user_id, plan_id)  # type: ignore[return-value]
+
+    def update_purchase_plan(
+        self, user_id: str, plan_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {"target_amount", "planned_date", "priority", "linked_jar_id", "notes", "status"}
+        fields = {k: v for k, v in updates.items() if k in allowed}
+        if not fields:
+            return self.get_purchase_plan(user_id, plan_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [plan_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_purchase_plans SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_purchase_plan(user_id, plan_id)
+
+    def mark_purchase_completed(
+        self,
+        user_id: str,
+        item_id: str,
+        tx_id: str,
+        actual_price: str,
+        plan_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        with self._get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE;")
+            item_row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            if not item_row:
+                conn.rollback()
+                raise LookupError("Wishlist item not found")
+            if item_row["status"] == "PURCHASED" or item_row["linked_transaction_id"]:
+                conn.rollback()
+                raise ValueError("Wishlist item has already been purchased.")
+            conn.execute(
+                """
+                UPDATE piggy_wishlist_items
+                SET status = 'PURCHASED', actual_price = ?, linked_transaction_id = ?,
+                    purchased_at = ?, updated_at = ?
+                WHERE id = ? AND user_id = ?
+                """,
+                (actual_price, tx_id, now, now, item_id, user_id),
+            )
+            if plan_id:
+                conn.execute(
+                    """
+                    UPDATE piggy_purchase_plans
+                    SET status = 'COMPLETED', linked_transaction_id = ?,
+                        completed_at = ?, updated_at = ?
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (tx_id, now, now, plan_id, user_id),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE piggy_purchase_plans
+                    SET status = 'COMPLETED', linked_transaction_id = ?,
+                        completed_at = ?, updated_at = ?
+                    WHERE wishlist_item_id = ? AND user_id = ? AND status IN ('ACTIVE', 'PAUSED')
+                    """,
+                    (tx_id, now, now, item_id, user_id),
+                )
+            conn.commit()
+        return self.get_wishlist_item(user_id, item_id)  # type: ignore[return-value]
+
+    # ------------------------------------------------------------------
+    # Feature 10: Challenges
+    # ------------------------------------------------------------------
+
+    def list_challenges(
+        self, user_id: str, status: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if status:
+            clauses.append("status = ?")
+            params.append(status.upper())
+        sql = f"""
+            SELECT * FROM piggy_challenges
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE status WHEN 'ACTIVE' THEN 0 WHEN 'PAUSED' THEN 1 ELSE 2 END ASC,
+                end_date ASC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_challenge(
+        self, user_id: str, challenge_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_challenges WHERE id = ? AND user_id = ?",
+                (challenge_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_challenge(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        chal_id = f"chal_{uuid.uuid4().hex[:12]}"
+        excl_json = _json.dumps(data.get("excluded_categories") or [])
+        with self._get_connection() as conn:
+            if data.get("template_key"):
+                dup = conn.execute(
+                    "SELECT id FROM piggy_challenges WHERE user_id = ? AND template_key = ? AND status IN ('ACTIVE', 'PAUSED')",
+                    (user_id, data["template_key"]),
+                ).fetchone()
+                if dup:
+                    raise ValueError("An active or paused challenge from this template already exists.")
+            conn.execute(
+                """
+                INSERT INTO piggy_challenges (
+                    id, user_id, template_key, title, description, challenge_type,
+                    target_amount, category, excluded_categories_json, linked_jar_id,
+                    linked_budget_plan_id, start_date, end_date, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+                """,
+                (
+                    chal_id,
+                    user_id,
+                    data.get("template_key"),
+                    data["title"],
+                    data.get("description"),
+                    data["challenge_type"],
+                    data.get("target_amount", "0.00"),
+                    data.get("category"),
+                    excl_json,
+                    data.get("linked_jar_id"),
+                    data.get("linked_budget_plan_id"),
+                    data["start_date"],
+                    data["end_date"],
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_challenge(user_id, chal_id)  # type: ignore[return-value]
+
+    def update_challenge(
+        self, user_id: str, challenge_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {
+            "title",
+            "description",
+            "target_amount",
+            "end_date",
+            "status",
+            "completed_at",
+            "paused_at",
+            "abandoned_at",
+        }
+        fields = {k: v for k, v in updates.items() if k in allowed}
+        if not fields:
+            return self.get_challenge(user_id, challenge_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [challenge_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_challenges SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_challenge(user_id, challenge_id)
+
+    def upsert_challenge_milestone(
+        self, user_id: str, challenge_id: str, milestone_pct: int
+    ) -> None:
+        now = _now_iso()
+        ms_id = f"cms_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO piggy_challenge_milestones (
+                    id, challenge_id, user_id, milestone_pct, achieved_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (ms_id, challenge_id, user_id, milestone_pct, now),
+            )
+            conn.commit()
+
+    def list_challenge_milestones(
+        self, user_id: str, challenge_id: str
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_challenge_milestones
+                WHERE challenge_id = ? AND user_id = ?
+                ORDER BY milestone_pct ASC
+                """,
+                (challenge_id, user_id),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
     def mark_intelligence_insight_read(
         self, user_id: str, insight_id: str
     ) -> Optional[Dict[str, Any]]:
@@ -2304,6 +3166,430 @@ class PiggySQLiteRepository:
                 (insight_id, user_id),
             ).fetchone()
             return dict(row) if row else None
+
+    # ------------------------------------------------------------------
+    # Feature 09: Wishlist & Purchase Planner
+    # ------------------------------------------------------------------
+
+    def list_wishlist_items(
+        self,
+        user_id: str,
+        search: Optional[str] = None,
+        category: Optional[str] = None,
+        priority: Optional[str] = None,
+        status: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if search:
+            clauses.append("(LOWER(name) LIKE ? OR LOWER(COALESCE(notes, '')) LIKE ?)")
+            q = f"%{search.strip().lower()}%"
+            params.extend([q, q])
+        if category:
+            clauses.append("category = ?")
+            params.append(category)
+        if priority:
+            clauses.append("priority = ?")
+            params.append(priority.upper())
+        if status:
+            clauses.append("status = ?")
+            params.append(status.upper())
+
+        sql = f"""
+            SELECT * FROM piggy_wishlist_items
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE priority
+                    WHEN 'ESSENTIAL' THEN 0
+                    WHEN 'HIGH' THEN 1
+                    WHEN 'MEDIUM' THEN 2
+                    ELSE 3
+                END ASC,
+                created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_wishlist_item(
+        self, user_id: str, item_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_wishlist_item(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        item_id = f"wish_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_wishlist_items (
+                    id, user_id, name, description, product_url, image_url,
+                    estimated_price, currency, decimal_places, category, priority,
+                    desired_purchase_date, notes, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'INR', 2, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    item_id,
+                    user_id,
+                    data["name"],
+                    data.get("description"),
+                    data.get("product_url"),
+                    data.get("image_url"),
+                    data["estimated_price"],
+                    data.get("category", "Shopping"),
+                    data.get("priority", "MEDIUM"),
+                    data.get("desired_purchase_date"),
+                    data.get("notes"),
+                    data.get("status", "WISHLIST"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ?", (item_id,)
+            ).fetchone()
+            return dict(row)
+
+    def update_wishlist_item(
+        self, user_id: str, item_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {
+            "name",
+            "description",
+            "product_url",
+            "image_url",
+            "estimated_price",
+            "category",
+            "priority",
+            "desired_purchase_date",
+            "notes",
+            "status",
+        }
+        fields = {k: v for k, v in updates.items() if k in allowed and v is not None}
+        if not fields:
+            return self.get_wishlist_item(user_id, item_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [item_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_wishlist_items SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def delete_wishlist_item(self, user_id: str, item_id: str) -> bool:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT status, linked_transaction_id FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            if not row:
+                return False
+            if row["status"] == "PURCHASED" or row["linked_transaction_id"]:
+                raise ValueError("Cannot delete a purchased wishlist item with a linked transaction; archive or cancel it instead.")
+            conn.execute(
+                "DELETE FROM piggy_purchase_plans WHERE wishlist_item_id = ? AND user_id = ?",
+                (item_id, user_id),
+            )
+            conn.execute(
+                "DELETE FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            )
+            conn.commit()
+            return True
+
+    def list_purchase_plans(
+        self, user_id: str, status: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = ["p.user_id = ?"]
+        params: List[Any] = [user_id]
+        if status:
+            clauses.append("p.status = ?")
+            params.append(status.upper())
+        sql = f"""
+            SELECT p.*, w.name AS item_name, w.category AS item_category
+            FROM piggy_purchase_plans p
+            LEFT JOIN piggy_wishlist_items w ON p.wishlist_item_id = w.id
+            WHERE {' AND '.join(clauses)}
+            ORDER BY p.created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_purchase_plan(
+        self, user_id: str, plan_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                """
+                SELECT p.*, w.name AS item_name, w.category AS item_category
+                FROM piggy_purchase_plans p
+                LEFT JOIN piggy_wishlist_items w ON p.wishlist_item_id = w.id
+                WHERE p.id = ? AND p.user_id = ?
+                """,
+                (plan_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_purchase_plan(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        plan_id = f"plan_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_purchase_plans (
+                    id, user_id, wishlist_item_id, target_amount, planned_date,
+                    priority, linked_jar_id, notes, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+                """,
+                (
+                    plan_id,
+                    user_id,
+                    data["wishlist_item_id"],
+                    data["target_amount"],
+                    data.get("planned_date"),
+                    data.get("priority", "MEDIUM"),
+                    data.get("linked_jar_id"),
+                    data.get("notes"),
+                    now,
+                    now,
+                ),
+            )
+            conn.execute(
+                "UPDATE piggy_wishlist_items SET status = 'PLANNED', updated_at = ? WHERE id = ? AND user_id = ? AND status = 'WISHLIST'",
+                (now, data["wishlist_item_id"], user_id),
+            )
+            conn.commit()
+        return self.get_purchase_plan(user_id, plan_id)  # type: ignore[return-value]
+
+    def update_purchase_plan(
+        self, user_id: str, plan_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {"target_amount", "planned_date", "priority", "linked_jar_id", "notes", "status"}
+        fields = {k: v for k, v in updates.items() if k in allowed}
+        if not fields:
+            return self.get_purchase_plan(user_id, plan_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [plan_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_purchase_plans SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_purchase_plan(user_id, plan_id)
+
+    def mark_purchase_completed(
+        self,
+        user_id: str,
+        item_id: str,
+        tx_id: str,
+        actual_price: str,
+        plan_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        with self._get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE;")
+            item_row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            if not item_row:
+                conn.rollback()
+                raise LookupError("Wishlist item not found")
+            if item_row["status"] == "PURCHASED" or item_row["linked_transaction_id"]:
+                conn.rollback()
+                raise ValueError("Wishlist item has already been purchased.")
+            conn.execute(
+                """
+                UPDATE piggy_wishlist_items
+                SET status = 'PURCHASED', actual_price = ?, linked_transaction_id = ?,
+                    purchased_at = ?, updated_at = ?
+                WHERE id = ? AND user_id = ?
+                """,
+                (actual_price, tx_id, now, now, item_id, user_id),
+            )
+            if plan_id:
+                conn.execute(
+                    """
+                    UPDATE piggy_purchase_plans
+                    SET status = 'COMPLETED', linked_transaction_id = ?,
+                        completed_at = ?, updated_at = ?
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (tx_id, now, now, plan_id, user_id),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE piggy_purchase_plans
+                    SET status = 'COMPLETED', linked_transaction_id = ?,
+                        completed_at = ?, updated_at = ?
+                    WHERE wishlist_item_id = ? AND user_id = ? AND status IN ('ACTIVE', 'PAUSED')
+                    """,
+                    (tx_id, now, now, item_id, user_id),
+                )
+            conn.commit()
+        return self.get_wishlist_item(user_id, item_id)  # type: ignore[return-value]
+
+    # ------------------------------------------------------------------
+    # Feature 10: Challenges
+    # ------------------------------------------------------------------
+
+    def list_challenges(
+        self, user_id: str, status: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if status:
+            clauses.append("status = ?")
+            params.append(status.upper())
+        sql = f"""
+            SELECT * FROM piggy_challenges
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE status WHEN 'ACTIVE' THEN 0 WHEN 'PAUSED' THEN 1 ELSE 2 END ASC,
+                end_date ASC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_challenge(
+        self, user_id: str, challenge_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_challenges WHERE id = ? AND user_id = ?",
+                (challenge_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_challenge(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        chal_id = f"chal_{uuid.uuid4().hex[:12]}"
+        excl_json = _json.dumps(data.get("excluded_categories") or [])
+        with self._get_connection() as conn:
+            if data.get("template_key"):
+                dup = conn.execute(
+                    "SELECT id FROM piggy_challenges WHERE user_id = ? AND template_key = ? AND status IN ('ACTIVE', 'PAUSED')",
+                    (user_id, data["template_key"]),
+                ).fetchone()
+                if dup:
+                    raise ValueError("An active or paused challenge from this template already exists.")
+            conn.execute(
+                """
+                INSERT INTO piggy_challenges (
+                    id, user_id, template_key, title, description, challenge_type,
+                    target_amount, category, excluded_categories_json, linked_jar_id,
+                    linked_budget_plan_id, start_date, end_date, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+                """,
+                (
+                    chal_id,
+                    user_id,
+                    data.get("template_key"),
+                    data["title"],
+                    data.get("description"),
+                    data["challenge_type"],
+                    data.get("target_amount", "0.00"),
+                    data.get("category"),
+                    excl_json,
+                    data.get("linked_jar_id"),
+                    data.get("linked_budget_plan_id"),
+                    data["start_date"],
+                    data["end_date"],
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_challenge(user_id, chal_id)  # type: ignore[return-value]
+
+    def update_challenge(
+        self, user_id: str, challenge_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {
+            "title",
+            "description",
+            "target_amount",
+            "end_date",
+            "status",
+            "completed_at",
+            "paused_at",
+            "abandoned_at",
+        }
+        fields = {k: v for k, v in updates.items() if k in allowed}
+        if not fields:
+            return self.get_challenge(user_id, challenge_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [challenge_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_challenges SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_challenge(user_id, challenge_id)
+
+    def upsert_challenge_milestone(
+        self, user_id: str, challenge_id: str, milestone_pct: int
+    ) -> None:
+        now = _now_iso()
+        ms_id = f"cms_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO piggy_challenge_milestones (
+                    id, challenge_id, user_id, milestone_pct, achieved_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (ms_id, challenge_id, user_id, milestone_pct, now),
+            )
+            conn.commit()
+
+    def list_challenge_milestones(
+        self, user_id: str, challenge_id: str
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_challenge_milestones
+                WHERE challenge_id = ? AND user_id = ?
+                ORDER BY milestone_pct ASC
+                """,
+                (challenge_id, user_id),
+            ).fetchall()
+            return [dict(r) for r in rows]
 
     def approve_occurrence(self, user_id: str, occ_id: str) -> Dict[str, Any]:
         now = _now_iso()
@@ -2436,6 +3722,430 @@ class PiggySQLiteRepository:
             ).fetchone()
             return dict(row) if row else None
 
+    # ------------------------------------------------------------------
+    # Feature 09: Wishlist & Purchase Planner
+    # ------------------------------------------------------------------
+
+    def list_wishlist_items(
+        self,
+        user_id: str,
+        search: Optional[str] = None,
+        category: Optional[str] = None,
+        priority: Optional[str] = None,
+        status: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if search:
+            clauses.append("(LOWER(name) LIKE ? OR LOWER(COALESCE(notes, '')) LIKE ?)")
+            q = f"%{search.strip().lower()}%"
+            params.extend([q, q])
+        if category:
+            clauses.append("category = ?")
+            params.append(category)
+        if priority:
+            clauses.append("priority = ?")
+            params.append(priority.upper())
+        if status:
+            clauses.append("status = ?")
+            params.append(status.upper())
+
+        sql = f"""
+            SELECT * FROM piggy_wishlist_items
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE priority
+                    WHEN 'ESSENTIAL' THEN 0
+                    WHEN 'HIGH' THEN 1
+                    WHEN 'MEDIUM' THEN 2
+                    ELSE 3
+                END ASC,
+                created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_wishlist_item(
+        self, user_id: str, item_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_wishlist_item(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        item_id = f"wish_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_wishlist_items (
+                    id, user_id, name, description, product_url, image_url,
+                    estimated_price, currency, decimal_places, category, priority,
+                    desired_purchase_date, notes, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'INR', 2, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    item_id,
+                    user_id,
+                    data["name"],
+                    data.get("description"),
+                    data.get("product_url"),
+                    data.get("image_url"),
+                    data["estimated_price"],
+                    data.get("category", "Shopping"),
+                    data.get("priority", "MEDIUM"),
+                    data.get("desired_purchase_date"),
+                    data.get("notes"),
+                    data.get("status", "WISHLIST"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ?", (item_id,)
+            ).fetchone()
+            return dict(row)
+
+    def update_wishlist_item(
+        self, user_id: str, item_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {
+            "name",
+            "description",
+            "product_url",
+            "image_url",
+            "estimated_price",
+            "category",
+            "priority",
+            "desired_purchase_date",
+            "notes",
+            "status",
+        }
+        fields = {k: v for k, v in updates.items() if k in allowed and v is not None}
+        if not fields:
+            return self.get_wishlist_item(user_id, item_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [item_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_wishlist_items SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def delete_wishlist_item(self, user_id: str, item_id: str) -> bool:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT status, linked_transaction_id FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            if not row:
+                return False
+            if row["status"] == "PURCHASED" or row["linked_transaction_id"]:
+                raise ValueError("Cannot delete a purchased wishlist item with a linked transaction; archive or cancel it instead.")
+            conn.execute(
+                "DELETE FROM piggy_purchase_plans WHERE wishlist_item_id = ? AND user_id = ?",
+                (item_id, user_id),
+            )
+            conn.execute(
+                "DELETE FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            )
+            conn.commit()
+            return True
+
+    def list_purchase_plans(
+        self, user_id: str, status: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = ["p.user_id = ?"]
+        params: List[Any] = [user_id]
+        if status:
+            clauses.append("p.status = ?")
+            params.append(status.upper())
+        sql = f"""
+            SELECT p.*, w.name AS item_name, w.category AS item_category
+            FROM piggy_purchase_plans p
+            LEFT JOIN piggy_wishlist_items w ON p.wishlist_item_id = w.id
+            WHERE {' AND '.join(clauses)}
+            ORDER BY p.created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_purchase_plan(
+        self, user_id: str, plan_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                """
+                SELECT p.*, w.name AS item_name, w.category AS item_category
+                FROM piggy_purchase_plans p
+                LEFT JOIN piggy_wishlist_items w ON p.wishlist_item_id = w.id
+                WHERE p.id = ? AND p.user_id = ?
+                """,
+                (plan_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_purchase_plan(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        plan_id = f"plan_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_purchase_plans (
+                    id, user_id, wishlist_item_id, target_amount, planned_date,
+                    priority, linked_jar_id, notes, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+                """,
+                (
+                    plan_id,
+                    user_id,
+                    data["wishlist_item_id"],
+                    data["target_amount"],
+                    data.get("planned_date"),
+                    data.get("priority", "MEDIUM"),
+                    data.get("linked_jar_id"),
+                    data.get("notes"),
+                    now,
+                    now,
+                ),
+            )
+            conn.execute(
+                "UPDATE piggy_wishlist_items SET status = 'PLANNED', updated_at = ? WHERE id = ? AND user_id = ? AND status = 'WISHLIST'",
+                (now, data["wishlist_item_id"], user_id),
+            )
+            conn.commit()
+        return self.get_purchase_plan(user_id, plan_id)  # type: ignore[return-value]
+
+    def update_purchase_plan(
+        self, user_id: str, plan_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {"target_amount", "planned_date", "priority", "linked_jar_id", "notes", "status"}
+        fields = {k: v for k, v in updates.items() if k in allowed}
+        if not fields:
+            return self.get_purchase_plan(user_id, plan_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [plan_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_purchase_plans SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_purchase_plan(user_id, plan_id)
+
+    def mark_purchase_completed(
+        self,
+        user_id: str,
+        item_id: str,
+        tx_id: str,
+        actual_price: str,
+        plan_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        with self._get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE;")
+            item_row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            if not item_row:
+                conn.rollback()
+                raise LookupError("Wishlist item not found")
+            if item_row["status"] == "PURCHASED" or item_row["linked_transaction_id"]:
+                conn.rollback()
+                raise ValueError("Wishlist item has already been purchased.")
+            conn.execute(
+                """
+                UPDATE piggy_wishlist_items
+                SET status = 'PURCHASED', actual_price = ?, linked_transaction_id = ?,
+                    purchased_at = ?, updated_at = ?
+                WHERE id = ? AND user_id = ?
+                """,
+                (actual_price, tx_id, now, now, item_id, user_id),
+            )
+            if plan_id:
+                conn.execute(
+                    """
+                    UPDATE piggy_purchase_plans
+                    SET status = 'COMPLETED', linked_transaction_id = ?,
+                        completed_at = ?, updated_at = ?
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (tx_id, now, now, plan_id, user_id),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE piggy_purchase_plans
+                    SET status = 'COMPLETED', linked_transaction_id = ?,
+                        completed_at = ?, updated_at = ?
+                    WHERE wishlist_item_id = ? AND user_id = ? AND status IN ('ACTIVE', 'PAUSED')
+                    """,
+                    (tx_id, now, now, item_id, user_id),
+                )
+            conn.commit()
+        return self.get_wishlist_item(user_id, item_id)  # type: ignore[return-value]
+
+    # ------------------------------------------------------------------
+    # Feature 10: Challenges
+    # ------------------------------------------------------------------
+
+    def list_challenges(
+        self, user_id: str, status: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if status:
+            clauses.append("status = ?")
+            params.append(status.upper())
+        sql = f"""
+            SELECT * FROM piggy_challenges
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE status WHEN 'ACTIVE' THEN 0 WHEN 'PAUSED' THEN 1 ELSE 2 END ASC,
+                end_date ASC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_challenge(
+        self, user_id: str, challenge_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_challenges WHERE id = ? AND user_id = ?",
+                (challenge_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_challenge(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        chal_id = f"chal_{uuid.uuid4().hex[:12]}"
+        excl_json = _json.dumps(data.get("excluded_categories") or [])
+        with self._get_connection() as conn:
+            if data.get("template_key"):
+                dup = conn.execute(
+                    "SELECT id FROM piggy_challenges WHERE user_id = ? AND template_key = ? AND status IN ('ACTIVE', 'PAUSED')",
+                    (user_id, data["template_key"]),
+                ).fetchone()
+                if dup:
+                    raise ValueError("An active or paused challenge from this template already exists.")
+            conn.execute(
+                """
+                INSERT INTO piggy_challenges (
+                    id, user_id, template_key, title, description, challenge_type,
+                    target_amount, category, excluded_categories_json, linked_jar_id,
+                    linked_budget_plan_id, start_date, end_date, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+                """,
+                (
+                    chal_id,
+                    user_id,
+                    data.get("template_key"),
+                    data["title"],
+                    data.get("description"),
+                    data["challenge_type"],
+                    data.get("target_amount", "0.00"),
+                    data.get("category"),
+                    excl_json,
+                    data.get("linked_jar_id"),
+                    data.get("linked_budget_plan_id"),
+                    data["start_date"],
+                    data["end_date"],
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_challenge(user_id, chal_id)  # type: ignore[return-value]
+
+    def update_challenge(
+        self, user_id: str, challenge_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {
+            "title",
+            "description",
+            "target_amount",
+            "end_date",
+            "status",
+            "completed_at",
+            "paused_at",
+            "abandoned_at",
+        }
+        fields = {k: v for k, v in updates.items() if k in allowed}
+        if not fields:
+            return self.get_challenge(user_id, challenge_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [challenge_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_challenges SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_challenge(user_id, challenge_id)
+
+    def upsert_challenge_milestone(
+        self, user_id: str, challenge_id: str, milestone_pct: int
+    ) -> None:
+        now = _now_iso()
+        ms_id = f"cms_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO piggy_challenge_milestones (
+                    id, challenge_id, user_id, milestone_pct, achieved_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (ms_id, challenge_id, user_id, milestone_pct, now),
+            )
+            conn.commit()
+
+    def list_challenge_milestones(
+        self, user_id: str, challenge_id: str
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_challenge_milestones
+                WHERE challenge_id = ? AND user_id = ?
+                ORDER BY milestone_pct ASC
+                """,
+                (challenge_id, user_id),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
     def upsert_intelligence_insights(
         self, user_id: str, insights: List[Dict[str, Any]]
     ) -> List[Dict[str, Any]]:
@@ -2528,6 +4238,430 @@ class PiggySQLiteRepository:
             ).fetchone()
             return dict(row) if row else None
 
+    # ------------------------------------------------------------------
+    # Feature 09: Wishlist & Purchase Planner
+    # ------------------------------------------------------------------
+
+    def list_wishlist_items(
+        self,
+        user_id: str,
+        search: Optional[str] = None,
+        category: Optional[str] = None,
+        priority: Optional[str] = None,
+        status: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if search:
+            clauses.append("(LOWER(name) LIKE ? OR LOWER(COALESCE(notes, '')) LIKE ?)")
+            q = f"%{search.strip().lower()}%"
+            params.extend([q, q])
+        if category:
+            clauses.append("category = ?")
+            params.append(category)
+        if priority:
+            clauses.append("priority = ?")
+            params.append(priority.upper())
+        if status:
+            clauses.append("status = ?")
+            params.append(status.upper())
+
+        sql = f"""
+            SELECT * FROM piggy_wishlist_items
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE priority
+                    WHEN 'ESSENTIAL' THEN 0
+                    WHEN 'HIGH' THEN 1
+                    WHEN 'MEDIUM' THEN 2
+                    ELSE 3
+                END ASC,
+                created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_wishlist_item(
+        self, user_id: str, item_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_wishlist_item(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        item_id = f"wish_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_wishlist_items (
+                    id, user_id, name, description, product_url, image_url,
+                    estimated_price, currency, decimal_places, category, priority,
+                    desired_purchase_date, notes, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'INR', 2, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    item_id,
+                    user_id,
+                    data["name"],
+                    data.get("description"),
+                    data.get("product_url"),
+                    data.get("image_url"),
+                    data["estimated_price"],
+                    data.get("category", "Shopping"),
+                    data.get("priority", "MEDIUM"),
+                    data.get("desired_purchase_date"),
+                    data.get("notes"),
+                    data.get("status", "WISHLIST"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ?", (item_id,)
+            ).fetchone()
+            return dict(row)
+
+    def update_wishlist_item(
+        self, user_id: str, item_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {
+            "name",
+            "description",
+            "product_url",
+            "image_url",
+            "estimated_price",
+            "category",
+            "priority",
+            "desired_purchase_date",
+            "notes",
+            "status",
+        }
+        fields = {k: v for k, v in updates.items() if k in allowed and v is not None}
+        if not fields:
+            return self.get_wishlist_item(user_id, item_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [item_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_wishlist_items SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def delete_wishlist_item(self, user_id: str, item_id: str) -> bool:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT status, linked_transaction_id FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            if not row:
+                return False
+            if row["status"] == "PURCHASED" or row["linked_transaction_id"]:
+                raise ValueError("Cannot delete a purchased wishlist item with a linked transaction; archive or cancel it instead.")
+            conn.execute(
+                "DELETE FROM piggy_purchase_plans WHERE wishlist_item_id = ? AND user_id = ?",
+                (item_id, user_id),
+            )
+            conn.execute(
+                "DELETE FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            )
+            conn.commit()
+            return True
+
+    def list_purchase_plans(
+        self, user_id: str, status: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = ["p.user_id = ?"]
+        params: List[Any] = [user_id]
+        if status:
+            clauses.append("p.status = ?")
+            params.append(status.upper())
+        sql = f"""
+            SELECT p.*, w.name AS item_name, w.category AS item_category
+            FROM piggy_purchase_plans p
+            LEFT JOIN piggy_wishlist_items w ON p.wishlist_item_id = w.id
+            WHERE {' AND '.join(clauses)}
+            ORDER BY p.created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_purchase_plan(
+        self, user_id: str, plan_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                """
+                SELECT p.*, w.name AS item_name, w.category AS item_category
+                FROM piggy_purchase_plans p
+                LEFT JOIN piggy_wishlist_items w ON p.wishlist_item_id = w.id
+                WHERE p.id = ? AND p.user_id = ?
+                """,
+                (plan_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_purchase_plan(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        plan_id = f"plan_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_purchase_plans (
+                    id, user_id, wishlist_item_id, target_amount, planned_date,
+                    priority, linked_jar_id, notes, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+                """,
+                (
+                    plan_id,
+                    user_id,
+                    data["wishlist_item_id"],
+                    data["target_amount"],
+                    data.get("planned_date"),
+                    data.get("priority", "MEDIUM"),
+                    data.get("linked_jar_id"),
+                    data.get("notes"),
+                    now,
+                    now,
+                ),
+            )
+            conn.execute(
+                "UPDATE piggy_wishlist_items SET status = 'PLANNED', updated_at = ? WHERE id = ? AND user_id = ? AND status = 'WISHLIST'",
+                (now, data["wishlist_item_id"], user_id),
+            )
+            conn.commit()
+        return self.get_purchase_plan(user_id, plan_id)  # type: ignore[return-value]
+
+    def update_purchase_plan(
+        self, user_id: str, plan_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {"target_amount", "planned_date", "priority", "linked_jar_id", "notes", "status"}
+        fields = {k: v for k, v in updates.items() if k in allowed}
+        if not fields:
+            return self.get_purchase_plan(user_id, plan_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [plan_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_purchase_plans SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_purchase_plan(user_id, plan_id)
+
+    def mark_purchase_completed(
+        self,
+        user_id: str,
+        item_id: str,
+        tx_id: str,
+        actual_price: str,
+        plan_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        with self._get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE;")
+            item_row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            if not item_row:
+                conn.rollback()
+                raise LookupError("Wishlist item not found")
+            if item_row["status"] == "PURCHASED" or item_row["linked_transaction_id"]:
+                conn.rollback()
+                raise ValueError("Wishlist item has already been purchased.")
+            conn.execute(
+                """
+                UPDATE piggy_wishlist_items
+                SET status = 'PURCHASED', actual_price = ?, linked_transaction_id = ?,
+                    purchased_at = ?, updated_at = ?
+                WHERE id = ? AND user_id = ?
+                """,
+                (actual_price, tx_id, now, now, item_id, user_id),
+            )
+            if plan_id:
+                conn.execute(
+                    """
+                    UPDATE piggy_purchase_plans
+                    SET status = 'COMPLETED', linked_transaction_id = ?,
+                        completed_at = ?, updated_at = ?
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (tx_id, now, now, plan_id, user_id),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE piggy_purchase_plans
+                    SET status = 'COMPLETED', linked_transaction_id = ?,
+                        completed_at = ?, updated_at = ?
+                    WHERE wishlist_item_id = ? AND user_id = ? AND status IN ('ACTIVE', 'PAUSED')
+                    """,
+                    (tx_id, now, now, item_id, user_id),
+                )
+            conn.commit()
+        return self.get_wishlist_item(user_id, item_id)  # type: ignore[return-value]
+
+    # ------------------------------------------------------------------
+    # Feature 10: Challenges
+    # ------------------------------------------------------------------
+
+    def list_challenges(
+        self, user_id: str, status: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if status:
+            clauses.append("status = ?")
+            params.append(status.upper())
+        sql = f"""
+            SELECT * FROM piggy_challenges
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE status WHEN 'ACTIVE' THEN 0 WHEN 'PAUSED' THEN 1 ELSE 2 END ASC,
+                end_date ASC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_challenge(
+        self, user_id: str, challenge_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_challenges WHERE id = ? AND user_id = ?",
+                (challenge_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_challenge(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        chal_id = f"chal_{uuid.uuid4().hex[:12]}"
+        excl_json = _json.dumps(data.get("excluded_categories") or [])
+        with self._get_connection() as conn:
+            if data.get("template_key"):
+                dup = conn.execute(
+                    "SELECT id FROM piggy_challenges WHERE user_id = ? AND template_key = ? AND status IN ('ACTIVE', 'PAUSED')",
+                    (user_id, data["template_key"]),
+                ).fetchone()
+                if dup:
+                    raise ValueError("An active or paused challenge from this template already exists.")
+            conn.execute(
+                """
+                INSERT INTO piggy_challenges (
+                    id, user_id, template_key, title, description, challenge_type,
+                    target_amount, category, excluded_categories_json, linked_jar_id,
+                    linked_budget_plan_id, start_date, end_date, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+                """,
+                (
+                    chal_id,
+                    user_id,
+                    data.get("template_key"),
+                    data["title"],
+                    data.get("description"),
+                    data["challenge_type"],
+                    data.get("target_amount", "0.00"),
+                    data.get("category"),
+                    excl_json,
+                    data.get("linked_jar_id"),
+                    data.get("linked_budget_plan_id"),
+                    data["start_date"],
+                    data["end_date"],
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_challenge(user_id, chal_id)  # type: ignore[return-value]
+
+    def update_challenge(
+        self, user_id: str, challenge_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {
+            "title",
+            "description",
+            "target_amount",
+            "end_date",
+            "status",
+            "completed_at",
+            "paused_at",
+            "abandoned_at",
+        }
+        fields = {k: v for k, v in updates.items() if k in allowed}
+        if not fields:
+            return self.get_challenge(user_id, challenge_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [challenge_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_challenges SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_challenge(user_id, challenge_id)
+
+    def upsert_challenge_milestone(
+        self, user_id: str, challenge_id: str, milestone_pct: int
+    ) -> None:
+        now = _now_iso()
+        ms_id = f"cms_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO piggy_challenge_milestones (
+                    id, challenge_id, user_id, milestone_pct, achieved_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (ms_id, challenge_id, user_id, milestone_pct, now),
+            )
+            conn.commit()
+
+    def list_challenge_milestones(
+        self, user_id: str, challenge_id: str
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_challenge_milestones
+                WHERE challenge_id = ? AND user_id = ?
+                ORDER BY milestone_pct ASC
+                """,
+                (challenge_id, user_id),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
     def mark_intelligence_insight_read(
         self, user_id: str, insight_id: str
     ) -> Optional[Dict[str, Any]]:
@@ -2549,6 +4683,430 @@ class PiggySQLiteRepository:
                 (insight_id, user_id),
             ).fetchone()
             return dict(row) if row else None
+
+    # ------------------------------------------------------------------
+    # Feature 09: Wishlist & Purchase Planner
+    # ------------------------------------------------------------------
+
+    def list_wishlist_items(
+        self,
+        user_id: str,
+        search: Optional[str] = None,
+        category: Optional[str] = None,
+        priority: Optional[str] = None,
+        status: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if search:
+            clauses.append("(LOWER(name) LIKE ? OR LOWER(COALESCE(notes, '')) LIKE ?)")
+            q = f"%{search.strip().lower()}%"
+            params.extend([q, q])
+        if category:
+            clauses.append("category = ?")
+            params.append(category)
+        if priority:
+            clauses.append("priority = ?")
+            params.append(priority.upper())
+        if status:
+            clauses.append("status = ?")
+            params.append(status.upper())
+
+        sql = f"""
+            SELECT * FROM piggy_wishlist_items
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE priority
+                    WHEN 'ESSENTIAL' THEN 0
+                    WHEN 'HIGH' THEN 1
+                    WHEN 'MEDIUM' THEN 2
+                    ELSE 3
+                END ASC,
+                created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_wishlist_item(
+        self, user_id: str, item_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_wishlist_item(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        item_id = f"wish_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_wishlist_items (
+                    id, user_id, name, description, product_url, image_url,
+                    estimated_price, currency, decimal_places, category, priority,
+                    desired_purchase_date, notes, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'INR', 2, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    item_id,
+                    user_id,
+                    data["name"],
+                    data.get("description"),
+                    data.get("product_url"),
+                    data.get("image_url"),
+                    data["estimated_price"],
+                    data.get("category", "Shopping"),
+                    data.get("priority", "MEDIUM"),
+                    data.get("desired_purchase_date"),
+                    data.get("notes"),
+                    data.get("status", "WISHLIST"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ?", (item_id,)
+            ).fetchone()
+            return dict(row)
+
+    def update_wishlist_item(
+        self, user_id: str, item_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {
+            "name",
+            "description",
+            "product_url",
+            "image_url",
+            "estimated_price",
+            "category",
+            "priority",
+            "desired_purchase_date",
+            "notes",
+            "status",
+        }
+        fields = {k: v for k, v in updates.items() if k in allowed and v is not None}
+        if not fields:
+            return self.get_wishlist_item(user_id, item_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [item_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_wishlist_items SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def delete_wishlist_item(self, user_id: str, item_id: str) -> bool:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT status, linked_transaction_id FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            if not row:
+                return False
+            if row["status"] == "PURCHASED" or row["linked_transaction_id"]:
+                raise ValueError("Cannot delete a purchased wishlist item with a linked transaction; archive or cancel it instead.")
+            conn.execute(
+                "DELETE FROM piggy_purchase_plans WHERE wishlist_item_id = ? AND user_id = ?",
+                (item_id, user_id),
+            )
+            conn.execute(
+                "DELETE FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            )
+            conn.commit()
+            return True
+
+    def list_purchase_plans(
+        self, user_id: str, status: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = ["p.user_id = ?"]
+        params: List[Any] = [user_id]
+        if status:
+            clauses.append("p.status = ?")
+            params.append(status.upper())
+        sql = f"""
+            SELECT p.*, w.name AS item_name, w.category AS item_category
+            FROM piggy_purchase_plans p
+            LEFT JOIN piggy_wishlist_items w ON p.wishlist_item_id = w.id
+            WHERE {' AND '.join(clauses)}
+            ORDER BY p.created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_purchase_plan(
+        self, user_id: str, plan_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                """
+                SELECT p.*, w.name AS item_name, w.category AS item_category
+                FROM piggy_purchase_plans p
+                LEFT JOIN piggy_wishlist_items w ON p.wishlist_item_id = w.id
+                WHERE p.id = ? AND p.user_id = ?
+                """,
+                (plan_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_purchase_plan(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        plan_id = f"plan_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_purchase_plans (
+                    id, user_id, wishlist_item_id, target_amount, planned_date,
+                    priority, linked_jar_id, notes, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+                """,
+                (
+                    plan_id,
+                    user_id,
+                    data["wishlist_item_id"],
+                    data["target_amount"],
+                    data.get("planned_date"),
+                    data.get("priority", "MEDIUM"),
+                    data.get("linked_jar_id"),
+                    data.get("notes"),
+                    now,
+                    now,
+                ),
+            )
+            conn.execute(
+                "UPDATE piggy_wishlist_items SET status = 'PLANNED', updated_at = ? WHERE id = ? AND user_id = ? AND status = 'WISHLIST'",
+                (now, data["wishlist_item_id"], user_id),
+            )
+            conn.commit()
+        return self.get_purchase_plan(user_id, plan_id)  # type: ignore[return-value]
+
+    def update_purchase_plan(
+        self, user_id: str, plan_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {"target_amount", "planned_date", "priority", "linked_jar_id", "notes", "status"}
+        fields = {k: v for k, v in updates.items() if k in allowed}
+        if not fields:
+            return self.get_purchase_plan(user_id, plan_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [plan_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_purchase_plans SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_purchase_plan(user_id, plan_id)
+
+    def mark_purchase_completed(
+        self,
+        user_id: str,
+        item_id: str,
+        tx_id: str,
+        actual_price: str,
+        plan_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        with self._get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE;")
+            item_row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            if not item_row:
+                conn.rollback()
+                raise LookupError("Wishlist item not found")
+            if item_row["status"] == "PURCHASED" or item_row["linked_transaction_id"]:
+                conn.rollback()
+                raise ValueError("Wishlist item has already been purchased.")
+            conn.execute(
+                """
+                UPDATE piggy_wishlist_items
+                SET status = 'PURCHASED', actual_price = ?, linked_transaction_id = ?,
+                    purchased_at = ?, updated_at = ?
+                WHERE id = ? AND user_id = ?
+                """,
+                (actual_price, tx_id, now, now, item_id, user_id),
+            )
+            if plan_id:
+                conn.execute(
+                    """
+                    UPDATE piggy_purchase_plans
+                    SET status = 'COMPLETED', linked_transaction_id = ?,
+                        completed_at = ?, updated_at = ?
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (tx_id, now, now, plan_id, user_id),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE piggy_purchase_plans
+                    SET status = 'COMPLETED', linked_transaction_id = ?,
+                        completed_at = ?, updated_at = ?
+                    WHERE wishlist_item_id = ? AND user_id = ? AND status IN ('ACTIVE', 'PAUSED')
+                    """,
+                    (tx_id, now, now, item_id, user_id),
+                )
+            conn.commit()
+        return self.get_wishlist_item(user_id, item_id)  # type: ignore[return-value]
+
+    # ------------------------------------------------------------------
+    # Feature 10: Challenges
+    # ------------------------------------------------------------------
+
+    def list_challenges(
+        self, user_id: str, status: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if status:
+            clauses.append("status = ?")
+            params.append(status.upper())
+        sql = f"""
+            SELECT * FROM piggy_challenges
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE status WHEN 'ACTIVE' THEN 0 WHEN 'PAUSED' THEN 1 ELSE 2 END ASC,
+                end_date ASC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_challenge(
+        self, user_id: str, challenge_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_challenges WHERE id = ? AND user_id = ?",
+                (challenge_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_challenge(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        chal_id = f"chal_{uuid.uuid4().hex[:12]}"
+        excl_json = _json.dumps(data.get("excluded_categories") or [])
+        with self._get_connection() as conn:
+            if data.get("template_key"):
+                dup = conn.execute(
+                    "SELECT id FROM piggy_challenges WHERE user_id = ? AND template_key = ? AND status IN ('ACTIVE', 'PAUSED')",
+                    (user_id, data["template_key"]),
+                ).fetchone()
+                if dup:
+                    raise ValueError("An active or paused challenge from this template already exists.")
+            conn.execute(
+                """
+                INSERT INTO piggy_challenges (
+                    id, user_id, template_key, title, description, challenge_type,
+                    target_amount, category, excluded_categories_json, linked_jar_id,
+                    linked_budget_plan_id, start_date, end_date, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+                """,
+                (
+                    chal_id,
+                    user_id,
+                    data.get("template_key"),
+                    data["title"],
+                    data.get("description"),
+                    data["challenge_type"],
+                    data.get("target_amount", "0.00"),
+                    data.get("category"),
+                    excl_json,
+                    data.get("linked_jar_id"),
+                    data.get("linked_budget_plan_id"),
+                    data["start_date"],
+                    data["end_date"],
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_challenge(user_id, chal_id)  # type: ignore[return-value]
+
+    def update_challenge(
+        self, user_id: str, challenge_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {
+            "title",
+            "description",
+            "target_amount",
+            "end_date",
+            "status",
+            "completed_at",
+            "paused_at",
+            "abandoned_at",
+        }
+        fields = {k: v for k, v in updates.items() if k in allowed}
+        if not fields:
+            return self.get_challenge(user_id, challenge_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [challenge_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_challenges SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_challenge(user_id, challenge_id)
+
+    def upsert_challenge_milestone(
+        self, user_id: str, challenge_id: str, milestone_pct: int
+    ) -> None:
+        now = _now_iso()
+        ms_id = f"cms_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO piggy_challenge_milestones (
+                    id, challenge_id, user_id, milestone_pct, achieved_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (ms_id, challenge_id, user_id, milestone_pct, now),
+            )
+            conn.commit()
+
+    def list_challenge_milestones(
+        self, user_id: str, challenge_id: str
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_challenge_milestones
+                WHERE challenge_id = ? AND user_id = ?
+                ORDER BY milestone_pct ASC
+                """,
+                (challenge_id, user_id),
+            ).fetchall()
+            return [dict(r) for r in rows]
 
     def skip_occurrence(self, user_id: str, occ_id: str) -> Dict[str, Any]:
         now = _now_iso()
@@ -2636,6 +5194,430 @@ class PiggySQLiteRepository:
             ).fetchone()
             return dict(row) if row else None
 
+    # ------------------------------------------------------------------
+    # Feature 09: Wishlist & Purchase Planner
+    # ------------------------------------------------------------------
+
+    def list_wishlist_items(
+        self,
+        user_id: str,
+        search: Optional[str] = None,
+        category: Optional[str] = None,
+        priority: Optional[str] = None,
+        status: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if search:
+            clauses.append("(LOWER(name) LIKE ? OR LOWER(COALESCE(notes, '')) LIKE ?)")
+            q = f"%{search.strip().lower()}%"
+            params.extend([q, q])
+        if category:
+            clauses.append("category = ?")
+            params.append(category)
+        if priority:
+            clauses.append("priority = ?")
+            params.append(priority.upper())
+        if status:
+            clauses.append("status = ?")
+            params.append(status.upper())
+
+        sql = f"""
+            SELECT * FROM piggy_wishlist_items
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE priority
+                    WHEN 'ESSENTIAL' THEN 0
+                    WHEN 'HIGH' THEN 1
+                    WHEN 'MEDIUM' THEN 2
+                    ELSE 3
+                END ASC,
+                created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_wishlist_item(
+        self, user_id: str, item_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_wishlist_item(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        item_id = f"wish_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_wishlist_items (
+                    id, user_id, name, description, product_url, image_url,
+                    estimated_price, currency, decimal_places, category, priority,
+                    desired_purchase_date, notes, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'INR', 2, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    item_id,
+                    user_id,
+                    data["name"],
+                    data.get("description"),
+                    data.get("product_url"),
+                    data.get("image_url"),
+                    data["estimated_price"],
+                    data.get("category", "Shopping"),
+                    data.get("priority", "MEDIUM"),
+                    data.get("desired_purchase_date"),
+                    data.get("notes"),
+                    data.get("status", "WISHLIST"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ?", (item_id,)
+            ).fetchone()
+            return dict(row)
+
+    def update_wishlist_item(
+        self, user_id: str, item_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {
+            "name",
+            "description",
+            "product_url",
+            "image_url",
+            "estimated_price",
+            "category",
+            "priority",
+            "desired_purchase_date",
+            "notes",
+            "status",
+        }
+        fields = {k: v for k, v in updates.items() if k in allowed and v is not None}
+        if not fields:
+            return self.get_wishlist_item(user_id, item_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [item_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_wishlist_items SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def delete_wishlist_item(self, user_id: str, item_id: str) -> bool:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT status, linked_transaction_id FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            if not row:
+                return False
+            if row["status"] == "PURCHASED" or row["linked_transaction_id"]:
+                raise ValueError("Cannot delete a purchased wishlist item with a linked transaction; archive or cancel it instead.")
+            conn.execute(
+                "DELETE FROM piggy_purchase_plans WHERE wishlist_item_id = ? AND user_id = ?",
+                (item_id, user_id),
+            )
+            conn.execute(
+                "DELETE FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            )
+            conn.commit()
+            return True
+
+    def list_purchase_plans(
+        self, user_id: str, status: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = ["p.user_id = ?"]
+        params: List[Any] = [user_id]
+        if status:
+            clauses.append("p.status = ?")
+            params.append(status.upper())
+        sql = f"""
+            SELECT p.*, w.name AS item_name, w.category AS item_category
+            FROM piggy_purchase_plans p
+            LEFT JOIN piggy_wishlist_items w ON p.wishlist_item_id = w.id
+            WHERE {' AND '.join(clauses)}
+            ORDER BY p.created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_purchase_plan(
+        self, user_id: str, plan_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                """
+                SELECT p.*, w.name AS item_name, w.category AS item_category
+                FROM piggy_purchase_plans p
+                LEFT JOIN piggy_wishlist_items w ON p.wishlist_item_id = w.id
+                WHERE p.id = ? AND p.user_id = ?
+                """,
+                (plan_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_purchase_plan(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        plan_id = f"plan_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_purchase_plans (
+                    id, user_id, wishlist_item_id, target_amount, planned_date,
+                    priority, linked_jar_id, notes, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+                """,
+                (
+                    plan_id,
+                    user_id,
+                    data["wishlist_item_id"],
+                    data["target_amount"],
+                    data.get("planned_date"),
+                    data.get("priority", "MEDIUM"),
+                    data.get("linked_jar_id"),
+                    data.get("notes"),
+                    now,
+                    now,
+                ),
+            )
+            conn.execute(
+                "UPDATE piggy_wishlist_items SET status = 'PLANNED', updated_at = ? WHERE id = ? AND user_id = ? AND status = 'WISHLIST'",
+                (now, data["wishlist_item_id"], user_id),
+            )
+            conn.commit()
+        return self.get_purchase_plan(user_id, plan_id)  # type: ignore[return-value]
+
+    def update_purchase_plan(
+        self, user_id: str, plan_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {"target_amount", "planned_date", "priority", "linked_jar_id", "notes", "status"}
+        fields = {k: v for k, v in updates.items() if k in allowed}
+        if not fields:
+            return self.get_purchase_plan(user_id, plan_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [plan_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_purchase_plans SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_purchase_plan(user_id, plan_id)
+
+    def mark_purchase_completed(
+        self,
+        user_id: str,
+        item_id: str,
+        tx_id: str,
+        actual_price: str,
+        plan_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        with self._get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE;")
+            item_row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            if not item_row:
+                conn.rollback()
+                raise LookupError("Wishlist item not found")
+            if item_row["status"] == "PURCHASED" or item_row["linked_transaction_id"]:
+                conn.rollback()
+                raise ValueError("Wishlist item has already been purchased.")
+            conn.execute(
+                """
+                UPDATE piggy_wishlist_items
+                SET status = 'PURCHASED', actual_price = ?, linked_transaction_id = ?,
+                    purchased_at = ?, updated_at = ?
+                WHERE id = ? AND user_id = ?
+                """,
+                (actual_price, tx_id, now, now, item_id, user_id),
+            )
+            if plan_id:
+                conn.execute(
+                    """
+                    UPDATE piggy_purchase_plans
+                    SET status = 'COMPLETED', linked_transaction_id = ?,
+                        completed_at = ?, updated_at = ?
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (tx_id, now, now, plan_id, user_id),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE piggy_purchase_plans
+                    SET status = 'COMPLETED', linked_transaction_id = ?,
+                        completed_at = ?, updated_at = ?
+                    WHERE wishlist_item_id = ? AND user_id = ? AND status IN ('ACTIVE', 'PAUSED')
+                    """,
+                    (tx_id, now, now, item_id, user_id),
+                )
+            conn.commit()
+        return self.get_wishlist_item(user_id, item_id)  # type: ignore[return-value]
+
+    # ------------------------------------------------------------------
+    # Feature 10: Challenges
+    # ------------------------------------------------------------------
+
+    def list_challenges(
+        self, user_id: str, status: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if status:
+            clauses.append("status = ?")
+            params.append(status.upper())
+        sql = f"""
+            SELECT * FROM piggy_challenges
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE status WHEN 'ACTIVE' THEN 0 WHEN 'PAUSED' THEN 1 ELSE 2 END ASC,
+                end_date ASC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_challenge(
+        self, user_id: str, challenge_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_challenges WHERE id = ? AND user_id = ?",
+                (challenge_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_challenge(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        chal_id = f"chal_{uuid.uuid4().hex[:12]}"
+        excl_json = _json.dumps(data.get("excluded_categories") or [])
+        with self._get_connection() as conn:
+            if data.get("template_key"):
+                dup = conn.execute(
+                    "SELECT id FROM piggy_challenges WHERE user_id = ? AND template_key = ? AND status IN ('ACTIVE', 'PAUSED')",
+                    (user_id, data["template_key"]),
+                ).fetchone()
+                if dup:
+                    raise ValueError("An active or paused challenge from this template already exists.")
+            conn.execute(
+                """
+                INSERT INTO piggy_challenges (
+                    id, user_id, template_key, title, description, challenge_type,
+                    target_amount, category, excluded_categories_json, linked_jar_id,
+                    linked_budget_plan_id, start_date, end_date, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+                """,
+                (
+                    chal_id,
+                    user_id,
+                    data.get("template_key"),
+                    data["title"],
+                    data.get("description"),
+                    data["challenge_type"],
+                    data.get("target_amount", "0.00"),
+                    data.get("category"),
+                    excl_json,
+                    data.get("linked_jar_id"),
+                    data.get("linked_budget_plan_id"),
+                    data["start_date"],
+                    data["end_date"],
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_challenge(user_id, chal_id)  # type: ignore[return-value]
+
+    def update_challenge(
+        self, user_id: str, challenge_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {
+            "title",
+            "description",
+            "target_amount",
+            "end_date",
+            "status",
+            "completed_at",
+            "paused_at",
+            "abandoned_at",
+        }
+        fields = {k: v for k, v in updates.items() if k in allowed}
+        if not fields:
+            return self.get_challenge(user_id, challenge_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [challenge_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_challenges SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_challenge(user_id, challenge_id)
+
+    def upsert_challenge_milestone(
+        self, user_id: str, challenge_id: str, milestone_pct: int
+    ) -> None:
+        now = _now_iso()
+        ms_id = f"cms_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO piggy_challenge_milestones (
+                    id, challenge_id, user_id, milestone_pct, achieved_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (ms_id, challenge_id, user_id, milestone_pct, now),
+            )
+            conn.commit()
+
+    def list_challenge_milestones(
+        self, user_id: str, challenge_id: str
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_challenge_milestones
+                WHERE challenge_id = ? AND user_id = ?
+                ORDER BY milestone_pct ASC
+                """,
+                (challenge_id, user_id),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
     def upsert_intelligence_insights(
         self, user_id: str, insights: List[Dict[str, Any]]
     ) -> List[Dict[str, Any]]:
@@ -2728,6 +5710,430 @@ class PiggySQLiteRepository:
             ).fetchone()
             return dict(row) if row else None
 
+    # ------------------------------------------------------------------
+    # Feature 09: Wishlist & Purchase Planner
+    # ------------------------------------------------------------------
+
+    def list_wishlist_items(
+        self,
+        user_id: str,
+        search: Optional[str] = None,
+        category: Optional[str] = None,
+        priority: Optional[str] = None,
+        status: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if search:
+            clauses.append("(LOWER(name) LIKE ? OR LOWER(COALESCE(notes, '')) LIKE ?)")
+            q = f"%{search.strip().lower()}%"
+            params.extend([q, q])
+        if category:
+            clauses.append("category = ?")
+            params.append(category)
+        if priority:
+            clauses.append("priority = ?")
+            params.append(priority.upper())
+        if status:
+            clauses.append("status = ?")
+            params.append(status.upper())
+
+        sql = f"""
+            SELECT * FROM piggy_wishlist_items
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE priority
+                    WHEN 'ESSENTIAL' THEN 0
+                    WHEN 'HIGH' THEN 1
+                    WHEN 'MEDIUM' THEN 2
+                    ELSE 3
+                END ASC,
+                created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_wishlist_item(
+        self, user_id: str, item_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_wishlist_item(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        item_id = f"wish_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_wishlist_items (
+                    id, user_id, name, description, product_url, image_url,
+                    estimated_price, currency, decimal_places, category, priority,
+                    desired_purchase_date, notes, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'INR', 2, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    item_id,
+                    user_id,
+                    data["name"],
+                    data.get("description"),
+                    data.get("product_url"),
+                    data.get("image_url"),
+                    data["estimated_price"],
+                    data.get("category", "Shopping"),
+                    data.get("priority", "MEDIUM"),
+                    data.get("desired_purchase_date"),
+                    data.get("notes"),
+                    data.get("status", "WISHLIST"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ?", (item_id,)
+            ).fetchone()
+            return dict(row)
+
+    def update_wishlist_item(
+        self, user_id: str, item_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {
+            "name",
+            "description",
+            "product_url",
+            "image_url",
+            "estimated_price",
+            "category",
+            "priority",
+            "desired_purchase_date",
+            "notes",
+            "status",
+        }
+        fields = {k: v for k, v in updates.items() if k in allowed and v is not None}
+        if not fields:
+            return self.get_wishlist_item(user_id, item_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [item_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_wishlist_items SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def delete_wishlist_item(self, user_id: str, item_id: str) -> bool:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT status, linked_transaction_id FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            if not row:
+                return False
+            if row["status"] == "PURCHASED" or row["linked_transaction_id"]:
+                raise ValueError("Cannot delete a purchased wishlist item with a linked transaction; archive or cancel it instead.")
+            conn.execute(
+                "DELETE FROM piggy_purchase_plans WHERE wishlist_item_id = ? AND user_id = ?",
+                (item_id, user_id),
+            )
+            conn.execute(
+                "DELETE FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            )
+            conn.commit()
+            return True
+
+    def list_purchase_plans(
+        self, user_id: str, status: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = ["p.user_id = ?"]
+        params: List[Any] = [user_id]
+        if status:
+            clauses.append("p.status = ?")
+            params.append(status.upper())
+        sql = f"""
+            SELECT p.*, w.name AS item_name, w.category AS item_category
+            FROM piggy_purchase_plans p
+            LEFT JOIN piggy_wishlist_items w ON p.wishlist_item_id = w.id
+            WHERE {' AND '.join(clauses)}
+            ORDER BY p.created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_purchase_plan(
+        self, user_id: str, plan_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                """
+                SELECT p.*, w.name AS item_name, w.category AS item_category
+                FROM piggy_purchase_plans p
+                LEFT JOIN piggy_wishlist_items w ON p.wishlist_item_id = w.id
+                WHERE p.id = ? AND p.user_id = ?
+                """,
+                (plan_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_purchase_plan(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        plan_id = f"plan_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_purchase_plans (
+                    id, user_id, wishlist_item_id, target_amount, planned_date,
+                    priority, linked_jar_id, notes, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+                """,
+                (
+                    plan_id,
+                    user_id,
+                    data["wishlist_item_id"],
+                    data["target_amount"],
+                    data.get("planned_date"),
+                    data.get("priority", "MEDIUM"),
+                    data.get("linked_jar_id"),
+                    data.get("notes"),
+                    now,
+                    now,
+                ),
+            )
+            conn.execute(
+                "UPDATE piggy_wishlist_items SET status = 'PLANNED', updated_at = ? WHERE id = ? AND user_id = ? AND status = 'WISHLIST'",
+                (now, data["wishlist_item_id"], user_id),
+            )
+            conn.commit()
+        return self.get_purchase_plan(user_id, plan_id)  # type: ignore[return-value]
+
+    def update_purchase_plan(
+        self, user_id: str, plan_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {"target_amount", "planned_date", "priority", "linked_jar_id", "notes", "status"}
+        fields = {k: v for k, v in updates.items() if k in allowed}
+        if not fields:
+            return self.get_purchase_plan(user_id, plan_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [plan_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_purchase_plans SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_purchase_plan(user_id, plan_id)
+
+    def mark_purchase_completed(
+        self,
+        user_id: str,
+        item_id: str,
+        tx_id: str,
+        actual_price: str,
+        plan_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        with self._get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE;")
+            item_row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            if not item_row:
+                conn.rollback()
+                raise LookupError("Wishlist item not found")
+            if item_row["status"] == "PURCHASED" or item_row["linked_transaction_id"]:
+                conn.rollback()
+                raise ValueError("Wishlist item has already been purchased.")
+            conn.execute(
+                """
+                UPDATE piggy_wishlist_items
+                SET status = 'PURCHASED', actual_price = ?, linked_transaction_id = ?,
+                    purchased_at = ?, updated_at = ?
+                WHERE id = ? AND user_id = ?
+                """,
+                (actual_price, tx_id, now, now, item_id, user_id),
+            )
+            if plan_id:
+                conn.execute(
+                    """
+                    UPDATE piggy_purchase_plans
+                    SET status = 'COMPLETED', linked_transaction_id = ?,
+                        completed_at = ?, updated_at = ?
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (tx_id, now, now, plan_id, user_id),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE piggy_purchase_plans
+                    SET status = 'COMPLETED', linked_transaction_id = ?,
+                        completed_at = ?, updated_at = ?
+                    WHERE wishlist_item_id = ? AND user_id = ? AND status IN ('ACTIVE', 'PAUSED')
+                    """,
+                    (tx_id, now, now, item_id, user_id),
+                )
+            conn.commit()
+        return self.get_wishlist_item(user_id, item_id)  # type: ignore[return-value]
+
+    # ------------------------------------------------------------------
+    # Feature 10: Challenges
+    # ------------------------------------------------------------------
+
+    def list_challenges(
+        self, user_id: str, status: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if status:
+            clauses.append("status = ?")
+            params.append(status.upper())
+        sql = f"""
+            SELECT * FROM piggy_challenges
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE status WHEN 'ACTIVE' THEN 0 WHEN 'PAUSED' THEN 1 ELSE 2 END ASC,
+                end_date ASC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_challenge(
+        self, user_id: str, challenge_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_challenges WHERE id = ? AND user_id = ?",
+                (challenge_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_challenge(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        chal_id = f"chal_{uuid.uuid4().hex[:12]}"
+        excl_json = _json.dumps(data.get("excluded_categories") or [])
+        with self._get_connection() as conn:
+            if data.get("template_key"):
+                dup = conn.execute(
+                    "SELECT id FROM piggy_challenges WHERE user_id = ? AND template_key = ? AND status IN ('ACTIVE', 'PAUSED')",
+                    (user_id, data["template_key"]),
+                ).fetchone()
+                if dup:
+                    raise ValueError("An active or paused challenge from this template already exists.")
+            conn.execute(
+                """
+                INSERT INTO piggy_challenges (
+                    id, user_id, template_key, title, description, challenge_type,
+                    target_amount, category, excluded_categories_json, linked_jar_id,
+                    linked_budget_plan_id, start_date, end_date, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+                """,
+                (
+                    chal_id,
+                    user_id,
+                    data.get("template_key"),
+                    data["title"],
+                    data.get("description"),
+                    data["challenge_type"],
+                    data.get("target_amount", "0.00"),
+                    data.get("category"),
+                    excl_json,
+                    data.get("linked_jar_id"),
+                    data.get("linked_budget_plan_id"),
+                    data["start_date"],
+                    data["end_date"],
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_challenge(user_id, chal_id)  # type: ignore[return-value]
+
+    def update_challenge(
+        self, user_id: str, challenge_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {
+            "title",
+            "description",
+            "target_amount",
+            "end_date",
+            "status",
+            "completed_at",
+            "paused_at",
+            "abandoned_at",
+        }
+        fields = {k: v for k, v in updates.items() if k in allowed}
+        if not fields:
+            return self.get_challenge(user_id, challenge_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [challenge_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_challenges SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_challenge(user_id, challenge_id)
+
+    def upsert_challenge_milestone(
+        self, user_id: str, challenge_id: str, milestone_pct: int
+    ) -> None:
+        now = _now_iso()
+        ms_id = f"cms_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO piggy_challenge_milestones (
+                    id, challenge_id, user_id, milestone_pct, achieved_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (ms_id, challenge_id, user_id, milestone_pct, now),
+            )
+            conn.commit()
+
+    def list_challenge_milestones(
+        self, user_id: str, challenge_id: str
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_challenge_milestones
+                WHERE challenge_id = ? AND user_id = ?
+                ORDER BY milestone_pct ASC
+                """,
+                (challenge_id, user_id),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
     def mark_intelligence_insight_read(
         self, user_id: str, insight_id: str
     ) -> Optional[Dict[str, Any]]:
@@ -2749,3 +6155,427 @@ class PiggySQLiteRepository:
                 (insight_id, user_id),
             ).fetchone()
             return dict(row) if row else None
+
+    # ------------------------------------------------------------------
+    # Feature 09: Wishlist & Purchase Planner
+    # ------------------------------------------------------------------
+
+    def list_wishlist_items(
+        self,
+        user_id: str,
+        search: Optional[str] = None,
+        category: Optional[str] = None,
+        priority: Optional[str] = None,
+        status: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if search:
+            clauses.append("(LOWER(name) LIKE ? OR LOWER(COALESCE(notes, '')) LIKE ?)")
+            q = f"%{search.strip().lower()}%"
+            params.extend([q, q])
+        if category:
+            clauses.append("category = ?")
+            params.append(category)
+        if priority:
+            clauses.append("priority = ?")
+            params.append(priority.upper())
+        if status:
+            clauses.append("status = ?")
+            params.append(status.upper())
+
+        sql = f"""
+            SELECT * FROM piggy_wishlist_items
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE priority
+                    WHEN 'ESSENTIAL' THEN 0
+                    WHEN 'HIGH' THEN 1
+                    WHEN 'MEDIUM' THEN 2
+                    ELSE 3
+                END ASC,
+                created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_wishlist_item(
+        self, user_id: str, item_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_wishlist_item(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        item_id = f"wish_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_wishlist_items (
+                    id, user_id, name, description, product_url, image_url,
+                    estimated_price, currency, decimal_places, category, priority,
+                    desired_purchase_date, notes, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'INR', 2, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    item_id,
+                    user_id,
+                    data["name"],
+                    data.get("description"),
+                    data.get("product_url"),
+                    data.get("image_url"),
+                    data["estimated_price"],
+                    data.get("category", "Shopping"),
+                    data.get("priority", "MEDIUM"),
+                    data.get("desired_purchase_date"),
+                    data.get("notes"),
+                    data.get("status", "WISHLIST"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ?", (item_id,)
+            ).fetchone()
+            return dict(row)
+
+    def update_wishlist_item(
+        self, user_id: str, item_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {
+            "name",
+            "description",
+            "product_url",
+            "image_url",
+            "estimated_price",
+            "category",
+            "priority",
+            "desired_purchase_date",
+            "notes",
+            "status",
+        }
+        fields = {k: v for k, v in updates.items() if k in allowed and v is not None}
+        if not fields:
+            return self.get_wishlist_item(user_id, item_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [item_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_wishlist_items SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def delete_wishlist_item(self, user_id: str, item_id: str) -> bool:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT status, linked_transaction_id FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            if not row:
+                return False
+            if row["status"] == "PURCHASED" or row["linked_transaction_id"]:
+                raise ValueError("Cannot delete a purchased wishlist item with a linked transaction; archive or cancel it instead.")
+            conn.execute(
+                "DELETE FROM piggy_purchase_plans WHERE wishlist_item_id = ? AND user_id = ?",
+                (item_id, user_id),
+            )
+            conn.execute(
+                "DELETE FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            )
+            conn.commit()
+            return True
+
+    def list_purchase_plans(
+        self, user_id: str, status: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = ["p.user_id = ?"]
+        params: List[Any] = [user_id]
+        if status:
+            clauses.append("p.status = ?")
+            params.append(status.upper())
+        sql = f"""
+            SELECT p.*, w.name AS item_name, w.category AS item_category
+            FROM piggy_purchase_plans p
+            LEFT JOIN piggy_wishlist_items w ON p.wishlist_item_id = w.id
+            WHERE {' AND '.join(clauses)}
+            ORDER BY p.created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_purchase_plan(
+        self, user_id: str, plan_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                """
+                SELECT p.*, w.name AS item_name, w.category AS item_category
+                FROM piggy_purchase_plans p
+                LEFT JOIN piggy_wishlist_items w ON p.wishlist_item_id = w.id
+                WHERE p.id = ? AND p.user_id = ?
+                """,
+                (plan_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_purchase_plan(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        plan_id = f"plan_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_purchase_plans (
+                    id, user_id, wishlist_item_id, target_amount, planned_date,
+                    priority, linked_jar_id, notes, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+                """,
+                (
+                    plan_id,
+                    user_id,
+                    data["wishlist_item_id"],
+                    data["target_amount"],
+                    data.get("planned_date"),
+                    data.get("priority", "MEDIUM"),
+                    data.get("linked_jar_id"),
+                    data.get("notes"),
+                    now,
+                    now,
+                ),
+            )
+            conn.execute(
+                "UPDATE piggy_wishlist_items SET status = 'PLANNED', updated_at = ? WHERE id = ? AND user_id = ? AND status = 'WISHLIST'",
+                (now, data["wishlist_item_id"], user_id),
+            )
+            conn.commit()
+        return self.get_purchase_plan(user_id, plan_id)  # type: ignore[return-value]
+
+    def update_purchase_plan(
+        self, user_id: str, plan_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {"target_amount", "planned_date", "priority", "linked_jar_id", "notes", "status"}
+        fields = {k: v for k, v in updates.items() if k in allowed}
+        if not fields:
+            return self.get_purchase_plan(user_id, plan_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [plan_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_purchase_plans SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_purchase_plan(user_id, plan_id)
+
+    def mark_purchase_completed(
+        self,
+        user_id: str,
+        item_id: str,
+        tx_id: str,
+        actual_price: str,
+        plan_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        with self._get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE;")
+            item_row = conn.execute(
+                "SELECT * FROM piggy_wishlist_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
+            if not item_row:
+                conn.rollback()
+                raise LookupError("Wishlist item not found")
+            if item_row["status"] == "PURCHASED" or item_row["linked_transaction_id"]:
+                conn.rollback()
+                raise ValueError("Wishlist item has already been purchased.")
+            conn.execute(
+                """
+                UPDATE piggy_wishlist_items
+                SET status = 'PURCHASED', actual_price = ?, linked_transaction_id = ?,
+                    purchased_at = ?, updated_at = ?
+                WHERE id = ? AND user_id = ?
+                """,
+                (actual_price, tx_id, now, now, item_id, user_id),
+            )
+            if plan_id:
+                conn.execute(
+                    """
+                    UPDATE piggy_purchase_plans
+                    SET status = 'COMPLETED', linked_transaction_id = ?,
+                        completed_at = ?, updated_at = ?
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (tx_id, now, now, plan_id, user_id),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE piggy_purchase_plans
+                    SET status = 'COMPLETED', linked_transaction_id = ?,
+                        completed_at = ?, updated_at = ?
+                    WHERE wishlist_item_id = ? AND user_id = ? AND status IN ('ACTIVE', 'PAUSED')
+                    """,
+                    (tx_id, now, now, item_id, user_id),
+                )
+            conn.commit()
+        return self.get_wishlist_item(user_id, item_id)  # type: ignore[return-value]
+
+    # ------------------------------------------------------------------
+    # Feature 10: Challenges
+    # ------------------------------------------------------------------
+
+    def list_challenges(
+        self, user_id: str, status: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if status:
+            clauses.append("status = ?")
+            params.append(status.upper())
+        sql = f"""
+            SELECT * FROM piggy_challenges
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE status WHEN 'ACTIVE' THEN 0 WHEN 'PAUSED' THEN 1 ELSE 2 END ASC,
+                end_date ASC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_challenge(
+        self, user_id: str, challenge_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_challenges WHERE id = ? AND user_id = ?",
+                (challenge_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_challenge(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        chal_id = f"chal_{uuid.uuid4().hex[:12]}"
+        excl_json = _json.dumps(data.get("excluded_categories") or [])
+        with self._get_connection() as conn:
+            if data.get("template_key"):
+                dup = conn.execute(
+                    "SELECT id FROM piggy_challenges WHERE user_id = ? AND template_key = ? AND status IN ('ACTIVE', 'PAUSED')",
+                    (user_id, data["template_key"]),
+                ).fetchone()
+                if dup:
+                    raise ValueError("An active or paused challenge from this template already exists.")
+            conn.execute(
+                """
+                INSERT INTO piggy_challenges (
+                    id, user_id, template_key, title, description, challenge_type,
+                    target_amount, category, excluded_categories_json, linked_jar_id,
+                    linked_budget_plan_id, start_date, end_date, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+                """,
+                (
+                    chal_id,
+                    user_id,
+                    data.get("template_key"),
+                    data["title"],
+                    data.get("description"),
+                    data["challenge_type"],
+                    data.get("target_amount", "0.00"),
+                    data.get("category"),
+                    excl_json,
+                    data.get("linked_jar_id"),
+                    data.get("linked_budget_plan_id"),
+                    data["start_date"],
+                    data["end_date"],
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_challenge(user_id, chal_id)  # type: ignore[return-value]
+
+    def update_challenge(
+        self, user_id: str, challenge_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {
+            "title",
+            "description",
+            "target_amount",
+            "end_date",
+            "status",
+            "completed_at",
+            "paused_at",
+            "abandoned_at",
+        }
+        fields = {k: v for k, v in updates.items() if k in allowed}
+        if not fields:
+            return self.get_challenge(user_id, challenge_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [challenge_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_challenges SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_challenge(user_id, challenge_id)
+
+    def upsert_challenge_milestone(
+        self, user_id: str, challenge_id: str, milestone_pct: int
+    ) -> None:
+        now = _now_iso()
+        ms_id = f"cms_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO piggy_challenge_milestones (
+                    id, challenge_id, user_id, milestone_pct, achieved_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (ms_id, challenge_id, user_id, milestone_pct, now),
+            )
+            conn.commit()
+
+    def list_challenge_milestones(
+        self, user_id: str, challenge_id: str
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_challenge_milestones
+                WHERE challenge_id = ? AND user_id = ?
+                ORDER BY milestone_pct ASC
+                """,
+                (challenge_id, user_id),
+            ).fetchall()
+            return [dict(r) for r in rows]

@@ -679,4 +679,146 @@ class PiggyApiService {
     final res = await _apiClient.post('$_prefix/intelligence/insights/$insightId/explain');
     return AIExplanationModel.fromJson(res as Map<String, dynamic>);
   }
+
+  // ---------------------------------------------------------------------------
+  // Feature 09: Wishlist & Purchase Planner
+  // ---------------------------------------------------------------------------
+
+  Future<List<WishlistItemModel>> listWishlistItems({
+    String? search,
+    String? priority,
+    String? status,
+  }) async {
+    final qp = <String, String>{};
+    if (search != null && search.isNotEmpty) qp['search'] = search;
+    if (priority != null && priority.isNotEmpty) qp['priority'] = priority;
+    if (status != null && status.isNotEmpty) qp['status'] = status;
+    final query = qp.isEmpty ? '' : '?${Uri(queryParameters: qp).query}';
+    final res = await _apiClient.get('$_prefix/wishlist$query');
+    return (res as List<dynamic>)
+        .map((e) => WishlistItemModel.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<WishlistItemModel> createWishlistItem({
+    required String name,
+    required String estimatedPrice,
+    String category = 'Shopping',
+    String priority = 'MEDIUM',
+    String? desiredPurchaseDate,
+    String? productUrl,
+    String? notes,
+  }) async {
+    final res = await _apiClient.post(
+      '$_prefix/wishlist',
+      body: {
+        'name': name,
+        'estimated_price': estimatedPrice,
+        'category': category,
+        'priority': priority,
+        if (desiredPurchaseDate != null) 'desired_purchase_date': desiredPurchaseDate,
+        if (productUrl != null && productUrl.isNotEmpty) 'product_url': productUrl,
+        if (notes != null && notes.isNotEmpty) 'notes': notes,
+      },
+    );
+    return WishlistItemModel.fromJson(res as Map<String, dynamic>);
+  }
+
+  Future<void> deleteWishlistItem(String itemId) async {
+    await _apiClient.delete('$_prefix/wishlist/$itemId');
+  }
+
+  Future<AffordabilityAssessmentModel> assessWishlistAffordability(
+    String itemId, {
+    String? linkedJarId,
+  }) async {
+    final query = (linkedJarId != null && linkedJarId.isNotEmpty)
+        ? '?linked_jar_id=${Uri.encodeComponent(linkedJarId)}'
+        : '';
+    final res = await _apiClient.get('$_prefix/wishlist/$itemId/affordability$query');
+    return AffordabilityAssessmentModel.fromJson(res as Map<String, dynamic>);
+  }
+
+  Future<WishlistItemModel> completeWishlistPurchase(
+    String itemId, {
+    required String actualPrice,
+    String category = 'Shopping',
+    String? purchaseDate,
+    String? notes,
+  }) async {
+    final res = await _apiClient.post(
+      '$_prefix/wishlist/$itemId/complete',
+      body: {
+        'actual_price': actualPrice,
+        'category': category,
+        if (purchaseDate != null) 'purchase_date': purchaseDate,
+        if (notes != null && notes.isNotEmpty) 'notes': notes,
+      },
+    );
+    return WishlistItemModel.fromJson(res as Map<String, dynamic>);
+  }
+
+  Future<List<PurchasePlanModel>> listPurchasePlans() async {
+    final res = await _apiClient.get('$_prefix/purchases/plans');
+    return (res as List<dynamic>)
+        .map((e) => PurchasePlanModel.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Feature 10: Challenges
+  // ---------------------------------------------------------------------------
+
+  Future<List<ChallengeCatalogItemModel>> getChallengesCatalog() async {
+    final res = await _apiClient.get('$_prefix/challenges/catalog');
+    return (res as List<dynamic>)
+        .map((e) =>
+            ChallengeCatalogItemModel.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<List<ChallengeModel>> listChallenges() async {
+    final res = await _apiClient.get('$_prefix/challenges');
+    return (res as List<dynamic>)
+        .map((e) => ChallengeModel.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<ChallengeModel> createChallenge({
+    String? templateKey,
+    required String title,
+    String? description,
+    required String challengeType,
+    required String targetAmount,
+    String? category,
+    required String startDate,
+    required String endDate,
+  }) async {
+    final res = await _apiClient.post(
+      '$_prefix/challenges',
+      body: {
+        if (templateKey != null) 'template_key': templateKey,
+        'title': title,
+        if (description != null) 'description': description,
+        'challenge_type': challengeType,
+        'target_amount': targetAmount,
+        if (category != null) 'category': category,
+        'start_date': startDate,
+        'end_date': endDate,
+      },
+    );
+    return ChallengeModel.fromJson(res as Map<String, dynamic>);
+  }
+
+  Future<void> pauseChallenge(String id) async {
+    await _apiClient.post('$_prefix/challenges/$id/pause');
+  }
+
+  Future<void> resumeChallenge(String id) async {
+    await _apiClient.post('$_prefix/challenges/$id/resume');
+  }
+
+  Future<void> abandonChallenge(String id) async {
+    await _apiClient.post('$_prefix/challenges/$id/abandon');
+  }
 }

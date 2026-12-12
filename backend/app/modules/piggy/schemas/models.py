@@ -914,3 +914,233 @@ class AIExplanationResponse(BaseModel):
     provider: Optional[str] = None
     explanation: str
     is_ai_generated: bool
+
+
+# ---------------------------------------------------------------------------
+# Feature 09: Wishlist & Purchase Planner
+# ---------------------------------------------------------------------------
+
+
+class WishlistPriority(str, Enum):
+    LOW = "LOW"
+    MEDIUM = "MEDIUM"
+    HIGH = "HIGH"
+    ESSENTIAL = "ESSENTIAL"
+
+
+class WishlistStatus(str, Enum):
+    WISHLIST = "WISHLIST"
+    PLANNED = "PLANNED"
+    SAVING = "SAVING"
+    READY_TO_PURCHASE = "READY_TO_PURCHASE"
+    PURCHASED = "PURCHASED"
+    CANCELLED = "CANCELLED"
+
+
+class PurchasePlanStatus(str, Enum):
+    ACTIVE = "ACTIVE"
+    PAUSED = "PAUSED"
+    COMPLETED = "COMPLETED"
+    CANCELLED = "CANCELLED"
+
+
+class AffordabilityOutcome(str, Enum):
+    COMFORTABLE = "COMFORTABLE"
+    AFFORDABLE_WITH_CAUTION = "AFFORDABLE_WITH_CAUTION"
+    NOT_RECOMMENDED = "NOT_RECOMMENDED"
+    INSUFFICIENT_DATA = "INSUFFICIENT_DATA"
+
+
+class WishlistItemCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=160)
+    description: Optional[str] = Field(default=None, max_length=500)
+    product_url: Optional[str] = Field(default=None, max_length=500)
+    image_url: Optional[str] = Field(default=None, max_length=500)
+    estimated_price: str
+    category: str = Field(default="Shopping", min_length=1, max_length=80)
+    priority: WishlistPriority = WishlistPriority.MEDIUM
+    desired_purchase_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
+class WishlistItemUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    description: Optional[str] = Field(default=None, max_length=500)
+    product_url: Optional[str] = Field(default=None, max_length=500)
+    image_url: Optional[str] = Field(default=None, max_length=500)
+    estimated_price: Optional[str] = None
+    category: Optional[str] = Field(default=None, min_length=1, max_length=80)
+    priority: Optional[WishlistPriority] = None
+    desired_purchase_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    notes: Optional[str] = Field(default=None, max_length=500)
+    status: Optional[WishlistStatus] = None
+
+
+class WishlistItemResponse(BaseModel):
+    id: str
+    user_id: str
+    name: str
+    description: Optional[str] = None
+    product_url: Optional[str] = None
+    image_url: Optional[str] = None
+    estimated_price: str
+    currency: str
+    decimal_places: int
+    category: str
+    priority: WishlistPriority
+    desired_purchase_date: Optional[str] = None
+    notes: Optional[str] = None
+    status: WishlistStatus
+    actual_price: Optional[str] = None
+    linked_transaction_id: Optional[str] = None
+    purchased_at: Optional[str] = None
+    created_at: str
+    updated_at: str
+
+
+class PurchasePlanCreate(BaseModel):
+    wishlist_item_id: str
+    target_amount: str
+    planned_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    priority: WishlistPriority = WishlistPriority.MEDIUM
+    linked_jar_id: Optional[str] = None
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
+class PurchasePlanUpdate(BaseModel):
+    target_amount: Optional[str] = None
+    planned_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    priority: Optional[WishlistPriority] = None
+    linked_jar_id: Optional[str] = None
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
+class PurchasePlanResponse(BaseModel):
+    id: str
+    user_id: str
+    wishlist_item_id: str
+    item_name: Optional[str] = None
+    item_category: Optional[str] = None
+    target_amount: str
+    planned_date: Optional[str] = None
+    priority: WishlistPriority
+    linked_jar_id: Optional[str] = None
+    jar_saved_amount: str = "0.00"
+    remaining_amount: str = "0.00"
+    progress_pct: str = "0.00"
+    notes: Optional[str] = None
+    status: PurchasePlanStatus
+    linked_transaction_id: Optional[str] = None
+    completed_at: Optional[str] = None
+    created_at: str
+    updated_at: str
+
+
+class AffordabilityAssessmentResponse(BaseModel):
+    wishlist_item_id: str
+    estimated_price: str
+    available_balance: str
+    linked_jar_balance: str = "0.00"
+    upcoming_bills_total: str
+    pending_recurring_total: str
+    remaining_projected_balance: str
+    outcome: AffordabilityOutcome
+    explanation: str
+    limitations: str
+    assessed_at: str
+
+
+class PurchaseCompleteRequest(BaseModel):
+    actual_price: str
+    category: str = Field(default="Shopping", min_length=1, max_length=80)
+    account_id: Optional[str] = None
+    payment_method: Optional[str] = Field(default=None, max_length=60)
+    purchase_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    notes: Optional[str] = Field(default=None, max_length=500)
+    linked_jar_id: Optional[str] = None
+    plan_id: Optional[str] = None
+
+
+# ---------------------------------------------------------------------------
+# Feature 10: Challenges
+# ---------------------------------------------------------------------------
+
+
+class ChallengeType(str, Enum):
+    SAVINGS_TARGET = "SAVINGS_TARGET"
+    NO_SPEND = "NO_SPEND"
+    CATEGORY_SPENDING = "CATEGORY_SPENDING"
+    BUDGET_ADHERENCE = "BUDGET_ADHERENCE"
+    JAR_CONTRIBUTION = "JAR_CONTRIBUTION"
+
+
+class ChallengeStatus(str, Enum):
+    ACTIVE = "ACTIVE"
+    PAUSED = "PAUSED"
+    COMPLETED = "COMPLETED"
+    EXPIRED = "EXPIRED"
+    ABANDONED = "ABANDONED"
+
+
+class ChallengeCatalogItem(BaseModel):
+    template_key: str
+    title: str
+    description: str
+    challenge_type: ChallengeType
+    suggested_target_amount: str
+    suggested_days: int
+    category: Optional[str] = None
+
+
+class ChallengeCreate(BaseModel):
+    template_key: Optional[str] = None
+    title: str = Field(..., min_length=1, max_length=160)
+    description: Optional[str] = Field(default=None, max_length=500)
+    challenge_type: ChallengeType
+    target_amount: str = "0.00"
+    category: Optional[str] = Field(default=None, max_length=80)
+    excluded_categories: List[str] = Field(default_factory=list)
+    linked_jar_id: Optional[str] = None
+    linked_budget_plan_id: Optional[str] = None
+    start_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    end_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+class ChallengeUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    description: Optional[str] = Field(default=None, max_length=500)
+    target_amount: Optional[str] = None
+    end_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+class ChallengeMilestoneResponse(BaseModel):
+    id: str
+    challenge_id: str
+    milestone_pct: int
+    achieved_at: str
+
+
+class ChallengeResponse(BaseModel):
+    id: str
+    user_id: str
+    template_key: Optional[str] = None
+    title: str
+    description: Optional[str] = None
+    challenge_type: ChallengeType
+    target_amount: str
+    current_value: str = "0.00"
+    remaining_value: str = "0.00"
+    progress_pct: str = "0.00"
+    category: Optional[str] = None
+    excluded_categories: List[str] = Field(default_factory=list)
+    linked_jar_id: Optional[str] = None
+    linked_budget_plan_id: Optional[str] = None
+    start_date: str
+    end_date: str
+    days_elapsed: int = 0
+    days_remaining: int = 0
+    status: ChallengeStatus
+    milestones: List[ChallengeMilestoneResponse] = Field(default_factory=list)
+    completed_at: Optional[str] = None
+    created_at: str
+    updated_at: str

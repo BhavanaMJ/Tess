@@ -10,13 +10,25 @@ from app.platform.notifications import NotificationCategory, PlatformNotificatio
 from ..repositories.sqlite_repo import PiggySQLiteRepository
 from ..schemas.models import (
     AIExplanationResponse,
+    AffordabilityAssessmentResponse,
+    ChallengeCatalogItem,
+    ChallengeCreate,
+    ChallengeResponse,
+    ChallengeUpdate,
     IntelligenceInsightResponse,
     IntelligenceOverviewResponse,
     ProcessDueResponse,
+    PurchaseCompleteRequest,
+    PurchasePlanCreate,
+    PurchasePlanResponse,
+    PurchasePlanUpdate,
     RecurringOccurrenceResponse,
     RecurringScheduleCreate,
     RecurringScheduleResponse,
     RecurringScheduleUpdate,
+    WishlistItemCreate,
+    WishlistItemResponse,
+    WishlistItemUpdate,
     AccountCreate,
     AccountResponse,
     AnalyticsOverviewResponse,
@@ -59,6 +71,8 @@ from ..schemas.models import (
 )
 from ..services.dashboard_service import PiggyDashboardService
 from ..services.intelligence_service import PiggyIntelligenceService
+from ..services.challenges_service import PiggyChallengesService
+from ..services.wishlist_service import PiggyWishlistService
 
 router = APIRouter(tags=["piggy"])
 
@@ -1105,6 +1119,7 @@ async def explain_intelligence_insight(
     return res
 
 
+
 @router.get("/recurring/schedules/{schedule_id}", response_model=RecurringScheduleResponse)
 def get_recurring_schedule(
     schedule_id: str,
@@ -1223,6 +1238,7 @@ async def explain_intelligence_insight(
     if not res:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
     return res
+
     if not s:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recurring schedule not found")
     return s
@@ -1333,6 +1349,7 @@ async def explain_intelligence_insight(
     if not res:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
     return res
+
     if not s:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recurring schedule not found")
     return s
@@ -1443,6 +1460,7 @@ async def explain_intelligence_insight(
     if not res:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
     return res
+
     if not s:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recurring schedule not found")
     return s
@@ -1605,6 +1623,7 @@ async def explain_intelligence_insight(
     return res
 
 
+
 @router.post("/recurring/occurrences/{occ_id}/skip", response_model=RecurringOccurrenceResponse)
 def skip_occurrence(
     occ_id: str,
@@ -1711,3 +1730,315 @@ async def explain_intelligence_insight(
     if not res:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
     return res
+
+
+# ---------------------------------------------------------------------------
+# Feature 09: Wishlist & Purchase Planner
+# ---------------------------------------------------------------------------
+
+
+def get_wishlist_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyWishlistService:
+    return PiggyWishlistService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/wishlist", response_model=List[WishlistItemResponse])
+def list_wishlist_items(
+    search: Optional[str] = Query(default=None),
+    category: Optional[str] = Query(default=None),
+    priority: Optional[str] = Query(default=None),
+    status_filter: Optional[str] = Query(default=None, alias="status"),
+    user: Any = Depends(get_current_user),
+    wl: PiggyWishlistService = Depends(get_wishlist_service),
+) -> List[WishlistItemResponse]:
+    return wl.list_items(
+        get_user_id(user),
+        search=search,
+        category=category,
+        priority=priority,
+        status=status_filter,
+    )
+
+
+@router.post("/wishlist", response_model=WishlistItemResponse, status_code=status.HTTP_201_CREATED)
+def create_wishlist_item(
+    payload: WishlistItemCreate,
+    user: Any = Depends(get_current_user),
+    wl: PiggyWishlistService = Depends(get_wishlist_service),
+) -> WishlistItemResponse:
+    try:
+        return wl.create_item(get_user_id(user), payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.get("/wishlist/{item_id}", response_model=WishlistItemResponse)
+def get_wishlist_item(
+    item_id: str,
+    user: Any = Depends(get_current_user),
+    wl: PiggyWishlistService = Depends(get_wishlist_service),
+) -> WishlistItemResponse:
+    item = wl.get_item(get_user_id(user), item_id)
+    if not item:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Wishlist item not found")
+    return item
+
+
+@router.patch("/wishlist/{item_id}", response_model=WishlistItemResponse)
+def update_wishlist_item(
+    item_id: str,
+    payload: WishlistItemUpdate,
+    user: Any = Depends(get_current_user),
+    wl: PiggyWishlistService = Depends(get_wishlist_service),
+) -> WishlistItemResponse:
+    try:
+        item = wl.update_item(get_user_id(user), item_id, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not item:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Wishlist item not found")
+    return item
+
+
+@router.delete("/wishlist/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_wishlist_item(
+    item_id: str,
+    user: Any = Depends(get_current_user),
+    wl: PiggyWishlistService = Depends(get_wishlist_service),
+) -> None:
+    try:
+        ok = wl.delete_item(get_user_id(user), item_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not ok:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Wishlist item not found")
+
+
+@router.get("/wishlist/{item_id}/affordability", response_model=AffordabilityAssessmentResponse)
+def assess_wishlist_affordability(
+    item_id: str,
+    linked_jar_id: Optional[str] = Query(default=None),
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    wl: PiggyWishlistService = Depends(get_wishlist_service),
+) -> AffordabilityAssessmentResponse:
+    try:
+        return wl.assess_affordability(
+            get_user_id(user),
+            item_id,
+            linked_jar_id=linked_jar_id,
+            reference_date=reference_date,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.post("/wishlist/{item_id}/complete", response_model=WishlistItemResponse)
+def complete_wishlist_purchase(
+    item_id: str,
+    payload: PurchaseCompleteRequest,
+    user: Any = Depends(get_current_user),
+    wl: PiggyWishlistService = Depends(get_wishlist_service),
+) -> WishlistItemResponse:
+    try:
+        return wl.complete_purchase(get_user_id(user), item_id, payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.get("/purchases/plans", response_model=List[PurchasePlanResponse])
+def list_purchase_plans(
+    status_filter: Optional[str] = Query(default=None, alias="status"),
+    user: Any = Depends(get_current_user),
+    wl: PiggyWishlistService = Depends(get_wishlist_service),
+) -> List[PurchasePlanResponse]:
+    return wl.list_plans(get_user_id(user), status=status_filter)
+
+
+@router.post("/purchases/plans", response_model=PurchasePlanResponse, status_code=status.HTTP_201_CREATED)
+def create_purchase_plan(
+    payload: PurchasePlanCreate,
+    user: Any = Depends(get_current_user),
+    wl: PiggyWishlistService = Depends(get_wishlist_service),
+) -> PurchasePlanResponse:
+    try:
+        return wl.create_plan(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.patch("/purchases/plans/{plan_id}", response_model=PurchasePlanResponse)
+def update_purchase_plan(
+    plan_id: str,
+    payload: PurchasePlanUpdate,
+    user: Any = Depends(get_current_user),
+    wl: PiggyWishlistService = Depends(get_wishlist_service),
+) -> PurchasePlanResponse:
+    try:
+        plan = wl.update_plan(get_user_id(user), plan_id, payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not plan:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Purchase plan not found")
+    return plan
+
+
+@router.post("/purchases/plans/{plan_id}/pause", response_model=PurchasePlanResponse)
+def pause_purchase_plan(
+    plan_id: str,
+    user: Any = Depends(get_current_user),
+    wl: PiggyWishlistService = Depends(get_wishlist_service),
+) -> PurchasePlanResponse:
+    plan = wl.set_plan_status(get_user_id(user), plan_id, "PAUSED")
+    if not plan:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Purchase plan not found")
+    return plan
+
+
+@router.post("/purchases/plans/{plan_id}/resume", response_model=PurchasePlanResponse)
+def resume_purchase_plan(
+    plan_id: str,
+    user: Any = Depends(get_current_user),
+    wl: PiggyWishlistService = Depends(get_wishlist_service),
+) -> PurchasePlanResponse:
+    plan = wl.set_plan_status(get_user_id(user), plan_id, "ACTIVE")
+    if not plan:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Purchase plan not found")
+    return plan
+
+
+@router.post("/purchases/plans/{plan_id}/cancel", response_model=PurchasePlanResponse)
+def cancel_purchase_plan(
+    plan_id: str,
+    user: Any = Depends(get_current_user),
+    wl: PiggyWishlistService = Depends(get_wishlist_service),
+) -> PurchasePlanResponse:
+    plan = wl.set_plan_status(get_user_id(user), plan_id, "CANCELLED")
+    if not plan:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Purchase plan not found")
+    return plan
+
+
+# ---------------------------------------------------------------------------
+# Feature 10: Challenges
+# ---------------------------------------------------------------------------
+
+
+def get_challenges_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyChallengesService:
+    return PiggyChallengesService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/challenges/catalog", response_model=List[ChallengeCatalogItem])
+def get_challenges_catalog(
+    ch: PiggyChallengesService = Depends(get_challenges_service),
+) -> List[ChallengeCatalogItem]:
+    return ch.get_catalog()
+
+
+@router.get("/challenges", response_model=List[ChallengeResponse])
+def list_challenges(
+    status_filter: Optional[str] = Query(default=None, alias="status"),
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    ch: PiggyChallengesService = Depends(get_challenges_service),
+) -> List[ChallengeResponse]:
+    return ch.list_challenges(
+        get_user_id(user), status=status_filter, reference_date=reference_date
+    )
+
+
+@router.post("/challenges", response_model=ChallengeResponse, status_code=status.HTTP_201_CREATED)
+def create_challenge(
+    payload: ChallengeCreate,
+    user: Any = Depends(get_current_user),
+    ch: PiggyChallengesService = Depends(get_challenges_service),
+) -> ChallengeResponse:
+    try:
+        return ch.create_challenge(get_user_id(user), payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.get("/challenges/{challenge_id}", response_model=ChallengeResponse)
+def get_challenge(
+    challenge_id: str,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    ch: PiggyChallengesService = Depends(get_challenges_service),
+) -> ChallengeResponse:
+    c = ch.get_challenge(get_user_id(user), challenge_id, reference_date=reference_date)
+    if not c:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Challenge not found")
+    return c
+
+
+@router.patch("/challenges/{challenge_id}", response_model=ChallengeResponse)
+def update_challenge(
+    challenge_id: str,
+    payload: ChallengeUpdate,
+    user: Any = Depends(get_current_user),
+    ch: PiggyChallengesService = Depends(get_challenges_service),
+) -> ChallengeResponse:
+    try:
+        c = ch.update_challenge(get_user_id(user), challenge_id, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not c:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Challenge not found")
+    return c
+
+
+@router.post("/challenges/{challenge_id}/pause", response_model=ChallengeResponse)
+def pause_challenge(
+    challenge_id: str,
+    user: Any = Depends(get_current_user),
+    ch: PiggyChallengesService = Depends(get_challenges_service),
+) -> ChallengeResponse:
+    try:
+        c = ch.transition_status(get_user_id(user), challenge_id, "PAUSED")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not c:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Challenge not found")
+    return c
+
+
+@router.post("/challenges/{challenge_id}/resume", response_model=ChallengeResponse)
+def resume_challenge(
+    challenge_id: str,
+    user: Any = Depends(get_current_user),
+    ch: PiggyChallengesService = Depends(get_challenges_service),
+) -> ChallengeResponse:
+    try:
+        c = ch.transition_status(get_user_id(user), challenge_id, "ACTIVE")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not c:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Challenge not found")
+    return c
+
+
+@router.post("/challenges/{challenge_id}/abandon", response_model=ChallengeResponse)
+def abandon_challenge(
+    challenge_id: str,
+    user: Any = Depends(get_current_user),
+    ch: PiggyChallengesService = Depends(get_challenges_service),
+) -> ChallengeResponse:
+    try:
+        c = ch.transition_status(get_user_id(user), challenge_id, "ABANDONED")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not c:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Challenge not found")
+    return c

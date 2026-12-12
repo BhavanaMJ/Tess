@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:tess/piggy/features/dashboard/screens/challenges_screen.dart';
+import 'package:tess/piggy/features/dashboard/screens/wishlist_planner_screen.dart';
 import '../../../theme/piggy_colors.dart';
 import '../../../theme/piggy_spacing.dart';
 import '../../../theme/piggy_typography.dart';
@@ -253,6 +255,28 @@ class _SavingsGoalsScreenState extends State<SavingsGoalsScreen> {
       appBar: AppBar(
         title: const Text('Savings Jars'),
         actions: [
+          IconButton(
+            tooltip: 'Challenges',
+            icon: const Icon(Icons.emoji_events_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => ChallengesScreen(
+                  controller: widget.controller,
+                ),
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Wishlist & Purchase Planner',
+            icon: const Icon(Icons.shopping_bag_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => WishlistPlannerScreen(
+                  controller: widget.controller,
+                ),
+              ),
+            ),
+          ),
           IconButton(
             tooltip: 'Create Goal',
             icon: const Icon(Icons.add_rounded),
