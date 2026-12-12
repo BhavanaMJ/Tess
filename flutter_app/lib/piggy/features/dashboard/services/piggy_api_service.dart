@@ -864,4 +864,18 @@ class PiggyApiService {
   Future<void> endStreak(String id) async {
     await _apiClient.post('$_prefix/streaks/$id/end');
   }
+
+  // ---------------------------------------------------------------------------
+  // Feature 12: Financial Health Score
+  // ---------------------------------------------------------------------------
+
+  Future<HealthScoreModel> getHealthScore() async {
+    final res = await _apiClient.get('$_prefix/health-score');
+    return HealthScoreModel.fromJson(res as Map<String, dynamic>);
+  }
+
+  Future<HealthScoreModel> refreshHealthScore() async {
+    final res = await _apiClient.post('$_prefix/health-score/refresh');
+    return HealthScoreModel.fromJson(res as Map<String, dynamic>);
+  }
 }

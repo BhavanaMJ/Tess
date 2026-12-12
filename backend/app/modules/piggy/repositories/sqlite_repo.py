@@ -64,6 +64,11 @@ _MIGRATION_018_PATH = (
     / "migrations"
     / "018_piggy_savings_streaks.sql"
 )
+_MIGRATION_019_PATH = (
+    Path(__file__).resolve().parent.parent.parent.parent.parent
+    / "migrations"
+    / "019_piggy_financial_health_score.sql"
+)
 
 _BUILTIN_EXPENSE_CATEGORIES = [
     ("cat_exp_food", "Food & Dining", "restaurant", "#ED8298"),
@@ -122,6 +127,7 @@ class PiggySQLiteRepository:
         sql_016 = _MIGRATION_016_PATH.read_text(encoding="utf-8")
         sql_017 = _MIGRATION_017_PATH.read_text(encoding="utf-8")
         sql_018 = _MIGRATION_018_PATH.read_text(encoding="utf-8")
+        sql_019 = _MIGRATION_019_PATH.read_text(encoding="utf-8")
         with self._get_connection() as conn:
             conn.executescript(sql)
             conn.executescript(sql_010)
@@ -133,6 +139,7 @@ class PiggySQLiteRepository:
             conn.executescript(sql_016)
             conn.executescript(sql_017)
             conn.executescript(sql_018)
+            conn.executescript(sql_019)
             cols = {
                 row["name"]
                 for row in conn.execute("PRAGMA table_info(piggy_transactions)").fetchall()
@@ -2769,6 +2776,97 @@ class PiggySQLiteRepository:
             rows = conn.execute(sql, tuple(params)).fetchall()
             return [dict(r) for r in rows]
 
+    # ------------------------------------------------------------------
+    # Feature 12: Financial Health Score
+    # ------------------------------------------------------------------
+
+    def upsert_health_snapshot(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        dims_json = _json.dumps(data["dimensions"])
+        recs_json = _json.dumps(data["recommendations"])
+        with self._get_connection() as conn:
+            existing = conn.execute(
+                """
+                SELECT id FROM piggy_financial_health_snapshots
+                WHERE user_id = ? AND period_label = ? AND formula_version = ?
+                """,
+                (user_id, data["period_label"], data["formula_version"]),
+            ).fetchone()
+            if existing:
+                snap_id = existing["id"]
+                conn.execute(
+                    """
+                    UPDATE piggy_financial_health_snapshots
+                    SET overall_score = ?, band = ?, is_provisional = ?,
+                        confidence_level = ?, data_coverage_pct = ?,
+                        dimensions_json = ?, recommendations_json = ?, updated_at = ?
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (
+                        data["overall_score"],
+                        data["band"],
+                        1 if data["is_provisional"] else 0,
+                        data["confidence_level"],
+                        data["data_coverage_pct"],
+                        dims_json,
+                        recs_json,
+                        now,
+                        snap_id,
+                        user_id,
+                    ),
+                )
+            else:
+                snap_id = f"fhs_{uuid.uuid4().hex[:12]}"
+                conn.execute(
+                    """
+                    INSERT INTO piggy_financial_health_snapshots (
+                        id, user_id, period_label, formula_version, overall_score,
+                        band, is_provisional, confidence_level, data_coverage_pct,
+                        dimensions_json, recommendations_json, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        snap_id,
+                        user_id,
+                        data["period_label"],
+                        data["formula_version"],
+                        data["overall_score"],
+                        data["band"],
+                        1 if data["is_provisional"] else 0,
+                        data["confidence_level"],
+                        data["data_coverage_pct"],
+                        dims_json,
+                        recs_json,
+                        now,
+                        now,
+                    ),
+                )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_financial_health_snapshots WHERE id = ?",
+                (snap_id,),
+            ).fetchone()
+            return dict(row)
+
+    def list_health_snapshots(
+        self, user_id: str, limit: int = 12
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_financial_health_snapshots
+                WHERE user_id = ?
+                ORDER BY period_label DESC, created_at DESC
+                LIMIT ?
+                """,
+                (user_id, limit),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
     def upsert_intelligence_insights(
         self, user_id: str, insights: List[Dict[str, Any]]
     ) -> List[Dict[str, Any]]:
@@ -3418,6 +3516,97 @@ class PiggySQLiteRepository:
             rows = conn.execute(sql, tuple(params)).fetchall()
             return [dict(r) for r in rows]
 
+    # ------------------------------------------------------------------
+    # Feature 12: Financial Health Score
+    # ------------------------------------------------------------------
+
+    def upsert_health_snapshot(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        dims_json = _json.dumps(data["dimensions"])
+        recs_json = _json.dumps(data["recommendations"])
+        with self._get_connection() as conn:
+            existing = conn.execute(
+                """
+                SELECT id FROM piggy_financial_health_snapshots
+                WHERE user_id = ? AND period_label = ? AND formula_version = ?
+                """,
+                (user_id, data["period_label"], data["formula_version"]),
+            ).fetchone()
+            if existing:
+                snap_id = existing["id"]
+                conn.execute(
+                    """
+                    UPDATE piggy_financial_health_snapshots
+                    SET overall_score = ?, band = ?, is_provisional = ?,
+                        confidence_level = ?, data_coverage_pct = ?,
+                        dimensions_json = ?, recommendations_json = ?, updated_at = ?
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (
+                        data["overall_score"],
+                        data["band"],
+                        1 if data["is_provisional"] else 0,
+                        data["confidence_level"],
+                        data["data_coverage_pct"],
+                        dims_json,
+                        recs_json,
+                        now,
+                        snap_id,
+                        user_id,
+                    ),
+                )
+            else:
+                snap_id = f"fhs_{uuid.uuid4().hex[:12]}"
+                conn.execute(
+                    """
+                    INSERT INTO piggy_financial_health_snapshots (
+                        id, user_id, period_label, formula_version, overall_score,
+                        band, is_provisional, confidence_level, data_coverage_pct,
+                        dimensions_json, recommendations_json, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        snap_id,
+                        user_id,
+                        data["period_label"],
+                        data["formula_version"],
+                        data["overall_score"],
+                        data["band"],
+                        1 if data["is_provisional"] else 0,
+                        data["confidence_level"],
+                        data["data_coverage_pct"],
+                        dims_json,
+                        recs_json,
+                        now,
+                        now,
+                    ),
+                )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_financial_health_snapshots WHERE id = ?",
+                (snap_id,),
+            ).fetchone()
+            return dict(row)
+
+    def list_health_snapshots(
+        self, user_id: str, limit: int = 12
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_financial_health_snapshots
+                WHERE user_id = ?
+                ORDER BY period_label DESC, created_at DESC
+                LIMIT ?
+                """,
+                (user_id, limit),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
     def mark_intelligence_insight_read(
         self, user_id: str, insight_id: str
     ) -> Optional[Dict[str, Any]]:
@@ -3995,6 +4184,97 @@ class PiggySQLiteRepository:
         """
         with self._get_connection() as conn:
             rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    # ------------------------------------------------------------------
+    # Feature 12: Financial Health Score
+    # ------------------------------------------------------------------
+
+    def upsert_health_snapshot(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        dims_json = _json.dumps(data["dimensions"])
+        recs_json = _json.dumps(data["recommendations"])
+        with self._get_connection() as conn:
+            existing = conn.execute(
+                """
+                SELECT id FROM piggy_financial_health_snapshots
+                WHERE user_id = ? AND period_label = ? AND formula_version = ?
+                """,
+                (user_id, data["period_label"], data["formula_version"]),
+            ).fetchone()
+            if existing:
+                snap_id = existing["id"]
+                conn.execute(
+                    """
+                    UPDATE piggy_financial_health_snapshots
+                    SET overall_score = ?, band = ?, is_provisional = ?,
+                        confidence_level = ?, data_coverage_pct = ?,
+                        dimensions_json = ?, recommendations_json = ?, updated_at = ?
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (
+                        data["overall_score"],
+                        data["band"],
+                        1 if data["is_provisional"] else 0,
+                        data["confidence_level"],
+                        data["data_coverage_pct"],
+                        dims_json,
+                        recs_json,
+                        now,
+                        snap_id,
+                        user_id,
+                    ),
+                )
+            else:
+                snap_id = f"fhs_{uuid.uuid4().hex[:12]}"
+                conn.execute(
+                    """
+                    INSERT INTO piggy_financial_health_snapshots (
+                        id, user_id, period_label, formula_version, overall_score,
+                        band, is_provisional, confidence_level, data_coverage_pct,
+                        dimensions_json, recommendations_json, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        snap_id,
+                        user_id,
+                        data["period_label"],
+                        data["formula_version"],
+                        data["overall_score"],
+                        data["band"],
+                        1 if data["is_provisional"] else 0,
+                        data["confidence_level"],
+                        data["data_coverage_pct"],
+                        dims_json,
+                        recs_json,
+                        now,
+                        now,
+                    ),
+                )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_financial_health_snapshots WHERE id = ?",
+                (snap_id,),
+            ).fetchone()
+            return dict(row)
+
+    def list_health_snapshots(
+        self, user_id: str, limit: int = 12
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_financial_health_snapshots
+                WHERE user_id = ?
+                ORDER BY period_label DESC, created_at DESC
+                LIMIT ?
+                """,
+                (user_id, limit),
+            ).fetchall()
             return [dict(r) for r in rows]
 
     def approve_occurrence(self, user_id: str, occ_id: str) -> Dict[str, Any]:
@@ -4685,6 +4965,97 @@ class PiggySQLiteRepository:
             rows = conn.execute(sql, tuple(params)).fetchall()
             return [dict(r) for r in rows]
 
+    # ------------------------------------------------------------------
+    # Feature 12: Financial Health Score
+    # ------------------------------------------------------------------
+
+    def upsert_health_snapshot(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        dims_json = _json.dumps(data["dimensions"])
+        recs_json = _json.dumps(data["recommendations"])
+        with self._get_connection() as conn:
+            existing = conn.execute(
+                """
+                SELECT id FROM piggy_financial_health_snapshots
+                WHERE user_id = ? AND period_label = ? AND formula_version = ?
+                """,
+                (user_id, data["period_label"], data["formula_version"]),
+            ).fetchone()
+            if existing:
+                snap_id = existing["id"]
+                conn.execute(
+                    """
+                    UPDATE piggy_financial_health_snapshots
+                    SET overall_score = ?, band = ?, is_provisional = ?,
+                        confidence_level = ?, data_coverage_pct = ?,
+                        dimensions_json = ?, recommendations_json = ?, updated_at = ?
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (
+                        data["overall_score"],
+                        data["band"],
+                        1 if data["is_provisional"] else 0,
+                        data["confidence_level"],
+                        data["data_coverage_pct"],
+                        dims_json,
+                        recs_json,
+                        now,
+                        snap_id,
+                        user_id,
+                    ),
+                )
+            else:
+                snap_id = f"fhs_{uuid.uuid4().hex[:12]}"
+                conn.execute(
+                    """
+                    INSERT INTO piggy_financial_health_snapshots (
+                        id, user_id, period_label, formula_version, overall_score,
+                        band, is_provisional, confidence_level, data_coverage_pct,
+                        dimensions_json, recommendations_json, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        snap_id,
+                        user_id,
+                        data["period_label"],
+                        data["formula_version"],
+                        data["overall_score"],
+                        data["band"],
+                        1 if data["is_provisional"] else 0,
+                        data["confidence_level"],
+                        data["data_coverage_pct"],
+                        dims_json,
+                        recs_json,
+                        now,
+                        now,
+                    ),
+                )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_financial_health_snapshots WHERE id = ?",
+                (snap_id,),
+            ).fetchone()
+            return dict(row)
+
+    def list_health_snapshots(
+        self, user_id: str, limit: int = 12
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_financial_health_snapshots
+                WHERE user_id = ?
+                ORDER BY period_label DESC, created_at DESC
+                LIMIT ?
+                """,
+                (user_id, limit),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
     def upsert_intelligence_insights(
         self, user_id: str, insights: List[Dict[str, Any]]
     ) -> List[Dict[str, Any]]:
@@ -5334,6 +5705,97 @@ class PiggySQLiteRepository:
             rows = conn.execute(sql, tuple(params)).fetchall()
             return [dict(r) for r in rows]
 
+    # ------------------------------------------------------------------
+    # Feature 12: Financial Health Score
+    # ------------------------------------------------------------------
+
+    def upsert_health_snapshot(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        dims_json = _json.dumps(data["dimensions"])
+        recs_json = _json.dumps(data["recommendations"])
+        with self._get_connection() as conn:
+            existing = conn.execute(
+                """
+                SELECT id FROM piggy_financial_health_snapshots
+                WHERE user_id = ? AND period_label = ? AND formula_version = ?
+                """,
+                (user_id, data["period_label"], data["formula_version"]),
+            ).fetchone()
+            if existing:
+                snap_id = existing["id"]
+                conn.execute(
+                    """
+                    UPDATE piggy_financial_health_snapshots
+                    SET overall_score = ?, band = ?, is_provisional = ?,
+                        confidence_level = ?, data_coverage_pct = ?,
+                        dimensions_json = ?, recommendations_json = ?, updated_at = ?
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (
+                        data["overall_score"],
+                        data["band"],
+                        1 if data["is_provisional"] else 0,
+                        data["confidence_level"],
+                        data["data_coverage_pct"],
+                        dims_json,
+                        recs_json,
+                        now,
+                        snap_id,
+                        user_id,
+                    ),
+                )
+            else:
+                snap_id = f"fhs_{uuid.uuid4().hex[:12]}"
+                conn.execute(
+                    """
+                    INSERT INTO piggy_financial_health_snapshots (
+                        id, user_id, period_label, formula_version, overall_score,
+                        band, is_provisional, confidence_level, data_coverage_pct,
+                        dimensions_json, recommendations_json, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        snap_id,
+                        user_id,
+                        data["period_label"],
+                        data["formula_version"],
+                        data["overall_score"],
+                        data["band"],
+                        1 if data["is_provisional"] else 0,
+                        data["confidence_level"],
+                        data["data_coverage_pct"],
+                        dims_json,
+                        recs_json,
+                        now,
+                        now,
+                    ),
+                )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_financial_health_snapshots WHERE id = ?",
+                (snap_id,),
+            ).fetchone()
+            return dict(row)
+
+    def list_health_snapshots(
+        self, user_id: str, limit: int = 12
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_financial_health_snapshots
+                WHERE user_id = ?
+                ORDER BY period_label DESC, created_at DESC
+                LIMIT ?
+                """,
+                (user_id, limit),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
     def mark_intelligence_insight_read(
         self, user_id: str, insight_id: str
     ) -> Optional[Dict[str, Any]]:
@@ -5911,6 +6373,97 @@ class PiggySQLiteRepository:
         """
         with self._get_connection() as conn:
             rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    # ------------------------------------------------------------------
+    # Feature 12: Financial Health Score
+    # ------------------------------------------------------------------
+
+    def upsert_health_snapshot(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        dims_json = _json.dumps(data["dimensions"])
+        recs_json = _json.dumps(data["recommendations"])
+        with self._get_connection() as conn:
+            existing = conn.execute(
+                """
+                SELECT id FROM piggy_financial_health_snapshots
+                WHERE user_id = ? AND period_label = ? AND formula_version = ?
+                """,
+                (user_id, data["period_label"], data["formula_version"]),
+            ).fetchone()
+            if existing:
+                snap_id = existing["id"]
+                conn.execute(
+                    """
+                    UPDATE piggy_financial_health_snapshots
+                    SET overall_score = ?, band = ?, is_provisional = ?,
+                        confidence_level = ?, data_coverage_pct = ?,
+                        dimensions_json = ?, recommendations_json = ?, updated_at = ?
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (
+                        data["overall_score"],
+                        data["band"],
+                        1 if data["is_provisional"] else 0,
+                        data["confidence_level"],
+                        data["data_coverage_pct"],
+                        dims_json,
+                        recs_json,
+                        now,
+                        snap_id,
+                        user_id,
+                    ),
+                )
+            else:
+                snap_id = f"fhs_{uuid.uuid4().hex[:12]}"
+                conn.execute(
+                    """
+                    INSERT INTO piggy_financial_health_snapshots (
+                        id, user_id, period_label, formula_version, overall_score,
+                        band, is_provisional, confidence_level, data_coverage_pct,
+                        dimensions_json, recommendations_json, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        snap_id,
+                        user_id,
+                        data["period_label"],
+                        data["formula_version"],
+                        data["overall_score"],
+                        data["band"],
+                        1 if data["is_provisional"] else 0,
+                        data["confidence_level"],
+                        data["data_coverage_pct"],
+                        dims_json,
+                        recs_json,
+                        now,
+                        now,
+                    ),
+                )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_financial_health_snapshots WHERE id = ?",
+                (snap_id,),
+            ).fetchone()
+            return dict(row)
+
+    def list_health_snapshots(
+        self, user_id: str, limit: int = 12
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_financial_health_snapshots
+                WHERE user_id = ?
+                ORDER BY period_label DESC, created_at DESC
+                LIMIT ?
+                """,
+                (user_id, limit),
+            ).fetchall()
             return [dict(r) for r in rows]
 
     def skip_occurrence(self, user_id: str, occ_id: str) -> Dict[str, Any]:
@@ -6556,6 +7109,97 @@ class PiggySQLiteRepository:
             rows = conn.execute(sql, tuple(params)).fetchall()
             return [dict(r) for r in rows]
 
+    # ------------------------------------------------------------------
+    # Feature 12: Financial Health Score
+    # ------------------------------------------------------------------
+
+    def upsert_health_snapshot(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        dims_json = _json.dumps(data["dimensions"])
+        recs_json = _json.dumps(data["recommendations"])
+        with self._get_connection() as conn:
+            existing = conn.execute(
+                """
+                SELECT id FROM piggy_financial_health_snapshots
+                WHERE user_id = ? AND period_label = ? AND formula_version = ?
+                """,
+                (user_id, data["period_label"], data["formula_version"]),
+            ).fetchone()
+            if existing:
+                snap_id = existing["id"]
+                conn.execute(
+                    """
+                    UPDATE piggy_financial_health_snapshots
+                    SET overall_score = ?, band = ?, is_provisional = ?,
+                        confidence_level = ?, data_coverage_pct = ?,
+                        dimensions_json = ?, recommendations_json = ?, updated_at = ?
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (
+                        data["overall_score"],
+                        data["band"],
+                        1 if data["is_provisional"] else 0,
+                        data["confidence_level"],
+                        data["data_coverage_pct"],
+                        dims_json,
+                        recs_json,
+                        now,
+                        snap_id,
+                        user_id,
+                    ),
+                )
+            else:
+                snap_id = f"fhs_{uuid.uuid4().hex[:12]}"
+                conn.execute(
+                    """
+                    INSERT INTO piggy_financial_health_snapshots (
+                        id, user_id, period_label, formula_version, overall_score,
+                        band, is_provisional, confidence_level, data_coverage_pct,
+                        dimensions_json, recommendations_json, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        snap_id,
+                        user_id,
+                        data["period_label"],
+                        data["formula_version"],
+                        data["overall_score"],
+                        data["band"],
+                        1 if data["is_provisional"] else 0,
+                        data["confidence_level"],
+                        data["data_coverage_pct"],
+                        dims_json,
+                        recs_json,
+                        now,
+                        now,
+                    ),
+                )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_financial_health_snapshots WHERE id = ?",
+                (snap_id,),
+            ).fetchone()
+            return dict(row)
+
+    def list_health_snapshots(
+        self, user_id: str, limit: int = 12
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_financial_health_snapshots
+                WHERE user_id = ?
+                ORDER BY period_label DESC, created_at DESC
+                LIMIT ?
+                """,
+                (user_id, limit),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
     def upsert_intelligence_insights(
         self, user_id: str, insights: List[Dict[str, Any]]
     ) -> List[Dict[str, Any]]:
@@ -7205,6 +7849,97 @@ class PiggySQLiteRepository:
             rows = conn.execute(sql, tuple(params)).fetchall()
             return [dict(r) for r in rows]
 
+    # ------------------------------------------------------------------
+    # Feature 12: Financial Health Score
+    # ------------------------------------------------------------------
+
+    def upsert_health_snapshot(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        dims_json = _json.dumps(data["dimensions"])
+        recs_json = _json.dumps(data["recommendations"])
+        with self._get_connection() as conn:
+            existing = conn.execute(
+                """
+                SELECT id FROM piggy_financial_health_snapshots
+                WHERE user_id = ? AND period_label = ? AND formula_version = ?
+                """,
+                (user_id, data["period_label"], data["formula_version"]),
+            ).fetchone()
+            if existing:
+                snap_id = existing["id"]
+                conn.execute(
+                    """
+                    UPDATE piggy_financial_health_snapshots
+                    SET overall_score = ?, band = ?, is_provisional = ?,
+                        confidence_level = ?, data_coverage_pct = ?,
+                        dimensions_json = ?, recommendations_json = ?, updated_at = ?
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (
+                        data["overall_score"],
+                        data["band"],
+                        1 if data["is_provisional"] else 0,
+                        data["confidence_level"],
+                        data["data_coverage_pct"],
+                        dims_json,
+                        recs_json,
+                        now,
+                        snap_id,
+                        user_id,
+                    ),
+                )
+            else:
+                snap_id = f"fhs_{uuid.uuid4().hex[:12]}"
+                conn.execute(
+                    """
+                    INSERT INTO piggy_financial_health_snapshots (
+                        id, user_id, period_label, formula_version, overall_score,
+                        band, is_provisional, confidence_level, data_coverage_pct,
+                        dimensions_json, recommendations_json, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        snap_id,
+                        user_id,
+                        data["period_label"],
+                        data["formula_version"],
+                        data["overall_score"],
+                        data["band"],
+                        1 if data["is_provisional"] else 0,
+                        data["confidence_level"],
+                        data["data_coverage_pct"],
+                        dims_json,
+                        recs_json,
+                        now,
+                        now,
+                    ),
+                )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_financial_health_snapshots WHERE id = ?",
+                (snap_id,),
+            ).fetchone()
+            return dict(row)
+
+    def list_health_snapshots(
+        self, user_id: str, limit: int = 12
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_financial_health_snapshots
+                WHERE user_id = ?
+                ORDER BY period_label DESC, created_at DESC
+                LIMIT ?
+                """,
+                (user_id, limit),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
     def mark_intelligence_insight_read(
         self, user_id: str, insight_id: str
     ) -> Optional[Dict[str, Any]]:
@@ -7782,4 +8517,95 @@ class PiggySQLiteRepository:
         """
         with self._get_connection() as conn:
             rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    # ------------------------------------------------------------------
+    # Feature 12: Financial Health Score
+    # ------------------------------------------------------------------
+
+    def upsert_health_snapshot(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        dims_json = _json.dumps(data["dimensions"])
+        recs_json = _json.dumps(data["recommendations"])
+        with self._get_connection() as conn:
+            existing = conn.execute(
+                """
+                SELECT id FROM piggy_financial_health_snapshots
+                WHERE user_id = ? AND period_label = ? AND formula_version = ?
+                """,
+                (user_id, data["period_label"], data["formula_version"]),
+            ).fetchone()
+            if existing:
+                snap_id = existing["id"]
+                conn.execute(
+                    """
+                    UPDATE piggy_financial_health_snapshots
+                    SET overall_score = ?, band = ?, is_provisional = ?,
+                        confidence_level = ?, data_coverage_pct = ?,
+                        dimensions_json = ?, recommendations_json = ?, updated_at = ?
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (
+                        data["overall_score"],
+                        data["band"],
+                        1 if data["is_provisional"] else 0,
+                        data["confidence_level"],
+                        data["data_coverage_pct"],
+                        dims_json,
+                        recs_json,
+                        now,
+                        snap_id,
+                        user_id,
+                    ),
+                )
+            else:
+                snap_id = f"fhs_{uuid.uuid4().hex[:12]}"
+                conn.execute(
+                    """
+                    INSERT INTO piggy_financial_health_snapshots (
+                        id, user_id, period_label, formula_version, overall_score,
+                        band, is_provisional, confidence_level, data_coverage_pct,
+                        dimensions_json, recommendations_json, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        snap_id,
+                        user_id,
+                        data["period_label"],
+                        data["formula_version"],
+                        data["overall_score"],
+                        data["band"],
+                        1 if data["is_provisional"] else 0,
+                        data["confidence_level"],
+                        data["data_coverage_pct"],
+                        dims_json,
+                        recs_json,
+                        now,
+                        now,
+                    ),
+                )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM piggy_financial_health_snapshots WHERE id = ?",
+                (snap_id,),
+            ).fetchone()
+            return dict(row)
+
+    def list_health_snapshots(
+        self, user_id: str, limit: int = 12
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_financial_health_snapshots
+                WHERE user_id = ?
+                ORDER BY period_label DESC, created_at DESC
+                LIMIT ?
+                """,
+                (user_id, limit),
+            ).fetchall()
             return [dict(r) for r in rows]

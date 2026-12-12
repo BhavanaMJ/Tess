@@ -689,6 +689,54 @@ class StreakResponse(BaseModel):
     updated_at: str
 
 
+# ---------------------------------------------------------------------------
+# Feature 12: Financial Health Score
+# ---------------------------------------------------------------------------
+
+
+class HealthDimensionScore(BaseModel):
+    key: str
+    name: str
+    base_weight_pct: int
+    effective_weight_pct: int
+    score: Optional[int] = None
+    available: bool
+    reason: str
+    suggestion: Optional[str] = None
+
+
+class HealthScoreResponse(BaseModel):
+    period_label: str
+    formula_version: str = "v1.0"
+    overall_score: int
+    band: str
+    is_provisional: bool
+    confidence_level: str
+    data_coverage_pct: int
+    previous_score: Optional[int] = None
+    score_delta: Optional[int] = None
+    dimensions: List[HealthDimensionScore] = Field(default_factory=list)
+    recommendations: List[str] = Field(default_factory=list)
+    disclaimer: str = (
+        "Educational financial wellness indicator based on recorded Piggy data; "
+        "not a credit score or professional financial assessment."
+    )
+    evaluated_at: str
+
+
+class HealthSnapshotSummary(BaseModel):
+    id: str
+    period_label: str
+    formula_version: str
+    overall_score: int
+    band: str
+    is_provisional: bool
+    confidence_level: str
+    data_coverage_pct: int
+    created_at: str
+
+
+
 
 class CalendarEventResponse(BaseModel):
     event_id: str
@@ -1173,6 +1221,54 @@ class StreakResponse(BaseModel):
     updated_at: str
 
 
+# ---------------------------------------------------------------------------
+# Feature 12: Financial Health Score
+# ---------------------------------------------------------------------------
+
+
+class HealthDimensionScore(BaseModel):
+    key: str
+    name: str
+    base_weight_pct: int
+    effective_weight_pct: int
+    score: Optional[int] = None
+    available: bool
+    reason: str
+    suggestion: Optional[str] = None
+
+
+class HealthScoreResponse(BaseModel):
+    period_label: str
+    formula_version: str = "v1.0"
+    overall_score: int
+    band: str
+    is_provisional: bool
+    confidence_level: str
+    data_coverage_pct: int
+    previous_score: Optional[int] = None
+    score_delta: Optional[int] = None
+    dimensions: List[HealthDimensionScore] = Field(default_factory=list)
+    recommendations: List[str] = Field(default_factory=list)
+    disclaimer: str = (
+        "Educational financial wellness indicator based on recorded Piggy data; "
+        "not a credit score or professional financial assessment."
+    )
+    evaluated_at: str
+
+
+class HealthSnapshotSummary(BaseModel):
+    id: str
+    period_label: str
+    formula_version: str
+    overall_score: int
+    band: str
+    is_provisional: bool
+    confidence_level: str
+    data_coverage_pct: int
+    created_at: str
+
+
+
 
 class AffordabilityAssessmentResponse(BaseModel):
     wishlist_item_id: str
@@ -1284,6 +1380,169 @@ class ChallengeResponse(BaseModel):
     updated_at: str
 
 
+
+# ---------------------------------------------------------------------------
+# Feature 11: Savings Streaks
+# ---------------------------------------------------------------------------
+
+
+class StreakCadence(str, Enum):
+    DAILY = "DAILY"
+    WEEKLY = "WEEKLY"
+    MONTHLY = "MONTHLY"
+
+
+class StreakStatus(str, Enum):
+    ACTIVE = "ACTIVE"
+    PAUSED = "PAUSED"
+    ENDED = "ENDED"
+
+
+class StreakCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=160)
+    cadence: StreakCadence
+    min_amount: str
+    start_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    linked_jar_id: Optional[str] = None
+
+
+class StreakUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    min_amount: Optional[str] = None
+
+
+class StreakPeriodSummary(BaseModel):
+    period_start: str
+    period_end: str
+    contributed_amount: str
+    met: bool
+    is_current: bool
+
+
+class StreakMilestoneResponse(BaseModel):
+    id: str
+    streak_id: str
+    milestone_count: int
+    achieved_at: str
+
+
+class StreakResponse(BaseModel):
+    id: str
+    user_id: str
+    name: str
+    cadence: StreakCadence
+    min_amount: str
+    start_date: str
+    linked_jar_id: Optional[str] = None
+    status: StreakStatus
+    current_streak: int = 0
+    longest_streak: int = 0
+    total_successful_periods: int = 0
+    total_missed_periods: int = 0
+    current_period_amount: str = "0.00"
+    current_period_remaining: str = "0.00"
+    next_deadline: str
+    last_qualifying_date: Optional[str] = None
+    recent_periods: List[StreakPeriodSummary] = Field(default_factory=list)
+    milestones: List[StreakMilestoneResponse] = Field(default_factory=list)
+    created_at: str
+    updated_at: str
+
+
+# ---------------------------------------------------------------------------
+# Feature 12: Financial Health Score
+# ---------------------------------------------------------------------------
+
+
+class HealthDimensionScore(BaseModel):
+    key: str
+    name: str
+    base_weight_pct: int
+    effective_weight_pct: int
+    score: Optional[int] = None
+    available: bool
+    reason: str
+    suggestion: Optional[str] = None
+
+
+class HealthScoreResponse(BaseModel):
+    period_label: str
+    formula_version: str = "v1.0"
+    overall_score: int
+    band: str
+    is_provisional: bool
+    confidence_level: str
+    data_coverage_pct: int
+    previous_score: Optional[int] = None
+    score_delta: Optional[int] = None
+    dimensions: List[HealthDimensionScore] = Field(default_factory=list)
+    recommendations: List[str] = Field(default_factory=list)
+    disclaimer: str = (
+        "Educational financial wellness indicator based on recorded Piggy data; "
+        "not a credit score or professional financial assessment."
+    )
+    evaluated_at: str
+
+
+class HealthSnapshotSummary(BaseModel):
+    id: str
+    period_label: str
+    formula_version: str
+    overall_score: int
+    band: str
+    is_provisional: bool
+    confidence_level: str
+    data_coverage_pct: int
+    created_at: str
+
+
+# ---------------------------------------------------------------------------
+# Feature 12: Financial Health Score
+# ---------------------------------------------------------------------------
+
+
+class HealthDimensionScore(BaseModel):
+    key: str
+    name: str
+    base_weight_pct: int
+    effective_weight_pct: int
+    score: Optional[int] = None
+    available: bool
+    reason: str
+    suggestion: Optional[str] = None
+
+
+class HealthScoreResponse(BaseModel):
+    period_label: str
+    formula_version: str = "v1.0"
+    overall_score: int
+    band: str
+    is_provisional: bool
+    confidence_level: str
+    data_coverage_pct: int
+    previous_score: Optional[int] = None
+    score_delta: Optional[int] = None
+    dimensions: List[HealthDimensionScore] = Field(default_factory=list)
+    recommendations: List[str] = Field(default_factory=list)
+    disclaimer: str = (
+        "Educational financial wellness indicator based on recorded Piggy data; "
+        "not a credit score or professional financial assessment."
+    )
+    evaluated_at: str
+
+
+class HealthSnapshotSummary(BaseModel):
+    id: str
+    period_label: str
+    formula_version: str
+    overall_score: int
+    band: str
+    is_provisional: bool
+    confidence_level: str
+    data_coverage_pct: int
+    created_at: str
+
+
 # ---------------------------------------------------------------------------
 # Feature 11: Savings Streaks
 # ---------------------------------------------------------------------------
@@ -1353,68 +1612,47 @@ class StreakResponse(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Feature 11: Savings Streaks
+# Feature 12: Financial Health Score
 # ---------------------------------------------------------------------------
 
 
-class StreakCadence(str, Enum):
-    DAILY = "DAILY"
-    WEEKLY = "WEEKLY"
-    MONTHLY = "MONTHLY"
-
-
-class StreakStatus(str, Enum):
-    ACTIVE = "ACTIVE"
-    PAUSED = "PAUSED"
-    ENDED = "ENDED"
-
-
-class StreakCreate(BaseModel):
-    name: str = Field(..., min_length=1, max_length=160)
-    cadence: StreakCadence
-    min_amount: str
-    start_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
-    linked_jar_id: Optional[str] = None
-
-
-class StreakUpdate(BaseModel):
-    name: Optional[str] = Field(default=None, min_length=1, max_length=160)
-    min_amount: Optional[str] = None
-
-
-class StreakPeriodSummary(BaseModel):
-    period_start: str
-    period_end: str
-    contributed_amount: str
-    met: bool
-    is_current: bool
-
-
-class StreakMilestoneResponse(BaseModel):
-    id: str
-    streak_id: str
-    milestone_count: int
-    achieved_at: str
-
-
-class StreakResponse(BaseModel):
-    id: str
-    user_id: str
+class HealthDimensionScore(BaseModel):
+    key: str
     name: str
-    cadence: StreakCadence
-    min_amount: str
-    start_date: str
-    linked_jar_id: Optional[str] = None
-    status: StreakStatus
-    current_streak: int = 0
-    longest_streak: int = 0
-    total_successful_periods: int = 0
-    total_missed_periods: int = 0
-    current_period_amount: str = "0.00"
-    current_period_remaining: str = "0.00"
-    next_deadline: str
-    last_qualifying_date: Optional[str] = None
-    recent_periods: List[StreakPeriodSummary] = Field(default_factory=list)
-    milestones: List[StreakMilestoneResponse] = Field(default_factory=list)
+    base_weight_pct: int
+    effective_weight_pct: int
+    score: Optional[int] = None
+    available: bool
+    reason: str
+    suggestion: Optional[str] = None
+
+
+class HealthScoreResponse(BaseModel):
+    period_label: str
+    formula_version: str = "v1.0"
+    overall_score: int
+    band: str
+    is_provisional: bool
+    confidence_level: str
+    data_coverage_pct: int
+    previous_score: Optional[int] = None
+    score_delta: Optional[int] = None
+    dimensions: List[HealthDimensionScore] = Field(default_factory=list)
+    recommendations: List[str] = Field(default_factory=list)
+    disclaimer: str = (
+        "Educational financial wellness indicator based on recorded Piggy data; "
+        "not a credit score or professional financial assessment."
+    )
+    evaluated_at: str
+
+
+class HealthSnapshotSummary(BaseModel):
+    id: str
+    period_label: str
+    formula_version: str
+    overall_score: int
+    band: str
+    is_provisional: bool
+    confidence_level: str
+    data_coverage_pct: int
     created_at: str
-    updated_at: str

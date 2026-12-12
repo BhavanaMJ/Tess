@@ -1537,3 +1537,84 @@ class StreakModel {
     );
   }
 }
+
+class HealthDimensionScoreModel {
+  final String key;
+  final String name;
+  final int baseWeightPct;
+  final int effectiveWeightPct;
+  final int? score;
+  final bool available;
+  final String reason;
+  final String? suggestion;
+
+  const HealthDimensionScoreModel({
+    required this.key,
+    required this.name,
+    required this.baseWeightPct,
+    required this.effectiveWeightPct,
+    this.score,
+    required this.available,
+    required this.reason,
+    this.suggestion,
+  });
+
+  factory HealthDimensionScoreModel.fromJson(Map<String, dynamic> json) {
+    return HealthDimensionScoreModel(
+      key: json['key'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      baseWeightPct: json['base_weight_pct'] as int? ?? 0,
+      effectiveWeightPct: json['effective_weight_pct'] as int? ?? 0,
+      score: json['score'] as int?,
+      available: json['available'] as bool? ?? false,
+      reason: json['reason'] as String? ?? '',
+      suggestion: json['suggestion'] as String?,
+    );
+  }
+}
+
+class HealthScoreModel {
+  final String periodLabel;
+  final String formulaVersion;
+  final int overallScore;
+  final String band;
+  final bool isProvisional;
+  final String confidenceLevel;
+  final int dataCoveragePct;
+  final List<HealthDimensionScoreModel> dimensions;
+  final List<String> recommendations;
+  final String disclaimer;
+
+  const HealthScoreModel({
+    required this.periodLabel,
+    required this.formulaVersion,
+    required this.overallScore,
+    required this.band,
+    required this.isProvisional,
+    required this.confidenceLevel,
+    required this.dataCoveragePct,
+    required this.dimensions,
+    required this.recommendations,
+    required this.disclaimer,
+  });
+
+  factory HealthScoreModel.fromJson(Map<String, dynamic> json) {
+    return HealthScoreModel(
+      periodLabel: json['period_label'] as String? ?? '',
+      formulaVersion: json['formula_version'] as String? ?? 'v1.0',
+      overallScore: json['overall_score'] as int? ?? 0,
+      band: json['band'] as String? ?? 'Insufficient Data',
+      isProvisional: json['is_provisional'] as bool? ?? true,
+      confidenceLevel: json['confidence_level'] as String? ?? 'INSUFFICIENT',
+      dataCoveragePct: json['data_coverage_pct'] as int? ?? 0,
+      dimensions: (json['dimensions'] as List<dynamic>? ?? [])
+          .map((e) =>
+              HealthDimensionScoreModel.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      recommendations: (json['recommendations'] as List<dynamic>? ?? [])
+          .map((e) => e.toString())
+          .toList(),
+      disclaimer: json['disclaimer'] as String? ?? '',
+    );
+  }
+}

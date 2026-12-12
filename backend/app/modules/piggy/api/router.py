@@ -15,6 +15,8 @@ from ..schemas.models import (
     ChallengeCreate,
     ChallengeResponse,
     ChallengeUpdate,
+    HealthScoreResponse,
+    HealthSnapshotSummary,
     IntelligenceInsightResponse,
     IntelligenceOverviewResponse,
     ProcessDueResponse,
@@ -75,6 +77,7 @@ from ..schemas.models import (
 from ..services.dashboard_service import PiggyDashboardService
 from ..services.intelligence_service import PiggyIntelligenceService
 from ..services.challenges_service import PiggyChallengesService
+from ..services.health_score_service import PiggyHealthScoreService
 from ..services.streaks_service import PiggyStreaksService
 from ..services.wishlist_service import PiggyWishlistService
 
@@ -2037,6 +2040,47 @@ def get_streak(
     return s
 
 
+# ---------------------------------------------------------------------------
+# Feature 12: Financial Health Score
+# ---------------------------------------------------------------------------
+
+
+def get_health_score_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyHealthScoreService:
+    return PiggyHealthScoreService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/health-score", response_model=HealthScoreResponse)
+def get_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/health-score/refresh", response_model=HealthScoreResponse)
+def refresh_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(
+        get_user_id(user), reference_date=reference_date, persist_snapshot=True
+    )
+
+
+@router.get("/health-score/history", response_model=List[HealthSnapshotSummary])
+def get_health_score_history(
+    limit: int = Query(default=12, ge=1, le=50),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> List[HealthSnapshotSummary]:
+    return hs.get_history(get_user_id(user), limit=limit)
+
+
 @router.patch("/streaks/{streak_id}", response_model=StreakResponse)
 def update_streak(
     streak_id: str,
@@ -2051,6 +2095,47 @@ def update_streak(
     if not s:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
     return s
+
+
+# ---------------------------------------------------------------------------
+# Feature 12: Financial Health Score
+# ---------------------------------------------------------------------------
+
+
+def get_health_score_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyHealthScoreService:
+    return PiggyHealthScoreService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/health-score", response_model=HealthScoreResponse)
+def get_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/health-score/refresh", response_model=HealthScoreResponse)
+def refresh_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(
+        get_user_id(user), reference_date=reference_date, persist_snapshot=True
+    )
+
+
+@router.get("/health-score/history", response_model=List[HealthSnapshotSummary])
+def get_health_score_history(
+    limit: int = Query(default=12, ge=1, le=50),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> List[HealthSnapshotSummary]:
+    return hs.get_history(get_user_id(user), limit=limit)
 
 
 @router.post("/streaks/{streak_id}/pause", response_model=StreakResponse)
@@ -2068,6 +2153,47 @@ def pause_streak(
     return s
 
 
+# ---------------------------------------------------------------------------
+# Feature 12: Financial Health Score
+# ---------------------------------------------------------------------------
+
+
+def get_health_score_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyHealthScoreService:
+    return PiggyHealthScoreService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/health-score", response_model=HealthScoreResponse)
+def get_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/health-score/refresh", response_model=HealthScoreResponse)
+def refresh_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(
+        get_user_id(user), reference_date=reference_date, persist_snapshot=True
+    )
+
+
+@router.get("/health-score/history", response_model=List[HealthSnapshotSummary])
+def get_health_score_history(
+    limit: int = Query(default=12, ge=1, le=50),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> List[HealthSnapshotSummary]:
+    return hs.get_history(get_user_id(user), limit=limit)
+
+
 @router.post("/streaks/{streak_id}/resume", response_model=StreakResponse)
 def resume_streak(
     streak_id: str,
@@ -2083,6 +2209,47 @@ def resume_streak(
     return s
 
 
+# ---------------------------------------------------------------------------
+# Feature 12: Financial Health Score
+# ---------------------------------------------------------------------------
+
+
+def get_health_score_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyHealthScoreService:
+    return PiggyHealthScoreService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/health-score", response_model=HealthScoreResponse)
+def get_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/health-score/refresh", response_model=HealthScoreResponse)
+def refresh_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(
+        get_user_id(user), reference_date=reference_date, persist_snapshot=True
+    )
+
+
+@router.get("/health-score/history", response_model=List[HealthSnapshotSummary])
+def get_health_score_history(
+    limit: int = Query(default=12, ge=1, le=50),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> List[HealthSnapshotSummary]:
+    return hs.get_history(get_user_id(user), limit=limit)
+
+
 @router.post("/streaks/{streak_id}/end", response_model=StreakResponse)
 def end_streak(
     streak_id: str,
@@ -2096,6 +2263,47 @@ def end_streak(
     if not s:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
     return s
+
+
+# ---------------------------------------------------------------------------
+# Feature 12: Financial Health Score
+# ---------------------------------------------------------------------------
+
+
+def get_health_score_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyHealthScoreService:
+    return PiggyHealthScoreService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/health-score", response_model=HealthScoreResponse)
+def get_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/health-score/refresh", response_model=HealthScoreResponse)
+def refresh_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(
+        get_user_id(user), reference_date=reference_date, persist_snapshot=True
+    )
+
+
+@router.get("/health-score/history", response_model=List[HealthSnapshotSummary])
+def get_health_score_history(
+    limit: int = Query(default=12, ge=1, le=50),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> List[HealthSnapshotSummary]:
+    return hs.get_history(get_user_id(user), limit=limit)
 
 
 @router.patch("/challenges/{challenge_id}", response_model=ChallengeResponse)
@@ -2164,6 +2372,47 @@ def get_streak(
     return s
 
 
+# ---------------------------------------------------------------------------
+# Feature 12: Financial Health Score
+# ---------------------------------------------------------------------------
+
+
+def get_health_score_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyHealthScoreService:
+    return PiggyHealthScoreService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/health-score", response_model=HealthScoreResponse)
+def get_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/health-score/refresh", response_model=HealthScoreResponse)
+def refresh_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(
+        get_user_id(user), reference_date=reference_date, persist_snapshot=True
+    )
+
+
+@router.get("/health-score/history", response_model=List[HealthSnapshotSummary])
+def get_health_score_history(
+    limit: int = Query(default=12, ge=1, le=50),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> List[HealthSnapshotSummary]:
+    return hs.get_history(get_user_id(user), limit=limit)
+
+
 @router.patch("/streaks/{streak_id}", response_model=StreakResponse)
 def update_streak(
     streak_id: str,
@@ -2178,6 +2427,47 @@ def update_streak(
     if not s:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
     return s
+
+
+# ---------------------------------------------------------------------------
+# Feature 12: Financial Health Score
+# ---------------------------------------------------------------------------
+
+
+def get_health_score_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyHealthScoreService:
+    return PiggyHealthScoreService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/health-score", response_model=HealthScoreResponse)
+def get_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/health-score/refresh", response_model=HealthScoreResponse)
+def refresh_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(
+        get_user_id(user), reference_date=reference_date, persist_snapshot=True
+    )
+
+
+@router.get("/health-score/history", response_model=List[HealthSnapshotSummary])
+def get_health_score_history(
+    limit: int = Query(default=12, ge=1, le=50),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> List[HealthSnapshotSummary]:
+    return hs.get_history(get_user_id(user), limit=limit)
 
 
 @router.post("/streaks/{streak_id}/pause", response_model=StreakResponse)
@@ -2195,6 +2485,47 @@ def pause_streak(
     return s
 
 
+# ---------------------------------------------------------------------------
+# Feature 12: Financial Health Score
+# ---------------------------------------------------------------------------
+
+
+def get_health_score_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyHealthScoreService:
+    return PiggyHealthScoreService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/health-score", response_model=HealthScoreResponse)
+def get_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/health-score/refresh", response_model=HealthScoreResponse)
+def refresh_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(
+        get_user_id(user), reference_date=reference_date, persist_snapshot=True
+    )
+
+
+@router.get("/health-score/history", response_model=List[HealthSnapshotSummary])
+def get_health_score_history(
+    limit: int = Query(default=12, ge=1, le=50),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> List[HealthSnapshotSummary]:
+    return hs.get_history(get_user_id(user), limit=limit)
+
+
 @router.post("/streaks/{streak_id}/resume", response_model=StreakResponse)
 def resume_streak(
     streak_id: str,
@@ -2210,6 +2541,47 @@ def resume_streak(
     return s
 
 
+# ---------------------------------------------------------------------------
+# Feature 12: Financial Health Score
+# ---------------------------------------------------------------------------
+
+
+def get_health_score_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyHealthScoreService:
+    return PiggyHealthScoreService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/health-score", response_model=HealthScoreResponse)
+def get_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/health-score/refresh", response_model=HealthScoreResponse)
+def refresh_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(
+        get_user_id(user), reference_date=reference_date, persist_snapshot=True
+    )
+
+
+@router.get("/health-score/history", response_model=List[HealthSnapshotSummary])
+def get_health_score_history(
+    limit: int = Query(default=12, ge=1, le=50),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> List[HealthSnapshotSummary]:
+    return hs.get_history(get_user_id(user), limit=limit)
+
+
 @router.post("/streaks/{streak_id}/end", response_model=StreakResponse)
 def end_streak(
     streak_id: str,
@@ -2223,6 +2595,47 @@ def end_streak(
     if not s:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
     return s
+
+
+# ---------------------------------------------------------------------------
+# Feature 12: Financial Health Score
+# ---------------------------------------------------------------------------
+
+
+def get_health_score_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyHealthScoreService:
+    return PiggyHealthScoreService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/health-score", response_model=HealthScoreResponse)
+def get_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/health-score/refresh", response_model=HealthScoreResponse)
+def refresh_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(
+        get_user_id(user), reference_date=reference_date, persist_snapshot=True
+    )
+
+
+@router.get("/health-score/history", response_model=List[HealthSnapshotSummary])
+def get_health_score_history(
+    limit: int = Query(default=12, ge=1, le=50),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> List[HealthSnapshotSummary]:
+    return hs.get_history(get_user_id(user), limit=limit)
 
 
 @router.post("/challenges/{challenge_id}/pause", response_model=ChallengeResponse)
@@ -2290,6 +2703,47 @@ def get_streak(
     return s
 
 
+# ---------------------------------------------------------------------------
+# Feature 12: Financial Health Score
+# ---------------------------------------------------------------------------
+
+
+def get_health_score_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyHealthScoreService:
+    return PiggyHealthScoreService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/health-score", response_model=HealthScoreResponse)
+def get_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/health-score/refresh", response_model=HealthScoreResponse)
+def refresh_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(
+        get_user_id(user), reference_date=reference_date, persist_snapshot=True
+    )
+
+
+@router.get("/health-score/history", response_model=List[HealthSnapshotSummary])
+def get_health_score_history(
+    limit: int = Query(default=12, ge=1, le=50),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> List[HealthSnapshotSummary]:
+    return hs.get_history(get_user_id(user), limit=limit)
+
+
 @router.patch("/streaks/{streak_id}", response_model=StreakResponse)
 def update_streak(
     streak_id: str,
@@ -2304,6 +2758,47 @@ def update_streak(
     if not s:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
     return s
+
+
+# ---------------------------------------------------------------------------
+# Feature 12: Financial Health Score
+# ---------------------------------------------------------------------------
+
+
+def get_health_score_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyHealthScoreService:
+    return PiggyHealthScoreService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/health-score", response_model=HealthScoreResponse)
+def get_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/health-score/refresh", response_model=HealthScoreResponse)
+def refresh_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(
+        get_user_id(user), reference_date=reference_date, persist_snapshot=True
+    )
+
+
+@router.get("/health-score/history", response_model=List[HealthSnapshotSummary])
+def get_health_score_history(
+    limit: int = Query(default=12, ge=1, le=50),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> List[HealthSnapshotSummary]:
+    return hs.get_history(get_user_id(user), limit=limit)
 
 
 @router.post("/streaks/{streak_id}/pause", response_model=StreakResponse)
@@ -2321,6 +2816,47 @@ def pause_streak(
     return s
 
 
+# ---------------------------------------------------------------------------
+# Feature 12: Financial Health Score
+# ---------------------------------------------------------------------------
+
+
+def get_health_score_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyHealthScoreService:
+    return PiggyHealthScoreService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/health-score", response_model=HealthScoreResponse)
+def get_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/health-score/refresh", response_model=HealthScoreResponse)
+def refresh_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(
+        get_user_id(user), reference_date=reference_date, persist_snapshot=True
+    )
+
+
+@router.get("/health-score/history", response_model=List[HealthSnapshotSummary])
+def get_health_score_history(
+    limit: int = Query(default=12, ge=1, le=50),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> List[HealthSnapshotSummary]:
+    return hs.get_history(get_user_id(user), limit=limit)
+
+
 @router.post("/streaks/{streak_id}/resume", response_model=StreakResponse)
 def resume_streak(
     streak_id: str,
@@ -2336,6 +2872,47 @@ def resume_streak(
     return s
 
 
+# ---------------------------------------------------------------------------
+# Feature 12: Financial Health Score
+# ---------------------------------------------------------------------------
+
+
+def get_health_score_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyHealthScoreService:
+    return PiggyHealthScoreService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/health-score", response_model=HealthScoreResponse)
+def get_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/health-score/refresh", response_model=HealthScoreResponse)
+def refresh_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(
+        get_user_id(user), reference_date=reference_date, persist_snapshot=True
+    )
+
+
+@router.get("/health-score/history", response_model=List[HealthSnapshotSummary])
+def get_health_score_history(
+    limit: int = Query(default=12, ge=1, le=50),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> List[HealthSnapshotSummary]:
+    return hs.get_history(get_user_id(user), limit=limit)
+
+
 @router.post("/streaks/{streak_id}/end", response_model=StreakResponse)
 def end_streak(
     streak_id: str,
@@ -2349,6 +2926,47 @@ def end_streak(
     if not s:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
     return s
+
+
+# ---------------------------------------------------------------------------
+# Feature 12: Financial Health Score
+# ---------------------------------------------------------------------------
+
+
+def get_health_score_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyHealthScoreService:
+    return PiggyHealthScoreService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/health-score", response_model=HealthScoreResponse)
+def get_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/health-score/refresh", response_model=HealthScoreResponse)
+def refresh_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(
+        get_user_id(user), reference_date=reference_date, persist_snapshot=True
+    )
+
+
+@router.get("/health-score/history", response_model=List[HealthSnapshotSummary])
+def get_health_score_history(
+    limit: int = Query(default=12, ge=1, le=50),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> List[HealthSnapshotSummary]:
+    return hs.get_history(get_user_id(user), limit=limit)
 
 
 @router.post("/challenges/{challenge_id}/resume", response_model=ChallengeResponse)
@@ -2416,6 +3034,47 @@ def get_streak(
     return s
 
 
+# ---------------------------------------------------------------------------
+# Feature 12: Financial Health Score
+# ---------------------------------------------------------------------------
+
+
+def get_health_score_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyHealthScoreService:
+    return PiggyHealthScoreService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/health-score", response_model=HealthScoreResponse)
+def get_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/health-score/refresh", response_model=HealthScoreResponse)
+def refresh_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(
+        get_user_id(user), reference_date=reference_date, persist_snapshot=True
+    )
+
+
+@router.get("/health-score/history", response_model=List[HealthSnapshotSummary])
+def get_health_score_history(
+    limit: int = Query(default=12, ge=1, le=50),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> List[HealthSnapshotSummary]:
+    return hs.get_history(get_user_id(user), limit=limit)
+
+
 @router.patch("/streaks/{streak_id}", response_model=StreakResponse)
 def update_streak(
     streak_id: str,
@@ -2430,6 +3089,47 @@ def update_streak(
     if not s:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
     return s
+
+
+# ---------------------------------------------------------------------------
+# Feature 12: Financial Health Score
+# ---------------------------------------------------------------------------
+
+
+def get_health_score_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyHealthScoreService:
+    return PiggyHealthScoreService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/health-score", response_model=HealthScoreResponse)
+def get_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/health-score/refresh", response_model=HealthScoreResponse)
+def refresh_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(
+        get_user_id(user), reference_date=reference_date, persist_snapshot=True
+    )
+
+
+@router.get("/health-score/history", response_model=List[HealthSnapshotSummary])
+def get_health_score_history(
+    limit: int = Query(default=12, ge=1, le=50),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> List[HealthSnapshotSummary]:
+    return hs.get_history(get_user_id(user), limit=limit)
 
 
 @router.post("/streaks/{streak_id}/pause", response_model=StreakResponse)
@@ -2447,6 +3147,47 @@ def pause_streak(
     return s
 
 
+# ---------------------------------------------------------------------------
+# Feature 12: Financial Health Score
+# ---------------------------------------------------------------------------
+
+
+def get_health_score_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyHealthScoreService:
+    return PiggyHealthScoreService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/health-score", response_model=HealthScoreResponse)
+def get_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/health-score/refresh", response_model=HealthScoreResponse)
+def refresh_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(
+        get_user_id(user), reference_date=reference_date, persist_snapshot=True
+    )
+
+
+@router.get("/health-score/history", response_model=List[HealthSnapshotSummary])
+def get_health_score_history(
+    limit: int = Query(default=12, ge=1, le=50),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> List[HealthSnapshotSummary]:
+    return hs.get_history(get_user_id(user), limit=limit)
+
+
 @router.post("/streaks/{streak_id}/resume", response_model=StreakResponse)
 def resume_streak(
     streak_id: str,
@@ -2462,6 +3203,47 @@ def resume_streak(
     return s
 
 
+# ---------------------------------------------------------------------------
+# Feature 12: Financial Health Score
+# ---------------------------------------------------------------------------
+
+
+def get_health_score_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyHealthScoreService:
+    return PiggyHealthScoreService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/health-score", response_model=HealthScoreResponse)
+def get_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/health-score/refresh", response_model=HealthScoreResponse)
+def refresh_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(
+        get_user_id(user), reference_date=reference_date, persist_snapshot=True
+    )
+
+
+@router.get("/health-score/history", response_model=List[HealthSnapshotSummary])
+def get_health_score_history(
+    limit: int = Query(default=12, ge=1, le=50),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> List[HealthSnapshotSummary]:
+    return hs.get_history(get_user_id(user), limit=limit)
+
+
 @router.post("/streaks/{streak_id}/end", response_model=StreakResponse)
 def end_streak(
     streak_id: str,
@@ -2475,6 +3257,47 @@ def end_streak(
     if not s:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
     return s
+
+
+# ---------------------------------------------------------------------------
+# Feature 12: Financial Health Score
+# ---------------------------------------------------------------------------
+
+
+def get_health_score_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyHealthScoreService:
+    return PiggyHealthScoreService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/health-score", response_model=HealthScoreResponse)
+def get_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/health-score/refresh", response_model=HealthScoreResponse)
+def refresh_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(
+        get_user_id(user), reference_date=reference_date, persist_snapshot=True
+    )
+
+
+@router.get("/health-score/history", response_model=List[HealthSnapshotSummary])
+def get_health_score_history(
+    limit: int = Query(default=12, ge=1, le=50),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> List[HealthSnapshotSummary]:
+    return hs.get_history(get_user_id(user), limit=limit)
 
 
 @router.post("/challenges/{challenge_id}/abandon", response_model=ChallengeResponse)
@@ -2542,6 +3365,47 @@ def get_streak(
     return s
 
 
+# ---------------------------------------------------------------------------
+# Feature 12: Financial Health Score
+# ---------------------------------------------------------------------------
+
+
+def get_health_score_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyHealthScoreService:
+    return PiggyHealthScoreService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/health-score", response_model=HealthScoreResponse)
+def get_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/health-score/refresh", response_model=HealthScoreResponse)
+def refresh_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(
+        get_user_id(user), reference_date=reference_date, persist_snapshot=True
+    )
+
+
+@router.get("/health-score/history", response_model=List[HealthSnapshotSummary])
+def get_health_score_history(
+    limit: int = Query(default=12, ge=1, le=50),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> List[HealthSnapshotSummary]:
+    return hs.get_history(get_user_id(user), limit=limit)
+
+
 @router.patch("/streaks/{streak_id}", response_model=StreakResponse)
 def update_streak(
     streak_id: str,
@@ -2556,6 +3420,47 @@ def update_streak(
     if not s:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
     return s
+
+
+# ---------------------------------------------------------------------------
+# Feature 12: Financial Health Score
+# ---------------------------------------------------------------------------
+
+
+def get_health_score_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyHealthScoreService:
+    return PiggyHealthScoreService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/health-score", response_model=HealthScoreResponse)
+def get_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/health-score/refresh", response_model=HealthScoreResponse)
+def refresh_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(
+        get_user_id(user), reference_date=reference_date, persist_snapshot=True
+    )
+
+
+@router.get("/health-score/history", response_model=List[HealthSnapshotSummary])
+def get_health_score_history(
+    limit: int = Query(default=12, ge=1, le=50),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> List[HealthSnapshotSummary]:
+    return hs.get_history(get_user_id(user), limit=limit)
 
 
 @router.post("/streaks/{streak_id}/pause", response_model=StreakResponse)
@@ -2573,6 +3478,47 @@ def pause_streak(
     return s
 
 
+# ---------------------------------------------------------------------------
+# Feature 12: Financial Health Score
+# ---------------------------------------------------------------------------
+
+
+def get_health_score_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyHealthScoreService:
+    return PiggyHealthScoreService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/health-score", response_model=HealthScoreResponse)
+def get_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/health-score/refresh", response_model=HealthScoreResponse)
+def refresh_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(
+        get_user_id(user), reference_date=reference_date, persist_snapshot=True
+    )
+
+
+@router.get("/health-score/history", response_model=List[HealthSnapshotSummary])
+def get_health_score_history(
+    limit: int = Query(default=12, ge=1, le=50),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> List[HealthSnapshotSummary]:
+    return hs.get_history(get_user_id(user), limit=limit)
+
+
 @router.post("/streaks/{streak_id}/resume", response_model=StreakResponse)
 def resume_streak(
     streak_id: str,
@@ -2588,6 +3534,47 @@ def resume_streak(
     return s
 
 
+# ---------------------------------------------------------------------------
+# Feature 12: Financial Health Score
+# ---------------------------------------------------------------------------
+
+
+def get_health_score_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyHealthScoreService:
+    return PiggyHealthScoreService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/health-score", response_model=HealthScoreResponse)
+def get_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/health-score/refresh", response_model=HealthScoreResponse)
+def refresh_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(
+        get_user_id(user), reference_date=reference_date, persist_snapshot=True
+    )
+
+
+@router.get("/health-score/history", response_model=List[HealthSnapshotSummary])
+def get_health_score_history(
+    limit: int = Query(default=12, ge=1, le=50),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> List[HealthSnapshotSummary]:
+    return hs.get_history(get_user_id(user), limit=limit)
+
+
 @router.post("/streaks/{streak_id}/end", response_model=StreakResponse)
 def end_streak(
     streak_id: str,
@@ -2601,3 +3588,44 @@ def end_streak(
     if not s:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
     return s
+
+
+# ---------------------------------------------------------------------------
+# Feature 12: Financial Health Score
+# ---------------------------------------------------------------------------
+
+
+def get_health_score_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyHealthScoreService:
+    return PiggyHealthScoreService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/health-score", response_model=HealthScoreResponse)
+def get_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/health-score/refresh", response_model=HealthScoreResponse)
+def refresh_health_score(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> HealthScoreResponse:
+    return hs.evaluate_score(
+        get_user_id(user), reference_date=reference_date, persist_snapshot=True
+    )
+
+
+@router.get("/health-score/history", response_model=List[HealthSnapshotSummary])
+def get_health_score_history(
+    limit: int = Query(default=12, ge=1, le=50),
+    user: Any = Depends(get_current_user),
+    hs: PiggyHealthScoreService = Depends(get_health_score_service),
+) -> List[HealthSnapshotSummary]:
+    return hs.get_history(get_user_id(user), limit=limit)
