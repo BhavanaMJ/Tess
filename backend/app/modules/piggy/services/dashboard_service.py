@@ -75,6 +75,11 @@ from ..schemas.models import (
     MonthlyChartPoint,
     PeriodFinancialSummary,
     PeriodInfo,
+    ProcessDueResponse,
+    RecurringOccurrenceResponse,
+    RecurringScheduleCreate,
+    RecurringScheduleResponse,
+    RecurringScheduleUpdate,
     ReminderCreate,
     ReminderResponse,
     ReminderStatus,
@@ -2289,3 +2294,127 @@ class PiggyDashboardService:
         for c in ov.categories:
             writer.writerow([c.category, c.amount, c.share_pct, c.transaction_count, c.previous_amount])
         return buf.getvalue()
+
+    # ── Feature 07: Recurring Transactions ───────────────────────────────────
+
+    def list_recurring_schedules(self, user_id: str) -> List[RecurringScheduleResponse]:
+        rows = self._repo.list_recurring_schedules(user_id)
+        return [RecurringScheduleResponse(**r) for r in rows]
+
+    def get_recurring_schedule(
+        self, user_id: str, schedule_id: str
+    ) -> Optional[RecurringScheduleResponse]:
+        row = self._repo.get_recurring_schedule(user_id, schedule_id)
+        return RecurringScheduleResponse(**row) if row else None
+
+    def create_recurring_schedule(
+        self, user_id: str, payload: RecurringScheduleCreate
+    ) -> RecurringScheduleResponse:
+        amt = parse_decimal_strict(payload.amount)
+        if amt <= ZERO:
+            raise ValueError("Recurring amount must be greater than zero.")
+        if payload.transaction_type.value not in ("INCOME", "EXPENSE"):
+            raise ValueError("Recurring schedules only support INCOME or EXPENSE.")
+        if payload.end_date and payload.end_date < payload.start_date:
+            raise ValueError("end_date cannot be before start_date.")
+        row = self._repo.create_recurring_schedule(user_id, payload.model_dump())
+        return RecurringScheduleResponse(**row)
+
+    def update_recurring_schedule(
+        self, user_id: str, schedule_id: str, payload: RecurringScheduleUpdate
+    ) -> Optional[RecurringScheduleResponse]:
+        updates = payload.model_dump(exclude_unset=True)
+        if "amount" in updates and updates["amount"] is not None:
+            if parse_decimal_strict(updates["amount"]) <= ZERO:
+                raise ValueError("Recurring amount must be greater than zero.")
+        row = self._repo.update_recurring_schedule(user_id, schedule_id, updates)
+        return RecurringScheduleResponse(**row) if row else None
+
+    def pause_recurring_schedule(
+        self, user_id: str, schedule_id: str
+    ) -> Optional[RecurringScheduleResponse]:
+        existing = self._repo.get_recurring_schedule(user_id, schedule_id)
+        if not existing:
+            return None
+        if existing["status"] != "ACTIVE":
+            raise ValueError(f"Cannot pause a schedule in '{existing['status']}' state.")
+        row = self._repo.set_recurring_schedule_status(user_id, schedule_id, "PAUSED", "paused_at")
+        return RecurringScheduleResponse(**row) if row else None
+
+    def resume_recurring_schedule(
+        self, user_id: str, schedule_id: str
+    ) -> Optional[RecurringScheduleResponse]:
+        existing = self._repo.get_recurring_schedule(user_id, schedule_id)
+        if not existing:
+            return None
+        if existing["status"] != "PAUSED":
+            raise ValueError(f"Cannot resume a schedule in '{existing['status']}' state.")
+        row = self._repo.set_recurring_schedule_status(user_id, schedule_id, "ACTIVE")
+        return RecurringScheduleResponse(**row) if row else None
+
+    def cancel_recurring_schedule(
+        self, user_id: str, schedule_id: str
+    ) -> Optional[RecurringScheduleResponse]:
+        existing = self._repo.get_recurring_schedule(user_id, schedule_id)
+        if not existing:
+            return None
+        row = self._repo.set_recurring_schedule_status(user_id, schedule_id, "CANCELLED", "cancelled_at")
+        return RecurringScheduleResponse(**row) if row else None
+
+    def preview_schedule_occurrences(
+        self, user_id: str, schedule_id: str, count: int = 6
+    ) -> Optional[List[str]]:
+        from ..domain.calculations import compute_next_occurrence
+
+        s = self._repo.get_recurring_schedule(user_id, schedule_id)
+        if not s:
+            return None
+        if s["status"] != "ACTIVE":
+            return []
+        cur = date.fromisoformat(s["next_occurrence_date"])
+        end_d = date.fromisoformat(s["end_date"]) if s.get("end_date") else None
+        max_occ = s.get("max_occurrences")
+        gen = int(s["generated_count"])
+        out: List[str] = []
+        for _ in range(count):
+            if end_d and cur > end_d:
+                break
+            if max_occ is not None and gen >= int(max_occ):
+                break
+            out.append(cur.isoformat())
+            gen += 1
+            cur = compute_next_occurrence(cur, int(s["anchor_day"]), s["frequency"])
+        return out
+
+    def list_recurring_occurrences(
+        self,
+        user_id: str,
+        schedule_id: Optional[str] = None,
+        status: Optional[str] = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> List[RecurringOccurrenceResponse]:
+        rows = self._repo.list_recurring_occurrences(
+            user_id, schedule_id=schedule_id, status=status, limit=limit, offset=offset
+        )
+        return [RecurringOccurrenceResponse(**r) for r in rows]
+
+    def process_due_occurrences(
+        self, user_id: str, reference_date: Optional[date] = None
+    ) -> ProcessDueResponse:
+        ref = reference_date or date.today()
+        res = self._repo.process_due_occurrences(user_id, ref)
+        return ProcessDueResponse(
+            processed_count=res["processed_count"],
+            posted_count=res["posted_count"],
+            pending_count=res["pending_count"],
+            occurrences=[RecurringOccurrenceResponse(**o) for o in res["occurrences"]],
+        )
+
+    def approve_occurrence(self, user_id: str, occ_id: str) -> RecurringOccurrenceResponse:
+        row = self._repo.approve_occurrence(user_id, occ_id)
+        return RecurringOccurrenceResponse(**row)
+
+    def skip_occurrence(self, user_id: str, occ_id: str) -> RecurringOccurrenceResponse:
+        row = self._repo.skip_occurrence(user_id, occ_id)
+        return RecurringOccurrenceResponse(**row)

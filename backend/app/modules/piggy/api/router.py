@@ -9,6 +9,14 @@ from app.platform.notifications import NotificationCategory, PlatformNotificatio
 
 from ..repositories.sqlite_repo import PiggySQLiteRepository
 from ..schemas.models import (
+    AIExplanationResponse,
+    IntelligenceInsightResponse,
+    IntelligenceOverviewResponse,
+    ProcessDueResponse,
+    RecurringOccurrenceResponse,
+    RecurringScheduleCreate,
+    RecurringScheduleResponse,
+    RecurringScheduleUpdate,
     AccountCreate,
     AccountResponse,
     AnalyticsOverviewResponse,
@@ -50,6 +58,7 @@ from ..schemas.models import (
     TransactionUpdate,
 )
 from ..services.dashboard_service import PiggyDashboardService
+from ..services.intelligence_service import PiggyIntelligenceService
 
 router = APIRouter(tags=["piggy"])
 
@@ -979,3 +988,726 @@ def export_analytics_csv(
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.get("/recurring/schedules", response_model=List[RecurringScheduleResponse])
+def list_recurring_schedules(
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> List[RecurringScheduleResponse]:
+    return service.list_recurring_schedules(get_user_id(user))
+
+
+@router.post("/recurring/schedules", response_model=RecurringScheduleResponse, status_code=status.HTTP_201_CREATED)
+def create_recurring_schedule(
+    payload: RecurringScheduleCreate,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> RecurringScheduleResponse:
+    try:
+        return service.create_recurring_schedule(get_user_id(user), payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+
+# ---------------------------------------------------------------------------
+# Feature 08: Financial Intelligence
+# ---------------------------------------------------------------------------
+
+
+def get_intelligence_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyIntelligenceService:
+    return PiggyIntelligenceService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/intelligence/overview", response_model=IntelligenceOverviewResponse)
+def get_intelligence_overview(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> IntelligenceOverviewResponse:
+    return intel.get_overview(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/intelligence/insights/refresh", response_model=IntelligenceOverviewResponse)
+def refresh_intelligence_insights(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> IntelligenceOverviewResponse:
+    return intel.refresh_insights(get_user_id(user), reference_date=reference_date)
+
+
+@router.get("/intelligence/insights", response_model=List[IntelligenceInsightResponse])
+def list_intelligence_insights(
+    include_dismissed: bool = Query(default=False),
+    category: Optional[str] = Query(default=None),
+    severity: Optional[str] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> List[IntelligenceInsightResponse]:
+    return intel.list_insights(
+        get_user_id(user),
+        include_dismissed=include_dismissed,
+        category=category,
+        severity=severity,
+    )
+
+
+@router.get("/intelligence/insights/{insight_id}", response_model=IntelligenceInsightResponse)
+def get_intelligence_insight(
+    insight_id: str,
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> IntelligenceInsightResponse:
+    ins = intel.get_insight(get_user_id(user), insight_id)
+    if not ins:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
+    return ins
+
+
+@router.post("/intelligence/insights/{insight_id}/dismiss", response_model=IntelligenceInsightResponse)
+def dismiss_intelligence_insight(
+    insight_id: str,
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> IntelligenceInsightResponse:
+    ins = intel.dismiss_insight(get_user_id(user), insight_id)
+    if not ins:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
+    return ins
+
+
+@router.post("/intelligence/insights/{insight_id}/read", response_model=IntelligenceInsightResponse)
+def mark_intelligence_insight_read(
+    insight_id: str,
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> IntelligenceInsightResponse:
+    ins = intel.mark_read(get_user_id(user), insight_id)
+    if not ins:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
+    return ins
+
+
+@router.post("/intelligence/insights/{insight_id}/explain", response_model=AIExplanationResponse)
+async def explain_intelligence_insight(
+    insight_id: str,
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> AIExplanationResponse:
+    res = await intel.explain_insight(get_user_id(user), insight_id)
+    if not res:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
+    return res
+
+
+@router.get("/recurring/schedules/{schedule_id}", response_model=RecurringScheduleResponse)
+def get_recurring_schedule(
+    schedule_id: str,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> RecurringScheduleResponse:
+    s = service.get_recurring_schedule(get_user_id(user), schedule_id)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recurring schedule not found")
+    return s
+
+
+@router.patch("/recurring/schedules/{schedule_id}", response_model=RecurringScheduleResponse)
+def update_recurring_schedule(
+    schedule_id: str,
+    payload: RecurringScheduleUpdate,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> RecurringScheduleResponse:
+    try:
+        s = service.update_recurring_schedule(get_user_id(user), schedule_id, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+
+# ---------------------------------------------------------------------------
+# Feature 08: Financial Intelligence
+# ---------------------------------------------------------------------------
+
+
+def get_intelligence_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyIntelligenceService:
+    return PiggyIntelligenceService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/intelligence/overview", response_model=IntelligenceOverviewResponse)
+def get_intelligence_overview(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> IntelligenceOverviewResponse:
+    return intel.get_overview(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/intelligence/insights/refresh", response_model=IntelligenceOverviewResponse)
+def refresh_intelligence_insights(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> IntelligenceOverviewResponse:
+    return intel.refresh_insights(get_user_id(user), reference_date=reference_date)
+
+
+@router.get("/intelligence/insights", response_model=List[IntelligenceInsightResponse])
+def list_intelligence_insights(
+    include_dismissed: bool = Query(default=False),
+    category: Optional[str] = Query(default=None),
+    severity: Optional[str] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> List[IntelligenceInsightResponse]:
+    return intel.list_insights(
+        get_user_id(user),
+        include_dismissed=include_dismissed,
+        category=category,
+        severity=severity,
+    )
+
+
+@router.get("/intelligence/insights/{insight_id}", response_model=IntelligenceInsightResponse)
+def get_intelligence_insight(
+    insight_id: str,
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> IntelligenceInsightResponse:
+    ins = intel.get_insight(get_user_id(user), insight_id)
+    if not ins:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
+    return ins
+
+
+@router.post("/intelligence/insights/{insight_id}/dismiss", response_model=IntelligenceInsightResponse)
+def dismiss_intelligence_insight(
+    insight_id: str,
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> IntelligenceInsightResponse:
+    ins = intel.dismiss_insight(get_user_id(user), insight_id)
+    if not ins:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
+    return ins
+
+
+@router.post("/intelligence/insights/{insight_id}/read", response_model=IntelligenceInsightResponse)
+def mark_intelligence_insight_read(
+    insight_id: str,
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> IntelligenceInsightResponse:
+    ins = intel.mark_read(get_user_id(user), insight_id)
+    if not ins:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
+    return ins
+
+
+@router.post("/intelligence/insights/{insight_id}/explain", response_model=AIExplanationResponse)
+async def explain_intelligence_insight(
+    insight_id: str,
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> AIExplanationResponse:
+    res = await intel.explain_insight(get_user_id(user), insight_id)
+    if not res:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
+    return res
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recurring schedule not found")
+    return s
+
+
+@router.post("/recurring/schedules/{schedule_id}/pause", response_model=RecurringScheduleResponse)
+def pause_recurring_schedule(
+    schedule_id: str,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> RecurringScheduleResponse:
+    try:
+        s = service.pause_recurring_schedule(get_user_id(user), schedule_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+
+# ---------------------------------------------------------------------------
+# Feature 08: Financial Intelligence
+# ---------------------------------------------------------------------------
+
+
+def get_intelligence_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyIntelligenceService:
+    return PiggyIntelligenceService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/intelligence/overview", response_model=IntelligenceOverviewResponse)
+def get_intelligence_overview(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> IntelligenceOverviewResponse:
+    return intel.get_overview(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/intelligence/insights/refresh", response_model=IntelligenceOverviewResponse)
+def refresh_intelligence_insights(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> IntelligenceOverviewResponse:
+    return intel.refresh_insights(get_user_id(user), reference_date=reference_date)
+
+
+@router.get("/intelligence/insights", response_model=List[IntelligenceInsightResponse])
+def list_intelligence_insights(
+    include_dismissed: bool = Query(default=False),
+    category: Optional[str] = Query(default=None),
+    severity: Optional[str] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> List[IntelligenceInsightResponse]:
+    return intel.list_insights(
+        get_user_id(user),
+        include_dismissed=include_dismissed,
+        category=category,
+        severity=severity,
+    )
+
+
+@router.get("/intelligence/insights/{insight_id}", response_model=IntelligenceInsightResponse)
+def get_intelligence_insight(
+    insight_id: str,
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> IntelligenceInsightResponse:
+    ins = intel.get_insight(get_user_id(user), insight_id)
+    if not ins:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
+    return ins
+
+
+@router.post("/intelligence/insights/{insight_id}/dismiss", response_model=IntelligenceInsightResponse)
+def dismiss_intelligence_insight(
+    insight_id: str,
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> IntelligenceInsightResponse:
+    ins = intel.dismiss_insight(get_user_id(user), insight_id)
+    if not ins:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
+    return ins
+
+
+@router.post("/intelligence/insights/{insight_id}/read", response_model=IntelligenceInsightResponse)
+def mark_intelligence_insight_read(
+    insight_id: str,
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> IntelligenceInsightResponse:
+    ins = intel.mark_read(get_user_id(user), insight_id)
+    if not ins:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
+    return ins
+
+
+@router.post("/intelligence/insights/{insight_id}/explain", response_model=AIExplanationResponse)
+async def explain_intelligence_insight(
+    insight_id: str,
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> AIExplanationResponse:
+    res = await intel.explain_insight(get_user_id(user), insight_id)
+    if not res:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
+    return res
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recurring schedule not found")
+    return s
+
+
+@router.post("/recurring/schedules/{schedule_id}/resume", response_model=RecurringScheduleResponse)
+def resume_recurring_schedule(
+    schedule_id: str,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> RecurringScheduleResponse:
+    try:
+        s = service.resume_recurring_schedule(get_user_id(user), schedule_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+
+# ---------------------------------------------------------------------------
+# Feature 08: Financial Intelligence
+# ---------------------------------------------------------------------------
+
+
+def get_intelligence_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyIntelligenceService:
+    return PiggyIntelligenceService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/intelligence/overview", response_model=IntelligenceOverviewResponse)
+def get_intelligence_overview(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> IntelligenceOverviewResponse:
+    return intel.get_overview(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/intelligence/insights/refresh", response_model=IntelligenceOverviewResponse)
+def refresh_intelligence_insights(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> IntelligenceOverviewResponse:
+    return intel.refresh_insights(get_user_id(user), reference_date=reference_date)
+
+
+@router.get("/intelligence/insights", response_model=List[IntelligenceInsightResponse])
+def list_intelligence_insights(
+    include_dismissed: bool = Query(default=False),
+    category: Optional[str] = Query(default=None),
+    severity: Optional[str] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> List[IntelligenceInsightResponse]:
+    return intel.list_insights(
+        get_user_id(user),
+        include_dismissed=include_dismissed,
+        category=category,
+        severity=severity,
+    )
+
+
+@router.get("/intelligence/insights/{insight_id}", response_model=IntelligenceInsightResponse)
+def get_intelligence_insight(
+    insight_id: str,
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> IntelligenceInsightResponse:
+    ins = intel.get_insight(get_user_id(user), insight_id)
+    if not ins:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
+    return ins
+
+
+@router.post("/intelligence/insights/{insight_id}/dismiss", response_model=IntelligenceInsightResponse)
+def dismiss_intelligence_insight(
+    insight_id: str,
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> IntelligenceInsightResponse:
+    ins = intel.dismiss_insight(get_user_id(user), insight_id)
+    if not ins:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
+    return ins
+
+
+@router.post("/intelligence/insights/{insight_id}/read", response_model=IntelligenceInsightResponse)
+def mark_intelligence_insight_read(
+    insight_id: str,
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> IntelligenceInsightResponse:
+    ins = intel.mark_read(get_user_id(user), insight_id)
+    if not ins:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
+    return ins
+
+
+@router.post("/intelligence/insights/{insight_id}/explain", response_model=AIExplanationResponse)
+async def explain_intelligence_insight(
+    insight_id: str,
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> AIExplanationResponse:
+    res = await intel.explain_insight(get_user_id(user), insight_id)
+    if not res:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
+    return res
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recurring schedule not found")
+    return s
+
+
+@router.post("/recurring/schedules/{schedule_id}/cancel", response_model=RecurringScheduleResponse)
+def cancel_recurring_schedule(
+    schedule_id: str,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> RecurringScheduleResponse:
+    s = service.cancel_recurring_schedule(get_user_id(user), schedule_id)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recurring schedule not found")
+    return s
+
+
+@router.get("/recurring/schedules/{schedule_id}/preview", response_model=List[str])
+def preview_schedule_occurrences(
+    schedule_id: str,
+    count: int = Query(default=6, ge=1, le=24),
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> List[str]:
+    dates = service.preview_schedule_occurrences(get_user_id(user), schedule_id, count=count)
+    if dates is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recurring schedule not found")
+    return dates
+
+
+@router.get("/recurring/occurrences", response_model=List[RecurringOccurrenceResponse])
+def list_recurring_occurrences(
+    schedule_id: Optional[str] = Query(default=None),
+    status_filter: Optional[str] = Query(default=None, alias="status"),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> List[RecurringOccurrenceResponse]:
+    return service.list_recurring_occurrences(
+        get_user_id(user), schedule_id=schedule_id, status=status_filter, limit=limit, offset=offset
+    )
+
+
+@router.post("/recurring/process-due", response_model=ProcessDueResponse)
+def process_due_occurrences(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> ProcessDueResponse:
+    return service.process_due_occurrences(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/recurring/occurrences/{occ_id}/approve", response_model=RecurringOccurrenceResponse)
+def approve_occurrence(
+    occ_id: str,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> RecurringOccurrenceResponse:
+    try:
+        return service.approve_occurrence(get_user_id(user), occ_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+
+# ---------------------------------------------------------------------------
+# Feature 08: Financial Intelligence
+# ---------------------------------------------------------------------------
+
+
+def get_intelligence_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyIntelligenceService:
+    return PiggyIntelligenceService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/intelligence/overview", response_model=IntelligenceOverviewResponse)
+def get_intelligence_overview(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> IntelligenceOverviewResponse:
+    return intel.get_overview(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/intelligence/insights/refresh", response_model=IntelligenceOverviewResponse)
+def refresh_intelligence_insights(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> IntelligenceOverviewResponse:
+    return intel.refresh_insights(get_user_id(user), reference_date=reference_date)
+
+
+@router.get("/intelligence/insights", response_model=List[IntelligenceInsightResponse])
+def list_intelligence_insights(
+    include_dismissed: bool = Query(default=False),
+    category: Optional[str] = Query(default=None),
+    severity: Optional[str] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> List[IntelligenceInsightResponse]:
+    return intel.list_insights(
+        get_user_id(user),
+        include_dismissed=include_dismissed,
+        category=category,
+        severity=severity,
+    )
+
+
+@router.get("/intelligence/insights/{insight_id}", response_model=IntelligenceInsightResponse)
+def get_intelligence_insight(
+    insight_id: str,
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> IntelligenceInsightResponse:
+    ins = intel.get_insight(get_user_id(user), insight_id)
+    if not ins:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
+    return ins
+
+
+@router.post("/intelligence/insights/{insight_id}/dismiss", response_model=IntelligenceInsightResponse)
+def dismiss_intelligence_insight(
+    insight_id: str,
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> IntelligenceInsightResponse:
+    ins = intel.dismiss_insight(get_user_id(user), insight_id)
+    if not ins:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
+    return ins
+
+
+@router.post("/intelligence/insights/{insight_id}/read", response_model=IntelligenceInsightResponse)
+def mark_intelligence_insight_read(
+    insight_id: str,
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> IntelligenceInsightResponse:
+    ins = intel.mark_read(get_user_id(user), insight_id)
+    if not ins:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
+    return ins
+
+
+@router.post("/intelligence/insights/{insight_id}/explain", response_model=AIExplanationResponse)
+async def explain_intelligence_insight(
+    insight_id: str,
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> AIExplanationResponse:
+    res = await intel.explain_insight(get_user_id(user), insight_id)
+    if not res:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
+    return res
+
+
+@router.post("/recurring/occurrences/{occ_id}/skip", response_model=RecurringOccurrenceResponse)
+def skip_occurrence(
+    occ_id: str,
+    user: Any = Depends(get_current_user),
+    service: PiggyDashboardService = Depends(get_piggy_service),
+) -> RecurringOccurrenceResponse:
+    try:
+        return service.skip_occurrence(get_user_id(user), occ_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Feature 08: Financial Intelligence
+# ---------------------------------------------------------------------------
+
+
+def get_intelligence_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+    dash: PiggyDashboardService = Depends(get_piggy_service),
+) -> PiggyIntelligenceService:
+    return PiggyIntelligenceService(repository=repo, dashboard_service=dash)
+
+
+@router.get("/intelligence/overview", response_model=IntelligenceOverviewResponse)
+def get_intelligence_overview(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> IntelligenceOverviewResponse:
+    return intel.get_overview(get_user_id(user), reference_date=reference_date)
+
+
+@router.post("/intelligence/insights/refresh", response_model=IntelligenceOverviewResponse)
+def refresh_intelligence_insights(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> IntelligenceOverviewResponse:
+    return intel.refresh_insights(get_user_id(user), reference_date=reference_date)
+
+
+@router.get("/intelligence/insights", response_model=List[IntelligenceInsightResponse])
+def list_intelligence_insights(
+    include_dismissed: bool = Query(default=False),
+    category: Optional[str] = Query(default=None),
+    severity: Optional[str] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> List[IntelligenceInsightResponse]:
+    return intel.list_insights(
+        get_user_id(user),
+        include_dismissed=include_dismissed,
+        category=category,
+        severity=severity,
+    )
+
+
+@router.get("/intelligence/insights/{insight_id}", response_model=IntelligenceInsightResponse)
+def get_intelligence_insight(
+    insight_id: str,
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> IntelligenceInsightResponse:
+    ins = intel.get_insight(get_user_id(user), insight_id)
+    if not ins:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
+    return ins
+
+
+@router.post("/intelligence/insights/{insight_id}/dismiss", response_model=IntelligenceInsightResponse)
+def dismiss_intelligence_insight(
+    insight_id: str,
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> IntelligenceInsightResponse:
+    ins = intel.dismiss_insight(get_user_id(user), insight_id)
+    if not ins:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
+    return ins
+
+
+@router.post("/intelligence/insights/{insight_id}/read", response_model=IntelligenceInsightResponse)
+def mark_intelligence_insight_read(
+    insight_id: str,
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> IntelligenceInsightResponse:
+    ins = intel.mark_read(get_user_id(user), insight_id)
+    if not ins:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
+    return ins
+
+
+@router.post("/intelligence/insights/{insight_id}/explain", response_model=AIExplanationResponse)
+async def explain_intelligence_insight(
+    insight_id: str,
+    user: Any = Depends(get_current_user),
+    intel: PiggyIntelligenceService = Depends(get_intelligence_service),
+) -> AIExplanationResponse:
+    res = await intel.explain_insight(get_user_id(user), insight_id)
+    if not res:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
+    return res

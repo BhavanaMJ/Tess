@@ -3,7 +3,7 @@
 Local-first persistence with strict user_id isolation and idempotent migration loading.
 """
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -38,6 +38,16 @@ _MIGRATION_013_PATH = (
     Path(__file__).resolve().parent.parent.parent.parent.parent
     / "migrations"
     / "013_piggy_financial_calendar.sql"
+)
+_MIGRATION_014_PATH = (
+    Path(__file__).resolve().parent.parent.parent.parent.parent
+    / "migrations"
+    / "014_piggy_recurring_transactions.sql"
+)
+_MIGRATION_015_PATH = (
+    Path(__file__).resolve().parent.parent.parent.parent.parent
+    / "migrations"
+    / "015_piggy_financial_intelligence.sql"
 )
 
 _BUILTIN_EXPENSE_CATEGORIES = [
@@ -92,12 +102,16 @@ class PiggySQLiteRepository:
         sql_011 = _MIGRATION_011_PATH.read_text(encoding="utf-8")
         sql_012 = _MIGRATION_012_PATH.read_text(encoding="utf-8")
         sql_013 = _MIGRATION_013_PATH.read_text(encoding="utf-8")
+        sql_014 = _MIGRATION_014_PATH.read_text(encoding="utf-8")
+        sql_015 = _MIGRATION_015_PATH.read_text(encoding="utf-8")
         with self._get_connection() as conn:
             conn.executescript(sql)
             conn.executescript(sql_010)
             conn.executescript(sql_011)
             conn.executescript(sql_012)
             conn.executescript(sql_013)
+            conn.executescript(sql_014)
+            conn.executescript(sql_015)
             cols = {
                 row["name"]
                 for row in conn.execute("PRAGMA table_info(piggy_transactions)").fetchall()
@@ -1842,3 +1856,896 @@ class PiggySQLiteRepository:
                 (reminder_id, user_id),
             )
             return cur.rowcount > 0
+
+    def list_recurring_schedules(self, user_id: str) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_recurring_schedules
+                WHERE user_id = ?
+                ORDER BY CASE status WHEN 'ACTIVE' THEN 0 WHEN 'PAUSED' THEN 1 ELSE 2 END, next_occurrence_date ASC
+                """,
+                (user_id,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_recurring_schedule(self, user_id: str, schedule_id: str) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_recurring_schedules WHERE id = ? AND user_id = ?",
+                (schedule_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_recurring_schedule(self, user_id: str, data: Dict[str, Any]) -> Dict[str, Any]:
+        now = _now_iso()
+        sched_id = f"rec_{uuid.uuid4().hex[:12]}"
+        start_d = date.fromisoformat(data["start_date"])
+        amt = format_decimal_str(to_decimal(data["amount"]))
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_recurring_schedules (
+                    id, user_id, title, transaction_type, amount, currency, decimal_places,
+                    category, category_id, subcategory, account_id, payment_method, notes,
+                    frequency, start_date, anchor_day, next_occurrence_date, end_date,
+                    max_occurrences, generated_count, posting_mode, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, 'INR', 2, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'ACTIVE', ?, ?)
+                """,
+                (
+                    sched_id,
+                    user_id,
+                    data["title"].strip(),
+                    data["transaction_type"],
+                    amt,
+                    data["category"].strip(),
+                    data.get("category_id"),
+                    data.get("subcategory"),
+                    data.get("account_id"),
+                    data.get("payment_method"),
+                    data.get("notes"),
+                    data["frequency"],
+                    data["start_date"],
+                    start_d.day,
+                    data["start_date"],
+                    data.get("end_date"),
+                    data.get("max_occurrences"),
+                    data.get("posting_mode", "REQUIRE_CONFIRMATION"),
+                    now,
+                    now,
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM piggy_recurring_schedules WHERE id = ?", (sched_id,)
+            ).fetchone()
+            return dict(row)
+
+    def update_recurring_schedule(
+        self, user_id: str, schedule_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        existing = self.get_recurring_schedule(user_id, schedule_id)
+        if not existing:
+            return None
+        allowed = {
+            "title", "amount", "category", "payment_method", "notes",
+            "frequency", "end_date", "max_occurrences", "posting_mode",
+        }
+        fields: List[str] = []
+        values: List[Any] = []
+        for k, v in updates.items():
+            if k not in allowed or v is None:
+                continue
+            if k == "amount":
+                v = format_decimal_str(to_decimal(v))
+            elif isinstance(v, str):
+                v = v.strip()
+            fields.append(f"{k} = ?")
+            values.append(v)
+        if not fields:
+            return existing
+        fields.append("updated_at = ?")
+        values.append(_now_iso())
+        values.extend([schedule_id, user_id])
+        with self._get_connection() as conn:
+            conn.execute(
+                f"UPDATE piggy_recurring_schedules SET {', '.join(fields)} WHERE id = ? AND user_id = ?",
+                tuple(values),
+            )
+        return self.get_recurring_schedule(user_id, schedule_id)
+
+    def set_recurring_schedule_status(
+        self, user_id: str, schedule_id: str, status: str, ts_col: Optional[str] = None
+    ) -> Optional[Dict[str, Any]]:
+        now = _now_iso()
+        with self._get_connection() as conn:
+            if ts_col:
+                conn.execute(
+                    f"UPDATE piggy_recurring_schedules SET status = ?, {ts_col} = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+                    (status, now, now, schedule_id, user_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE piggy_recurring_schedules SET status = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+                    (status, now, schedule_id, user_id),
+                )
+        return self.get_recurring_schedule(user_id, schedule_id)
+
+    def list_recurring_occurrences(
+        self,
+        user_id: str,
+        schedule_id: Optional[str] = None,
+        status: Optional[str] = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["o.user_id = ?"]
+        params: List[Any] = [user_id]
+        if schedule_id:
+            clauses.append("o.schedule_id = ?")
+            params.append(schedule_id)
+        if status:
+            clauses.append("o.status = ?")
+            params.append(status)
+        sql = (
+            "SELECT o.*, s.title AS schedule_title, s.transaction_type, s.category "
+            "FROM piggy_recurring_occurrences o "
+            "LEFT JOIN piggy_recurring_schedules s ON o.schedule_id = s.id "
+            "WHERE " + " AND ".join(clauses) +
+            " ORDER BY o.occurrence_date DESC, o.created_at DESC LIMIT ? OFFSET ?"
+        )
+        params.extend([limit, offset])
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def process_due_occurrences(
+        self, user_id: str, ref_date: date, max_per_schedule: int = 12
+    ) -> Dict[str, Any]:
+        from ..domain.calculations import compute_next_occurrence
+
+        now = _now_iso()
+        ref_str = ref_date.isoformat()
+        created_occs: List[Dict[str, Any]] = []
+        posted_count = 0
+        pending_count = 0
+
+        conn = self._get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            schedules = conn.execute(
+                """
+                SELECT * FROM piggy_recurring_schedules
+                WHERE user_id = ? AND status = 'ACTIVE' AND next_occurrence_date <= ?
+                """,
+                (user_id, ref_str),
+            ).fetchall()
+
+            for s_row in schedules:
+                s = dict(s_row)
+                cur_d = date.fromisoformat(s["next_occurrence_date"])
+                gen_count = int(s["generated_count"])
+                max_occ = s["max_occurrences"]
+                end_d = date.fromisoformat(s["end_date"]) if s.get("end_date") else None
+                steps = 0
+
+                while cur_d <= ref_date and steps < max_per_schedule:
+                    if end_d and cur_d > end_d:
+                        break
+                    if max_occ is not None and gen_count >= int(max_occ):
+                        break
+
+                    occ_date_str = cur_d.isoformat()
+                    dup = conn.execute(
+                        "SELECT id FROM piggy_recurring_occurrences WHERE schedule_id = ? AND occurrence_date = ?",
+                        (s["id"], occ_date_str),
+                    ).fetchone()
+                    if not dup:
+                        occ_id = f"rocc_{uuid.uuid4().hex[:12]}"
+                        linked_tx_id: Optional[str] = None
+                        occ_status = "PENDING_APPROVAL"
+                        posted_at: Optional[str] = None
+
+                        if s["posting_mode"] == "AUTOMATIC":
+                            linked_tx_id = f"tx_{uuid.uuid4().hex[:12]}"
+                            conn.execute(
+                                """
+                                INSERT INTO piggy_transactions (
+                                    id, user_id, account_id, title, amount, currency, decimal_places,
+                                    transaction_type, category, category_id, subcategory, payment_method,
+                                    transaction_date, notes, is_simulated, is_reversed, is_deleted,
+                                    created_at, updated_at
+                                ) VALUES (?, ?, ?, ?, ?, 'INR', 2, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?)
+                                """,
+                                (
+                                    linked_tx_id,
+                                    user_id,
+                                    s.get("account_id"),
+                                    s["title"],
+                                    s["amount"],
+                                    s["transaction_type"],
+                                    s["category"],
+                                    s.get("category_id"),
+                                    s.get("subcategory"),
+                                    s.get("payment_method"),
+                                    occ_date_str,
+                                    s.get("notes"),
+                                    now,
+                                    now,
+                                ),
+                            )
+                            occ_status = "POSTED"
+                            posted_at = now
+                            posted_count += 1
+                        else:
+                            pending_count += 1
+
+                        conn.execute(
+                            """
+                            INSERT INTO piggy_recurring_occurrences (
+                                id, schedule_id, user_id, occurrence_date, amount, status,
+                                linked_transaction_id, posted_at, created_at, updated_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                occ_id,
+                                s["id"],
+                                user_id,
+                                occ_date_str,
+                                s["amount"],
+                                occ_status,
+                                linked_tx_id,
+                                posted_at,
+                                now,
+                                now,
+                            ),
+                        )
+                        occ_row = conn.execute(
+                            """
+                            SELECT o.*, s.title AS schedule_title, s.transaction_type, s.category
+                            FROM piggy_recurring_occurrences o
+                            LEFT JOIN piggy_recurring_schedules s ON o.schedule_id = s.id
+                            WHERE o.id = ?
+                            """,
+                            (occ_id,),
+                        ).fetchone()
+                        if occ_row:
+                            created_occs.append(dict(occ_row))
+
+                    gen_count += 1
+                    steps += 1
+                    cur_d = compute_next_occurrence(cur_d, int(s["anchor_day"]), s["frequency"])
+
+                new_status = s["status"]
+                if (end_d and cur_d > end_d) or (max_occ is not None and gen_count >= int(max_occ)):
+                    new_status = "CANCELLED"
+
+                conn.execute(
+                    """
+                    UPDATE piggy_recurring_schedules
+                    SET next_occurrence_date = ?, generated_count = ?, status = ?, updated_at = ?
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (cur_d.isoformat(), gen_count, new_status, now, s["id"], user_id),
+                )
+
+            conn.commit()
+            return {
+                "processed_count": len(created_occs),
+                "posted_count": posted_count,
+                "pending_count": pending_count,
+                "occurrences": created_occs,
+            }
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+
+    # ------------------------------------------------------------------
+    # Feature 08: Financial Intelligence
+    # ------------------------------------------------------------------
+
+    def list_intelligence_insights(
+        self,
+        user_id: str,
+        include_dismissed: bool = False,
+        category: Optional[str] = None,
+        severity: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if not include_dismissed:
+            clauses.append("status = 'ACTIVE'")
+        if category:
+            clauses.append("category = ?")
+            params.append(category.upper())
+        if severity:
+            clauses.append("severity = ?")
+            params.append(severity.upper())
+
+        sql = f"""
+            SELECT * FROM piggy_intelligence_insights
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE severity
+                    WHEN 'CRITICAL' THEN 0
+                    WHEN 'WARNING' THEN 1
+                    WHEN 'POSITIVE' THEN 2
+                    ELSE 3
+                END ASC,
+                created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_intelligence_insight(
+        self, user_id: str, insight_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_intelligence_insights WHERE id = ? AND user_id = ?",
+                (insight_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def upsert_intelligence_insights(
+        self, user_id: str, insights: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
+        import json as _json
+
+        now = _now_iso()
+        with self._get_connection() as conn:
+            for item in insights:
+                dedup_key = item["dedup_key"]
+                existing = conn.execute(
+                    "SELECT id, status FROM piggy_intelligence_insights WHERE user_id = ? AND dedup_key = ?",
+                    (user_id, dedup_key),
+                ).fetchone()
+                metrics_json = _json.dumps(item.get("supporting_metrics", {}))
+                if existing:
+                    if existing["status"] == "DISMISSED":
+                        continue
+                    conn.execute(
+                        """
+                        UPDATE piggy_intelligence_insights
+                        SET insight_type = ?, category = ?, severity = ?, title = ?,
+                            description = ?, supporting_metrics_json = ?, recommendation = ?,
+                            period_label = ?, confidence = ?, updated_at = ?
+                        WHERE id = ? AND user_id = ?
+                        """,
+                        (
+                            item["insight_type"],
+                            item["category"],
+                            item["severity"],
+                            item["title"],
+                            item["description"],
+                            metrics_json,
+                            item["recommendation"],
+                            item["period_label"],
+                            item.get("confidence", "HIGH"),
+                            now,
+                            existing["id"],
+                            user_id,
+                        ),
+                    )
+                else:
+                    ins_id = f"intel_{uuid.uuid4().hex[:12]}"
+                    conn.execute(
+                        """
+                        INSERT INTO piggy_intelligence_insights (
+                            id, user_id, dedup_key, insight_type, category, severity,
+                            title, description, supporting_metrics_json, recommendation,
+                            period_label, confidence, status, is_read, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 0, ?, ?)
+                        """,
+                        (
+                            ins_id,
+                            user_id,
+                            dedup_key,
+                            item["insight_type"],
+                            item["category"],
+                            item["severity"],
+                            item["title"],
+                            item["description"],
+                            metrics_json,
+                            item["recommendation"],
+                            item["period_label"],
+                            item.get("confidence", "HIGH"),
+                            now,
+                            now,
+                        ),
+                    )
+            conn.commit()
+        return self.list_intelligence_insights(user_id, include_dismissed=False)
+
+    def dismiss_intelligence_insight(
+        self, user_id: str, insight_id: str
+    ) -> Optional[Dict[str, Any]]:
+        now = _now_iso()
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                """
+                UPDATE piggy_intelligence_insights
+                SET status = 'DISMISSED', dismissed_at = ?, updated_at = ?
+                WHERE id = ? AND user_id = ?
+                """,
+                (now, now, insight_id, user_id),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute(
+                "SELECT * FROM piggy_intelligence_insights WHERE id = ? AND user_id = ?",
+                (insight_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def mark_intelligence_insight_read(
+        self, user_id: str, insight_id: str
+    ) -> Optional[Dict[str, Any]]:
+        now = _now_iso()
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                """
+                UPDATE piggy_intelligence_insights
+                SET is_read = 1, updated_at = ?
+                WHERE id = ? AND user_id = ?
+                """,
+                (now, insight_id, user_id),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute(
+                "SELECT * FROM piggy_intelligence_insights WHERE id = ? AND user_id = ?",
+                (insight_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def approve_occurrence(self, user_id: str, occ_id: str) -> Dict[str, Any]:
+        now = _now_iso()
+        conn = self._get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            occ_row = conn.execute(
+                "SELECT * FROM piggy_recurring_occurrences WHERE id = ? AND user_id = ?",
+                (occ_id, user_id),
+            ).fetchone()
+            if not occ_row:
+                conn.rollback()
+                raise LookupError("Occurrence not found")
+            occ = dict(occ_row)
+            if occ["status"] == "POSTED":
+                conn.rollback()
+                raise ValueError("Occurrence has already been posted.")
+            if occ["status"] == "SKIPPED":
+                conn.rollback()
+                raise ValueError("Cannot approve a skipped occurrence.")
+
+            sched_row = conn.execute(
+                "SELECT * FROM piggy_recurring_schedules WHERE id = ? AND user_id = ?",
+                (occ["schedule_id"], user_id),
+            ).fetchone()
+            if not sched_row:
+                conn.rollback()
+                raise LookupError("Originating schedule not found")
+            s = dict(sched_row)
+
+            tx_id = f"tx_{uuid.uuid4().hex[:12]}"
+            conn.execute(
+                """
+                INSERT INTO piggy_transactions (
+                    id, user_id, account_id, title, amount, currency, decimal_places,
+                    transaction_type, category, category_id, subcategory, payment_method,
+                    transaction_date, notes, is_simulated, is_reversed, is_deleted,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, 'INR', 2, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?)
+                """,
+                (
+                    tx_id,
+                    user_id,
+                    s.get("account_id"),
+                    s["title"],
+                    occ["amount"],
+                    s["transaction_type"],
+                    s["category"],
+                    s.get("category_id"),
+                    s.get("subcategory"),
+                    s.get("payment_method"),
+                    occ["occurrence_date"],
+                    s.get("notes"),
+                    now,
+                    now,
+                ),
+            )
+            conn.execute(
+                """
+                UPDATE piggy_recurring_occurrences
+                SET status = 'POSTED', linked_transaction_id = ?, posted_at = ?, updated_at = ?
+                WHERE id = ? AND user_id = ?
+                """,
+                (tx_id, now, now, occ_id, user_id),
+            )
+            conn.commit()
+            updated = conn.execute(
+                """
+                SELECT o.*, s.title AS schedule_title, s.transaction_type, s.category
+                FROM piggy_recurring_occurrences o
+                LEFT JOIN piggy_recurring_schedules s ON o.schedule_id = s.id
+                WHERE o.id = ?
+                """,
+                (occ_id,),
+            ).fetchone()
+            return dict(updated)
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+
+    # ------------------------------------------------------------------
+    # Feature 08: Financial Intelligence
+    # ------------------------------------------------------------------
+
+    def list_intelligence_insights(
+        self,
+        user_id: str,
+        include_dismissed: bool = False,
+        category: Optional[str] = None,
+        severity: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if not include_dismissed:
+            clauses.append("status = 'ACTIVE'")
+        if category:
+            clauses.append("category = ?")
+            params.append(category.upper())
+        if severity:
+            clauses.append("severity = ?")
+            params.append(severity.upper())
+
+        sql = f"""
+            SELECT * FROM piggy_intelligence_insights
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE severity
+                    WHEN 'CRITICAL' THEN 0
+                    WHEN 'WARNING' THEN 1
+                    WHEN 'POSITIVE' THEN 2
+                    ELSE 3
+                END ASC,
+                created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_intelligence_insight(
+        self, user_id: str, insight_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_intelligence_insights WHERE id = ? AND user_id = ?",
+                (insight_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def upsert_intelligence_insights(
+        self, user_id: str, insights: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
+        import json as _json
+
+        now = _now_iso()
+        with self._get_connection() as conn:
+            for item in insights:
+                dedup_key = item["dedup_key"]
+                existing = conn.execute(
+                    "SELECT id, status FROM piggy_intelligence_insights WHERE user_id = ? AND dedup_key = ?",
+                    (user_id, dedup_key),
+                ).fetchone()
+                metrics_json = _json.dumps(item.get("supporting_metrics", {}))
+                if existing:
+                    if existing["status"] == "DISMISSED":
+                        continue
+                    conn.execute(
+                        """
+                        UPDATE piggy_intelligence_insights
+                        SET insight_type = ?, category = ?, severity = ?, title = ?,
+                            description = ?, supporting_metrics_json = ?, recommendation = ?,
+                            period_label = ?, confidence = ?, updated_at = ?
+                        WHERE id = ? AND user_id = ?
+                        """,
+                        (
+                            item["insight_type"],
+                            item["category"],
+                            item["severity"],
+                            item["title"],
+                            item["description"],
+                            metrics_json,
+                            item["recommendation"],
+                            item["period_label"],
+                            item.get("confidence", "HIGH"),
+                            now,
+                            existing["id"],
+                            user_id,
+                        ),
+                    )
+                else:
+                    ins_id = f"intel_{uuid.uuid4().hex[:12]}"
+                    conn.execute(
+                        """
+                        INSERT INTO piggy_intelligence_insights (
+                            id, user_id, dedup_key, insight_type, category, severity,
+                            title, description, supporting_metrics_json, recommendation,
+                            period_label, confidence, status, is_read, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 0, ?, ?)
+                        """,
+                        (
+                            ins_id,
+                            user_id,
+                            dedup_key,
+                            item["insight_type"],
+                            item["category"],
+                            item["severity"],
+                            item["title"],
+                            item["description"],
+                            metrics_json,
+                            item["recommendation"],
+                            item["period_label"],
+                            item.get("confidence", "HIGH"),
+                            now,
+                            now,
+                        ),
+                    )
+            conn.commit()
+        return self.list_intelligence_insights(user_id, include_dismissed=False)
+
+    def dismiss_intelligence_insight(
+        self, user_id: str, insight_id: str
+    ) -> Optional[Dict[str, Any]]:
+        now = _now_iso()
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                """
+                UPDATE piggy_intelligence_insights
+                SET status = 'DISMISSED', dismissed_at = ?, updated_at = ?
+                WHERE id = ? AND user_id = ?
+                """,
+                (now, now, insight_id, user_id),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute(
+                "SELECT * FROM piggy_intelligence_insights WHERE id = ? AND user_id = ?",
+                (insight_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def mark_intelligence_insight_read(
+        self, user_id: str, insight_id: str
+    ) -> Optional[Dict[str, Any]]:
+        now = _now_iso()
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                """
+                UPDATE piggy_intelligence_insights
+                SET is_read = 1, updated_at = ?
+                WHERE id = ? AND user_id = ?
+                """,
+                (now, insight_id, user_id),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute(
+                "SELECT * FROM piggy_intelligence_insights WHERE id = ? AND user_id = ?",
+                (insight_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def skip_occurrence(self, user_id: str, occ_id: str) -> Dict[str, Any]:
+        now = _now_iso()
+        conn = self._get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            occ_row = conn.execute(
+                "SELECT * FROM piggy_recurring_occurrences WHERE id = ? AND user_id = ?",
+                (occ_id, user_id),
+            ).fetchone()
+            if not occ_row:
+                conn.rollback()
+                raise LookupError("Occurrence not found")
+            occ = dict(occ_row)
+            if occ["status"] == "POSTED":
+                conn.rollback()
+                raise ValueError("Cannot skip an already posted occurrence.")
+            conn.execute(
+                "UPDATE piggy_recurring_occurrences SET status = 'SKIPPED', updated_at = ? WHERE id = ? AND user_id = ?",
+                (now, occ_id, user_id),
+            )
+            conn.commit()
+            updated = conn.execute(
+                """
+                SELECT o.*, s.title AS schedule_title, s.transaction_type, s.category
+                FROM piggy_recurring_occurrences o
+                LEFT JOIN piggy_recurring_schedules s ON o.schedule_id = s.id
+                WHERE o.id = ?
+                """,
+                (occ_id,),
+            ).fetchone()
+            return dict(updated)
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    # ------------------------------------------------------------------
+    # Feature 08: Financial Intelligence
+    # ------------------------------------------------------------------
+
+    def list_intelligence_insights(
+        self,
+        user_id: str,
+        include_dismissed: bool = False,
+        category: Optional[str] = None,
+        severity: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if not include_dismissed:
+            clauses.append("status = 'ACTIVE'")
+        if category:
+            clauses.append("category = ?")
+            params.append(category.upper())
+        if severity:
+            clauses.append("severity = ?")
+            params.append(severity.upper())
+
+        sql = f"""
+            SELECT * FROM piggy_intelligence_insights
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE severity
+                    WHEN 'CRITICAL' THEN 0
+                    WHEN 'WARNING' THEN 1
+                    WHEN 'POSITIVE' THEN 2
+                    ELSE 3
+                END ASC,
+                created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_intelligence_insight(
+        self, user_id: str, insight_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_intelligence_insights WHERE id = ? AND user_id = ?",
+                (insight_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def upsert_intelligence_insights(
+        self, user_id: str, insights: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
+        import json as _json
+
+        now = _now_iso()
+        with self._get_connection() as conn:
+            for item in insights:
+                dedup_key = item["dedup_key"]
+                existing = conn.execute(
+                    "SELECT id, status FROM piggy_intelligence_insights WHERE user_id = ? AND dedup_key = ?",
+                    (user_id, dedup_key),
+                ).fetchone()
+                metrics_json = _json.dumps(item.get("supporting_metrics", {}))
+                if existing:
+                    if existing["status"] == "DISMISSED":
+                        continue
+                    conn.execute(
+                        """
+                        UPDATE piggy_intelligence_insights
+                        SET insight_type = ?, category = ?, severity = ?, title = ?,
+                            description = ?, supporting_metrics_json = ?, recommendation = ?,
+                            period_label = ?, confidence = ?, updated_at = ?
+                        WHERE id = ? AND user_id = ?
+                        """,
+                        (
+                            item["insight_type"],
+                            item["category"],
+                            item["severity"],
+                            item["title"],
+                            item["description"],
+                            metrics_json,
+                            item["recommendation"],
+                            item["period_label"],
+                            item.get("confidence", "HIGH"),
+                            now,
+                            existing["id"],
+                            user_id,
+                        ),
+                    )
+                else:
+                    ins_id = f"intel_{uuid.uuid4().hex[:12]}"
+                    conn.execute(
+                        """
+                        INSERT INTO piggy_intelligence_insights (
+                            id, user_id, dedup_key, insight_type, category, severity,
+                            title, description, supporting_metrics_json, recommendation,
+                            period_label, confidence, status, is_read, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 0, ?, ?)
+                        """,
+                        (
+                            ins_id,
+                            user_id,
+                            dedup_key,
+                            item["insight_type"],
+                            item["category"],
+                            item["severity"],
+                            item["title"],
+                            item["description"],
+                            metrics_json,
+                            item["recommendation"],
+                            item["period_label"],
+                            item.get("confidence", "HIGH"),
+                            now,
+                            now,
+                        ),
+                    )
+            conn.commit()
+        return self.list_intelligence_insights(user_id, include_dismissed=False)
+
+    def dismiss_intelligence_insight(
+        self, user_id: str, insight_id: str
+    ) -> Optional[Dict[str, Any]]:
+        now = _now_iso()
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                """
+                UPDATE piggy_intelligence_insights
+                SET status = 'DISMISSED', dismissed_at = ?, updated_at = ?
+                WHERE id = ? AND user_id = ?
+                """,
+                (now, now, insight_id, user_id),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute(
+                "SELECT * FROM piggy_intelligence_insights WHERE id = ? AND user_id = ?",
+                (insight_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def mark_intelligence_insight_read(
+        self, user_id: str, insight_id: str
+    ) -> Optional[Dict[str, Any]]:
+        now = _now_iso()
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                """
+                UPDATE piggy_intelligence_insights
+                SET is_read = 1, updated_at = ?
+                WHERE id = ? AND user_id = ?
+                """,
+                (now, insight_id, user_id),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute(
+                "SELECT * FROM piggy_intelligence_insights WHERE id = ? AND user_id = ?",
+                (insight_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None

@@ -582,4 +582,101 @@ class PiggyApiService {
     }
     throw ApiException(statusCode: resp.statusCode, message: 'Analytics export failed');
   }
+
+  // ── Feature 07: Recurring Transactions ───────────────────────────────────
+
+  Future<List<RecurringScheduleModel>> listRecurringSchedules() async {
+    final resp = await _apiClient.get('$_prefix/recurring/schedules');
+    final list = resp as List<dynamic>;
+    return list
+        .map((e) => RecurringScheduleModel.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<RecurringScheduleModel> createRecurringSchedule({
+    required String title,
+    required String transactionType,
+    required String amount,
+    required String category,
+    String? paymentMethod,
+    required String frequency,
+    required String startDate,
+    String postingMode = 'REQUIRE_CONFIRMATION',
+  }) async {
+    final resp = await _apiClient.post(
+      '$_prefix/recurring/schedules',
+      body: {
+        'title': title,
+        'transaction_type': transactionType,
+        'amount': amount,
+        'category': category,
+        if (paymentMethod != null) 'payment_method': paymentMethod,
+        'frequency': frequency,
+        'start_date': startDate,
+        'posting_mode': postingMode,
+      },
+    );
+    return RecurringScheduleModel.fromJson(resp as Map<String, dynamic>);
+  }
+
+  Future<void> pauseRecurringSchedule(String id) async {
+    await _apiClient.post('$_prefix/recurring/schedules/$id/pause');
+  }
+
+  Future<void> resumeRecurringSchedule(String id) async {
+    await _apiClient.post('$_prefix/recurring/schedules/$id/resume');
+  }
+
+  Future<void> cancelRecurringSchedule(String id) async {
+    await _apiClient.post('$_prefix/recurring/schedules/$id/cancel');
+  }
+
+  Future<List<RecurringOccurrenceModel>> listRecurringOccurrences({String? status}) async {
+    final params = <String, String>{};
+    if (status != null) params['status'] = status;
+    final resp = await _apiClient.get('$_prefix/recurring/occurrences', queryParams: params);
+    final list = resp as List<dynamic>;
+    return list
+        .map((e) => RecurringOccurrenceModel.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<void> processDueOccurrences() async {
+    await _apiClient.post('$_prefix/recurring/process-due');
+  }
+
+  Future<void> approveOccurrence(String occId) async {
+    await _apiClient.post('$_prefix/recurring/occurrences/$occId/approve');
+  }
+
+  Future<void> skipOccurrence(String occId) async {
+    await _apiClient.post('$_prefix/recurring/occurrences/$occId/skip');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Feature 08: Financial Intelligence
+  // ---------------------------------------------------------------------------
+
+  Future<IntelligenceOverviewModel> getIntelligenceOverview() async {
+    final res = await _apiClient.get('$_prefix/intelligence/overview');
+    return IntelligenceOverviewModel.fromJson(res as Map<String, dynamic>);
+  }
+
+  Future<IntelligenceOverviewModel> refreshIntelligenceInsights() async {
+    final res = await _apiClient.post('$_prefix/intelligence/insights/refresh');
+    return IntelligenceOverviewModel.fromJson(res as Map<String, dynamic>);
+  }
+
+  Future<void> dismissIntelligenceInsight(String insightId) async {
+    await _apiClient.post('$_prefix/intelligence/insights/$insightId/dismiss');
+  }
+
+  Future<void> markIntelligenceInsightRead(String insightId) async {
+    await _apiClient.post('$_prefix/intelligence/insights/$insightId/read');
+  }
+
+  Future<AIExplanationModel> explainIntelligenceInsight(String insightId) async {
+    final res = await _apiClient.post('$_prefix/intelligence/insights/$insightId/explain');
+    return AIExplanationModel.fromJson(res as Map<String, dynamic>);
+  }
 }

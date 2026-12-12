@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:tess/piggy/features/dashboard/screens/financial_intelligence_screen.dart';
 import 'package:flutter/services.dart';
 import '../../../theme/piggy_colors.dart';
 import '../../../theme/piggy_spacing.dart';
@@ -115,6 +116,18 @@ class _FinancialAnalyticsScreenState extends State<FinancialAnalyticsScreen> {
       appBar: AppBar(
         title: const Text('Financial Analytics'),
         actions: [
+          IconButton(
+            tooltip: 'Financial Intelligence',
+            icon: const Icon(Icons.auto_awesome_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => FinancialIntelligenceScreen(
+                  controller: widget.controller,
+                  apiService: _api,
+                ),
+              ),
+            ),
+          ),
           IconButton(
             tooltip: 'Export CSV',
             icon: const Icon(Icons.download_rounded),

@@ -276,3 +276,41 @@ def classify_bill_status(raw_status: str, due_date_str: str, reference_date: dat
         return "OVERDUE", days_until
     return status_upper, days_until
 
+
+
+def compute_next_occurrence(
+    current_date: date,
+    anchor_day: int,
+    frequency: str,
+) -> date:
+    """Compute the next occurrence date deterministically without month-end drift.
+
+    For MONTHLY/QUARTERLY/YEARLY schedules, `anchor_day` (1..31) is preserved
+    and clamped to the last valid day of the target month.
+    """
+    from calendar import monthrange
+    from datetime import timedelta
+
+    freq = frequency.upper()
+    if freq == "DAILY":
+        return current_date + timedelta(days=1)
+    if freq == "WEEKLY":
+        return current_date + timedelta(days=7)
+    if freq == "BIWEEKLY":
+        return current_date + timedelta(days=14)
+    if freq == "MONTHLY":
+        total_m = (current_date.year * 12 + (current_date.month - 1)) + 1
+        ny, nm = total_m // 12, (total_m % 12) + 1
+        day = min(anchor_day, monthrange(ny, nm)[1])
+        return date(ny, nm, day)
+    if freq == "QUARTERLY":
+        total_m = (current_date.year * 12 + (current_date.month - 1)) + 3
+        ny, nm = total_m // 12, (total_m % 12) + 1
+        day = min(anchor_day, monthrange(ny, nm)[1])
+        return date(ny, nm, day)
+    if freq == "YEARLY":
+        ny = current_date.year + 1
+        nm = current_date.month
+        day = min(anchor_day, monthrange(ny, nm)[1])
+        return date(ny, nm, day)
+    raise ValueError(f"Unsupported recurrence frequency: {frequency}")

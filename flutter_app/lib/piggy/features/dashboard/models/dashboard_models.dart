@@ -1077,3 +1077,204 @@ class AnalyticsOverviewModel {
     );
   }
 }
+
+
+class RecurringScheduleModel {
+  final String id;
+  final String title;
+  final String transactionType;
+  final String amount;
+  final String category;
+  final String? paymentMethod;
+  final String frequency;
+  final String startDate;
+  final String nextOccurrenceDate;
+  final String postingMode;
+  final String status;
+
+  const RecurringScheduleModel({
+    required this.id,
+    required this.title,
+    required this.transactionType,
+    required this.amount,
+    required this.category,
+    this.paymentMethod,
+    required this.frequency,
+    required this.startDate,
+    required this.nextOccurrenceDate,
+    required this.postingMode,
+    required this.status,
+  });
+
+  factory RecurringScheduleModel.fromJson(Map<String, dynamic> json) {
+    return RecurringScheduleModel(
+      id: json['id'] as String? ?? '',
+      title: json['title'] as String? ?? '',
+      transactionType: json['transaction_type'] as String? ?? 'EXPENSE',
+      amount: json['amount'] as String? ?? '0.00',
+      category: json['category'] as String? ?? 'Other',
+      paymentMethod: json['payment_method'] as String?,
+      frequency: json['frequency'] as String? ?? 'MONTHLY',
+      startDate: json['start_date'] as String? ?? '',
+      nextOccurrenceDate: json['next_occurrence_date'] as String? ?? '',
+      postingMode: json['posting_mode'] as String? ?? 'REQUIRE_CONFIRMATION',
+      status: json['status'] as String? ?? 'ACTIVE',
+    );
+  }
+}
+
+class RecurringOccurrenceModel {
+  final String id;
+  final String scheduleId;
+  final String occurrenceDate;
+  final String amount;
+  final String status;
+  final String? linkedTransactionId;
+  final String? scheduleTitle;
+  final String? transactionType;
+  final String? category;
+
+  const RecurringOccurrenceModel({
+    required this.id,
+    required this.scheduleId,
+    required this.occurrenceDate,
+    required this.amount,
+    required this.status,
+    this.linkedTransactionId,
+    this.scheduleTitle,
+    this.transactionType,
+    this.category,
+  });
+
+  factory RecurringOccurrenceModel.fromJson(Map<String, dynamic> json) {
+    return RecurringOccurrenceModel(
+      id: json['id'] as String? ?? '',
+      scheduleId: json['schedule_id'] as String? ?? '',
+      occurrenceDate: json['occurrence_date'] as String? ?? '',
+      amount: json['amount'] as String? ?? '0.00',
+      status: json['status'] as String? ?? 'PENDING_APPROVAL',
+      linkedTransactionId: json['linked_transaction_id'] as String?,
+      scheduleTitle: json['schedule_title'] as String?,
+      transactionType: json['transaction_type'] as String?,
+      category: json['category'] as String?,
+    );
+  }
+}
+
+class IntelligenceInsightModel {
+  final String id;
+  final String insightType;
+  final String category;
+  final String severity;
+  final String title;
+  final String description;
+  final Map<String, dynamic> supportingMetrics;
+  final String recommendation;
+  final String periodLabel;
+  final String confidence;
+  final String status;
+  final bool isRead;
+
+  const IntelligenceInsightModel({
+    required this.id,
+    required this.insightType,
+    required this.category,
+    required this.severity,
+    required this.title,
+    required this.description,
+    required this.supportingMetrics,
+    required this.recommendation,
+    required this.periodLabel,
+    required this.confidence,
+    required this.status,
+    required this.isRead,
+  });
+
+  factory IntelligenceInsightModel.fromJson(Map<String, dynamic> json) {
+    return IntelligenceInsightModel(
+      id: json['id'] as String? ?? '',
+      insightType: json['insight_type'] as String? ?? '',
+      category: json['category'] as String? ?? 'SPENDING',
+      severity: json['severity'] as String? ?? 'INFO',
+      title: json['title'] as String? ?? '',
+      description: json['description'] as String? ?? '',
+      supportingMetrics:
+          (json['supporting_metrics'] as Map<String, dynamic>?) ?? const {},
+      recommendation: json['recommendation'] as String? ?? '',
+      periodLabel: json['period_label'] as String? ?? '',
+      confidence: json['confidence'] as String? ?? 'HIGH',
+      status: json['status'] as String? ?? 'ACTIVE',
+      isRead: json['is_read'] as bool? ?? false,
+    );
+  }
+}
+
+class IntelligenceOverviewModel {
+  final String periodLabel;
+  final bool hasSufficientData;
+  final String? insufficientDataMessage;
+  final int totalActiveInsights;
+  final int criticalCount;
+  final int warningCount;
+  final int positiveCount;
+  final int infoCount;
+  final List<IntelligenceInsightModel> insights;
+  final String lastRefreshedAt;
+
+  const IntelligenceOverviewModel({
+    required this.periodLabel,
+    required this.hasSufficientData,
+    this.insufficientDataMessage,
+    required this.totalActiveInsights,
+    required this.criticalCount,
+    required this.warningCount,
+    required this.positiveCount,
+    required this.infoCount,
+    required this.insights,
+    required this.lastRefreshedAt,
+  });
+
+  factory IntelligenceOverviewModel.fromJson(Map<String, dynamic> json) {
+    final list = (json['insights'] as List<dynamic>? ?? [])
+        .map((e) => IntelligenceInsightModel.fromJson(e as Map<String, dynamic>))
+        .toList();
+    return IntelligenceOverviewModel(
+      periodLabel: json['period_label'] as String? ?? '',
+      hasSufficientData: json['has_sufficient_data'] as bool? ?? false,
+      insufficientDataMessage: json['insufficient_data_message'] as String?,
+      totalActiveInsights: json['total_active_insights'] as int? ?? 0,
+      criticalCount: json['critical_count'] as int? ?? 0,
+      warningCount: json['warning_count'] as int? ?? 0,
+      positiveCount: json['positive_count'] as int? ?? 0,
+      infoCount: json['info_count'] as int? ?? 0,
+      insights: list,
+      lastRefreshedAt: json['last_refreshed_at'] as String? ?? '',
+    );
+  }
+}
+
+class AIExplanationModel {
+  final String insightId;
+  final bool aiAvailable;
+  final String? provider;
+  final String explanation;
+  final bool isAiGenerated;
+
+  const AIExplanationModel({
+    required this.insightId,
+    required this.aiAvailable,
+    this.provider,
+    required this.explanation,
+    required this.isAiGenerated,
+  });
+
+  factory AIExplanationModel.fromJson(Map<String, dynamic> json) {
+    return AIExplanationModel(
+      insightId: json['insight_id'] as String? ?? '',
+      aiAvailable: json['ai_available'] as bool? ?? false,
+      provider: json['provider'] as String?,
+      explanation: json['explanation'] as String? ?? '',
+      isAiGenerated: json['is_ai_generated'] as bool? ?? false,
+    );
+  }
+}

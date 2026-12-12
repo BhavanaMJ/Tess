@@ -83,6 +83,9 @@ TABLE_OWNERS: Dict[str, str] = {
     "piggy_budget_alerts": "piggy",
     "piggy_budget_history": "piggy",
     "piggy_reminders": "piggy",
+    "piggy_recurring_schedules": "piggy",
+    "piggy_recurring_occurrences": "piggy",
+    "piggy_intelligence_insights": "piggy",
 }
 
 # Zero API-to-API imports allowed

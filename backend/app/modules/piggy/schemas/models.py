@@ -1,5 +1,5 @@
 from enum import Enum
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 
@@ -738,3 +738,179 @@ class AnalyticsOverviewResponse(BaseModel):
     top_expenses: List[TransactionResponse] = Field(default_factory=list)
     top_incomes: List[TransactionResponse] = Field(default_factory=list)
     insights: List[FinancialInsight] = Field(default_factory=list)
+
+
+# ── Feature 07: Recurring Transactions Schemas ───────────────────────────────
+
+
+class RecurrenceFrequency(str, Enum):
+    DAILY = "DAILY"
+    WEEKLY = "WEEKLY"
+    BIWEEKLY = "BIWEEKLY"
+    MONTHLY = "MONTHLY"
+    QUARTERLY = "QUARTERLY"
+    YEARLY = "YEARLY"
+
+
+class PostingMode(str, Enum):
+    REQUIRE_CONFIRMATION = "REQUIRE_CONFIRMATION"
+    AUTOMATIC = "AUTOMATIC"
+
+
+class ScheduleStatus(str, Enum):
+    ACTIVE = "ACTIVE"
+    PAUSED = "PAUSED"
+    CANCELLED = "CANCELLED"
+
+
+class OccurrenceStatus(str, Enum):
+    PENDING_APPROVAL = "PENDING_APPROVAL"
+    POSTED = "POSTED"
+    SKIPPED = "SKIPPED"
+    FAILED = "FAILED"
+
+
+class RecurringScheduleCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=160)
+    transaction_type: TransactionType
+    amount: str = Field(..., min_length=1)
+    currency: str = Field(default="INR", min_length=3, max_length=3)
+    decimal_places: int = Field(default=2, ge=0, le=4)
+    category: str = Field(..., min_length=1, max_length=80)
+    category_id: Optional[str] = None
+    subcategory: Optional[str] = Field(default=None, max_length=80)
+    account_id: Optional[str] = None
+    payment_method: Optional[str] = Field(default=None, max_length=60)
+    notes: Optional[str] = Field(default=None, max_length=500)
+    frequency: RecurrenceFrequency
+    start_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    end_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    max_occurrences: Optional[int] = Field(default=None, ge=1, le=1000)
+    posting_mode: PostingMode = PostingMode.REQUIRE_CONFIRMATION
+
+
+class RecurringScheduleUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    amount: Optional[str] = None
+    category: Optional[str] = Field(default=None, min_length=1, max_length=80)
+    payment_method: Optional[str] = Field(default=None, max_length=60)
+    notes: Optional[str] = Field(default=None, max_length=500)
+    frequency: Optional[RecurrenceFrequency] = None
+    end_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    max_occurrences: Optional[int] = Field(default=None, ge=1, le=1000)
+    posting_mode: Optional[PostingMode] = None
+
+
+class RecurringScheduleResponse(BaseModel):
+    id: str
+    user_id: str
+    title: str
+    transaction_type: TransactionType
+    amount: str
+    currency: str
+    decimal_places: int
+    category: str
+    category_id: Optional[str] = None
+    subcategory: Optional[str] = None
+    account_id: Optional[str] = None
+    payment_method: Optional[str] = None
+    notes: Optional[str] = None
+    frequency: RecurrenceFrequency
+    start_date: str
+    anchor_day: int
+    next_occurrence_date: str
+    end_date: Optional[str] = None
+    max_occurrences: Optional[int] = None
+    generated_count: int
+    posting_mode: PostingMode
+    status: ScheduleStatus
+    paused_at: Optional[str] = None
+    cancelled_at: Optional[str] = None
+    created_at: str
+    updated_at: str
+
+
+class RecurringOccurrenceResponse(BaseModel):
+    id: str
+    schedule_id: str
+    user_id: str
+    occurrence_date: str
+    amount: str
+    status: OccurrenceStatus
+    linked_transaction_id: Optional[str] = None
+    error_message: Optional[str] = None
+    posted_at: Optional[str] = None
+    created_at: str
+    updated_at: str
+    schedule_title: Optional[str] = None
+    transaction_type: Optional[TransactionType] = None
+    category: Optional[str] = None
+
+
+class ProcessDueResponse(BaseModel):
+    processed_count: int
+    posted_count: int
+    pending_count: int
+    occurrences: List[RecurringOccurrenceResponse] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# Feature 08: Financial Intelligence
+# ---------------------------------------------------------------------------
+
+
+class InsightCategory(str, Enum):
+    SPENDING = "SPENDING"
+    UNUSUAL = "UNUSUAL"
+    INCOME_SAVINGS = "INCOME_SAVINGS"
+    BUDGET = "BUDGET"
+    RECURRING = "RECURRING"
+    CASH_FLOW = "CASH_FLOW"
+
+
+class InsightSeverity(str, Enum):
+    INFO = "INFO"
+    POSITIVE = "POSITIVE"
+    WARNING = "WARNING"
+    CRITICAL = "CRITICAL"
+
+
+class IntelligenceInsightResponse(BaseModel):
+    id: str
+    user_id: str
+    dedup_key: str
+    insight_type: str
+    category: InsightCategory
+    severity: InsightSeverity
+    title: str
+    description: str
+    supporting_metrics: Dict[str, Any] = Field(default_factory=dict)
+    recommendation: str
+    period_label: str
+    confidence: str
+    status: str
+    is_read: bool
+    dismissed_at: Optional[str] = None
+    created_at: str
+    updated_at: str
+
+
+class IntelligenceOverviewResponse(BaseModel):
+    period_label: str
+    has_sufficient_data: bool
+    insufficient_data_message: Optional[str] = None
+    total_active_insights: int
+    critical_count: int
+    warning_count: int
+    positive_count: int
+    info_count: int
+    insights: List[IntelligenceInsightResponse] = Field(default_factory=list)
+    last_refreshed_at: str
+
+
+class AIExplanationResponse(BaseModel):
+    insight_id: str
+    ai_available: bool
+    provider: Optional[str] = None
+    explanation: str
+    is_ai_generated: bool

@@ -12,6 +12,7 @@ import '../controllers/piggy_dashboard_controller.dart';
 import '../models/dashboard_models.dart';
 import '../services/piggy_api_service.dart';
 import '../widgets/quick_add_transaction_sheet.dart';
+import 'recurring_transactions_screen.dart';
 
 class TransactionHistoryScreen extends StatefulWidget {
   final PiggyDashboardController controller;
@@ -407,6 +408,18 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
       appBar: AppBar(
         title: const Text('Activity'),
         actions: [
+          IconButton(
+            tooltip: 'Recurring',
+            icon: const Icon(Icons.autorenew_rounded),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => RecurringTransactionsScreen(
+                  controller: widget.controller,
+                  apiService: _api,
+                ),
+              ),
+            ),
+          ),
           IconButton(
             tooltip: 'Export CSV',
             icon: const Icon(Icons.download_rounded),
