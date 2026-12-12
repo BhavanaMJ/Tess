@@ -821,4 +821,47 @@ class PiggyApiService {
   Future<void> abandonChallenge(String id) async {
     await _apiClient.post('$_prefix/challenges/$id/abandon');
   }
+
+  // ---------------------------------------------------------------------------
+  // Feature 11: Savings Streaks
+  // ---------------------------------------------------------------------------
+
+  Future<List<StreakModel>> listStreaks() async {
+    final res = await _apiClient.get('$_prefix/streaks');
+    return (res as List<dynamic>)
+        .map((e) => StreakModel.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<StreakModel> createStreak({
+    required String name,
+    required String cadence,
+    required String minAmount,
+    required String startDate,
+    String? linkedJarId,
+  }) async {
+    final res = await _apiClient.post(
+      '$_prefix/streaks',
+      body: {
+        'name': name,
+        'cadence': cadence,
+        'min_amount': minAmount,
+        'start_date': startDate,
+        if (linkedJarId != null) 'linked_jar_id': linkedJarId,
+      },
+    );
+    return StreakModel.fromJson(res as Map<String, dynamic>);
+  }
+
+  Future<void> pauseStreak(String id) async {
+    await _apiClient.post('$_prefix/streaks/$id/pause');
+  }
+
+  Future<void> resumeStreak(String id) async {
+    await _apiClient.post('$_prefix/streaks/$id/resume');
+  }
+
+  Future<void> endStreak(String id) async {
+    await _apiClient.post('$_prefix/streaks/$id/end');
+  }
 }

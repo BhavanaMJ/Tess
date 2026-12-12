@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:tess/piggy/features/dashboard/screens/challenges_screen.dart';
+import 'package:tess/piggy/features/dashboard/screens/savings_streaks_screen.dart';
 import 'package:tess/piggy/features/dashboard/screens/wishlist_planner_screen.dart';
 import '../../../theme/piggy_colors.dart';
 import '../../../theme/piggy_spacing.dart';
@@ -255,6 +256,17 @@ class _SavingsGoalsScreenState extends State<SavingsGoalsScreen> {
       appBar: AppBar(
         title: const Text('Savings Jars'),
         actions: [
+          IconButton(
+            tooltip: 'Savings Streaks',
+            icon: const Icon(Icons.local_fire_department_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => SavingsStreaksScreen(
+                  controller: widget.controller,
+                ),
+              ),
+            ),
+          ),
           IconButton(
             tooltip: 'Challenges',
             icon: const Icon(Icons.emoji_events_outlined),

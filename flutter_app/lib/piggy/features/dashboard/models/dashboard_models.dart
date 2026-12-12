@@ -1492,3 +1492,48 @@ class ChallengeModel {
     );
   }
 }
+
+class StreakModel {
+  final String id;
+  final String name;
+  final String cadence;
+  final String minAmount;
+  final String startDate;
+  final String status;
+  final int currentStreak;
+  final int longestStreak;
+  final String currentPeriodAmount;
+  final String currentPeriodRemaining;
+  final String nextDeadline;
+
+  const StreakModel({
+    required this.id,
+    required this.name,
+    required this.cadence,
+    required this.minAmount,
+    required this.startDate,
+    required this.status,
+    required this.currentStreak,
+    required this.longestStreak,
+    required this.currentPeriodAmount,
+    required this.currentPeriodRemaining,
+    required this.nextDeadline,
+  });
+
+  factory StreakModel.fromJson(Map<String, dynamic> json) {
+    return StreakModel(
+      id: json['id'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      cadence: json['cadence'] as String? ?? 'WEEKLY',
+      minAmount: json['min_amount'] as String? ?? '0.00',
+      startDate: json['start_date'] as String? ?? '',
+      status: json['status'] as String? ?? 'ACTIVE',
+      currentStreak: json['current_streak'] as int? ?? 0,
+      longestStreak: json['longest_streak'] as int? ?? 0,
+      currentPeriodAmount: json['current_period_amount'] as String? ?? '0.00',
+      currentPeriodRemaining:
+          json['current_period_remaining'] as String? ?? '0.00',
+      nextDeadline: json['next_deadline'] as String? ?? '',
+    );
+  }
+}

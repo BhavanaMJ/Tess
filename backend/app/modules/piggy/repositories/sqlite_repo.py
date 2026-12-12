@@ -59,6 +59,11 @@ _MIGRATION_017_PATH = (
     / "migrations"
     / "017_piggy_challenges.sql"
 )
+_MIGRATION_018_PATH = (
+    Path(__file__).resolve().parent.parent.parent.parent.parent
+    / "migrations"
+    / "018_piggy_savings_streaks.sql"
+)
 
 _BUILTIN_EXPENSE_CATEGORIES = [
     ("cat_exp_food", "Food & Dining", "restaurant", "#ED8298"),
@@ -116,6 +121,7 @@ class PiggySQLiteRepository:
         sql_015 = _MIGRATION_015_PATH.read_text(encoding="utf-8")
         sql_016 = _MIGRATION_016_PATH.read_text(encoding="utf-8")
         sql_017 = _MIGRATION_017_PATH.read_text(encoding="utf-8")
+        sql_018 = _MIGRATION_018_PATH.read_text(encoding="utf-8")
         with self._get_connection() as conn:
             conn.executescript(sql)
             conn.executescript(sql_010)
@@ -126,6 +132,7 @@ class PiggySQLiteRepository:
             conn.executescript(sql_015)
             conn.executescript(sql_016)
             conn.executescript(sql_017)
+            conn.executescript(sql_018)
             cols = {
                 row["name"]
                 for row in conn.execute("PRAGMA table_info(piggy_transactions)").fetchall()
@@ -2629,6 +2636,139 @@ class PiggySQLiteRepository:
             ).fetchall()
             return [dict(r) for r in rows]
 
+    # ------------------------------------------------------------------
+    # Feature 11: Savings Streaks
+    # ------------------------------------------------------------------
+
+    def list_savings_streaks(
+        self, user_id: str, status: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if status:
+            clauses.append("status = ?")
+            params.append(status.upper())
+        sql = f"""
+            SELECT * FROM piggy_savings_streaks
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE status WHEN 'ACTIVE' THEN 0 WHEN 'PAUSED' THEN 1 ELSE 2 END ASC,
+                created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_savings_streak(
+        self, user_id: str, streak_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_savings_streaks WHERE id = ? AND user_id = ?",
+                (streak_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_savings_streak(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        streak_id = f"strk_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_savings_streaks (
+                    id, user_id, name, cadence, min_amount, start_date,
+                    linked_jar_id, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+                """,
+                (
+                    streak_id,
+                    user_id,
+                    data["name"],
+                    data["cadence"],
+                    data["min_amount"],
+                    data["start_date"],
+                    data.get("linked_jar_id"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_savings_streak(user_id, streak_id)  # type: ignore[return-value]
+
+    def update_savings_streak(
+        self, user_id: str, streak_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {"name", "min_amount", "status", "paused_at", "ended_at"}
+        fields = {k: v for k, v in updates.items() if k in allowed}
+        if not fields:
+            return self.get_savings_streak(user_id, streak_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [streak_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_savings_streaks SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_savings_streak(user_id, streak_id)
+
+    def upsert_streak_milestone(
+        self, user_id: str, streak_id: str, milestone_count: int
+    ) -> None:
+        now = _now_iso()
+        ms_id = f"sms_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO piggy_savings_streak_milestones (
+                    id, streak_id, user_id, milestone_count, achieved_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (ms_id, streak_id, user_id, milestone_count, now),
+            )
+            conn.commit()
+
+    def list_streak_milestones(
+        self, user_id: str, streak_id: str
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_savings_streak_milestones
+                WHERE streak_id = ? AND user_id = ?
+                ORDER BY milestone_count ASC
+                """,
+                (streak_id, user_id),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def list_eligible_jar_contributions(
+        self, user_id: str, linked_jar_id: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = [
+            "user_id = ?",
+            "activity_type = 'CONTRIBUTION'",
+            "COALESCE(is_reversed, 0) = 0",
+        ]
+        params: List[Any] = [user_id]
+        if linked_jar_id:
+            clauses.append("jar_id = ?")
+            params.append(linked_jar_id)
+        sql = f"""
+            SELECT id, jar_id, amount, created_at
+            FROM piggy_jar_activities
+            WHERE {' AND '.join(clauses)}
+            ORDER BY created_at ASC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
     def upsert_intelligence_insights(
         self, user_id: str, insights: List[Dict[str, Any]]
     ) -> List[Dict[str, Any]]:
@@ -3145,6 +3285,139 @@ class PiggySQLiteRepository:
             ).fetchall()
             return [dict(r) for r in rows]
 
+    # ------------------------------------------------------------------
+    # Feature 11: Savings Streaks
+    # ------------------------------------------------------------------
+
+    def list_savings_streaks(
+        self, user_id: str, status: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if status:
+            clauses.append("status = ?")
+            params.append(status.upper())
+        sql = f"""
+            SELECT * FROM piggy_savings_streaks
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE status WHEN 'ACTIVE' THEN 0 WHEN 'PAUSED' THEN 1 ELSE 2 END ASC,
+                created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_savings_streak(
+        self, user_id: str, streak_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_savings_streaks WHERE id = ? AND user_id = ?",
+                (streak_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_savings_streak(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        streak_id = f"strk_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_savings_streaks (
+                    id, user_id, name, cadence, min_amount, start_date,
+                    linked_jar_id, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+                """,
+                (
+                    streak_id,
+                    user_id,
+                    data["name"],
+                    data["cadence"],
+                    data["min_amount"],
+                    data["start_date"],
+                    data.get("linked_jar_id"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_savings_streak(user_id, streak_id)  # type: ignore[return-value]
+
+    def update_savings_streak(
+        self, user_id: str, streak_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {"name", "min_amount", "status", "paused_at", "ended_at"}
+        fields = {k: v for k, v in updates.items() if k in allowed}
+        if not fields:
+            return self.get_savings_streak(user_id, streak_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [streak_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_savings_streaks SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_savings_streak(user_id, streak_id)
+
+    def upsert_streak_milestone(
+        self, user_id: str, streak_id: str, milestone_count: int
+    ) -> None:
+        now = _now_iso()
+        ms_id = f"sms_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO piggy_savings_streak_milestones (
+                    id, streak_id, user_id, milestone_count, achieved_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (ms_id, streak_id, user_id, milestone_count, now),
+            )
+            conn.commit()
+
+    def list_streak_milestones(
+        self, user_id: str, streak_id: str
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_savings_streak_milestones
+                WHERE streak_id = ? AND user_id = ?
+                ORDER BY milestone_count ASC
+                """,
+                (streak_id, user_id),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def list_eligible_jar_contributions(
+        self, user_id: str, linked_jar_id: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = [
+            "user_id = ?",
+            "activity_type = 'CONTRIBUTION'",
+            "COALESCE(is_reversed, 0) = 0",
+        ]
+        params: List[Any] = [user_id]
+        if linked_jar_id:
+            clauses.append("jar_id = ?")
+            params.append(linked_jar_id)
+        sql = f"""
+            SELECT id, jar_id, amount, created_at
+            FROM piggy_jar_activities
+            WHERE {' AND '.join(clauses)}
+            ORDER BY created_at ASC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
     def mark_intelligence_insight_read(
         self, user_id: str, insight_id: str
     ) -> Optional[Dict[str, Any]]:
@@ -3589,6 +3862,139 @@ class PiggySQLiteRepository:
                 """,
                 (challenge_id, user_id),
             ).fetchall()
+            return [dict(r) for r in rows]
+
+    # ------------------------------------------------------------------
+    # Feature 11: Savings Streaks
+    # ------------------------------------------------------------------
+
+    def list_savings_streaks(
+        self, user_id: str, status: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if status:
+            clauses.append("status = ?")
+            params.append(status.upper())
+        sql = f"""
+            SELECT * FROM piggy_savings_streaks
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE status WHEN 'ACTIVE' THEN 0 WHEN 'PAUSED' THEN 1 ELSE 2 END ASC,
+                created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_savings_streak(
+        self, user_id: str, streak_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_savings_streaks WHERE id = ? AND user_id = ?",
+                (streak_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_savings_streak(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        streak_id = f"strk_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_savings_streaks (
+                    id, user_id, name, cadence, min_amount, start_date,
+                    linked_jar_id, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+                """,
+                (
+                    streak_id,
+                    user_id,
+                    data["name"],
+                    data["cadence"],
+                    data["min_amount"],
+                    data["start_date"],
+                    data.get("linked_jar_id"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_savings_streak(user_id, streak_id)  # type: ignore[return-value]
+
+    def update_savings_streak(
+        self, user_id: str, streak_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {"name", "min_amount", "status", "paused_at", "ended_at"}
+        fields = {k: v for k, v in updates.items() if k in allowed}
+        if not fields:
+            return self.get_savings_streak(user_id, streak_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [streak_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_savings_streaks SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_savings_streak(user_id, streak_id)
+
+    def upsert_streak_milestone(
+        self, user_id: str, streak_id: str, milestone_count: int
+    ) -> None:
+        now = _now_iso()
+        ms_id = f"sms_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO piggy_savings_streak_milestones (
+                    id, streak_id, user_id, milestone_count, achieved_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (ms_id, streak_id, user_id, milestone_count, now),
+            )
+            conn.commit()
+
+    def list_streak_milestones(
+        self, user_id: str, streak_id: str
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_savings_streak_milestones
+                WHERE streak_id = ? AND user_id = ?
+                ORDER BY milestone_count ASC
+                """,
+                (streak_id, user_id),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def list_eligible_jar_contributions(
+        self, user_id: str, linked_jar_id: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = [
+            "user_id = ?",
+            "activity_type = 'CONTRIBUTION'",
+            "COALESCE(is_reversed, 0) = 0",
+        ]
+        params: List[Any] = [user_id]
+        if linked_jar_id:
+            clauses.append("jar_id = ?")
+            params.append(linked_jar_id)
+        sql = f"""
+            SELECT id, jar_id, amount, created_at
+            FROM piggy_jar_activities
+            WHERE {' AND '.join(clauses)}
+            ORDER BY created_at ASC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
             return [dict(r) for r in rows]
 
     def approve_occurrence(self, user_id: str, occ_id: str) -> Dict[str, Any]:
@@ -4146,6 +4552,139 @@ class PiggySQLiteRepository:
             ).fetchall()
             return [dict(r) for r in rows]
 
+    # ------------------------------------------------------------------
+    # Feature 11: Savings Streaks
+    # ------------------------------------------------------------------
+
+    def list_savings_streaks(
+        self, user_id: str, status: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if status:
+            clauses.append("status = ?")
+            params.append(status.upper())
+        sql = f"""
+            SELECT * FROM piggy_savings_streaks
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE status WHEN 'ACTIVE' THEN 0 WHEN 'PAUSED' THEN 1 ELSE 2 END ASC,
+                created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_savings_streak(
+        self, user_id: str, streak_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_savings_streaks WHERE id = ? AND user_id = ?",
+                (streak_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_savings_streak(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        streak_id = f"strk_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_savings_streaks (
+                    id, user_id, name, cadence, min_amount, start_date,
+                    linked_jar_id, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+                """,
+                (
+                    streak_id,
+                    user_id,
+                    data["name"],
+                    data["cadence"],
+                    data["min_amount"],
+                    data["start_date"],
+                    data.get("linked_jar_id"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_savings_streak(user_id, streak_id)  # type: ignore[return-value]
+
+    def update_savings_streak(
+        self, user_id: str, streak_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {"name", "min_amount", "status", "paused_at", "ended_at"}
+        fields = {k: v for k, v in updates.items() if k in allowed}
+        if not fields:
+            return self.get_savings_streak(user_id, streak_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [streak_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_savings_streaks SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_savings_streak(user_id, streak_id)
+
+    def upsert_streak_milestone(
+        self, user_id: str, streak_id: str, milestone_count: int
+    ) -> None:
+        now = _now_iso()
+        ms_id = f"sms_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO piggy_savings_streak_milestones (
+                    id, streak_id, user_id, milestone_count, achieved_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (ms_id, streak_id, user_id, milestone_count, now),
+            )
+            conn.commit()
+
+    def list_streak_milestones(
+        self, user_id: str, streak_id: str
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_savings_streak_milestones
+                WHERE streak_id = ? AND user_id = ?
+                ORDER BY milestone_count ASC
+                """,
+                (streak_id, user_id),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def list_eligible_jar_contributions(
+        self, user_id: str, linked_jar_id: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = [
+            "user_id = ?",
+            "activity_type = 'CONTRIBUTION'",
+            "COALESCE(is_reversed, 0) = 0",
+        ]
+        params: List[Any] = [user_id]
+        if linked_jar_id:
+            clauses.append("jar_id = ?")
+            params.append(linked_jar_id)
+        sql = f"""
+            SELECT id, jar_id, amount, created_at
+            FROM piggy_jar_activities
+            WHERE {' AND '.join(clauses)}
+            ORDER BY created_at ASC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
     def upsert_intelligence_insights(
         self, user_id: str, insights: List[Dict[str, Any]]
     ) -> List[Dict[str, Any]]:
@@ -4662,6 +5201,139 @@ class PiggySQLiteRepository:
             ).fetchall()
             return [dict(r) for r in rows]
 
+    # ------------------------------------------------------------------
+    # Feature 11: Savings Streaks
+    # ------------------------------------------------------------------
+
+    def list_savings_streaks(
+        self, user_id: str, status: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if status:
+            clauses.append("status = ?")
+            params.append(status.upper())
+        sql = f"""
+            SELECT * FROM piggy_savings_streaks
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE status WHEN 'ACTIVE' THEN 0 WHEN 'PAUSED' THEN 1 ELSE 2 END ASC,
+                created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_savings_streak(
+        self, user_id: str, streak_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_savings_streaks WHERE id = ? AND user_id = ?",
+                (streak_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_savings_streak(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        streak_id = f"strk_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_savings_streaks (
+                    id, user_id, name, cadence, min_amount, start_date,
+                    linked_jar_id, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+                """,
+                (
+                    streak_id,
+                    user_id,
+                    data["name"],
+                    data["cadence"],
+                    data["min_amount"],
+                    data["start_date"],
+                    data.get("linked_jar_id"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_savings_streak(user_id, streak_id)  # type: ignore[return-value]
+
+    def update_savings_streak(
+        self, user_id: str, streak_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {"name", "min_amount", "status", "paused_at", "ended_at"}
+        fields = {k: v for k, v in updates.items() if k in allowed}
+        if not fields:
+            return self.get_savings_streak(user_id, streak_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [streak_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_savings_streaks SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_savings_streak(user_id, streak_id)
+
+    def upsert_streak_milestone(
+        self, user_id: str, streak_id: str, milestone_count: int
+    ) -> None:
+        now = _now_iso()
+        ms_id = f"sms_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO piggy_savings_streak_milestones (
+                    id, streak_id, user_id, milestone_count, achieved_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (ms_id, streak_id, user_id, milestone_count, now),
+            )
+            conn.commit()
+
+    def list_streak_milestones(
+        self, user_id: str, streak_id: str
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_savings_streak_milestones
+                WHERE streak_id = ? AND user_id = ?
+                ORDER BY milestone_count ASC
+                """,
+                (streak_id, user_id),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def list_eligible_jar_contributions(
+        self, user_id: str, linked_jar_id: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = [
+            "user_id = ?",
+            "activity_type = 'CONTRIBUTION'",
+            "COALESCE(is_reversed, 0) = 0",
+        ]
+        params: List[Any] = [user_id]
+        if linked_jar_id:
+            clauses.append("jar_id = ?")
+            params.append(linked_jar_id)
+        sql = f"""
+            SELECT id, jar_id, amount, created_at
+            FROM piggy_jar_activities
+            WHERE {' AND '.join(clauses)}
+            ORDER BY created_at ASC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
     def mark_intelligence_insight_read(
         self, user_id: str, insight_id: str
     ) -> Optional[Dict[str, Any]]:
@@ -5106,6 +5778,139 @@ class PiggySQLiteRepository:
                 """,
                 (challenge_id, user_id),
             ).fetchall()
+            return [dict(r) for r in rows]
+
+    # ------------------------------------------------------------------
+    # Feature 11: Savings Streaks
+    # ------------------------------------------------------------------
+
+    def list_savings_streaks(
+        self, user_id: str, status: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if status:
+            clauses.append("status = ?")
+            params.append(status.upper())
+        sql = f"""
+            SELECT * FROM piggy_savings_streaks
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE status WHEN 'ACTIVE' THEN 0 WHEN 'PAUSED' THEN 1 ELSE 2 END ASC,
+                created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_savings_streak(
+        self, user_id: str, streak_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_savings_streaks WHERE id = ? AND user_id = ?",
+                (streak_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_savings_streak(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        streak_id = f"strk_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_savings_streaks (
+                    id, user_id, name, cadence, min_amount, start_date,
+                    linked_jar_id, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+                """,
+                (
+                    streak_id,
+                    user_id,
+                    data["name"],
+                    data["cadence"],
+                    data["min_amount"],
+                    data["start_date"],
+                    data.get("linked_jar_id"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_savings_streak(user_id, streak_id)  # type: ignore[return-value]
+
+    def update_savings_streak(
+        self, user_id: str, streak_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {"name", "min_amount", "status", "paused_at", "ended_at"}
+        fields = {k: v for k, v in updates.items() if k in allowed}
+        if not fields:
+            return self.get_savings_streak(user_id, streak_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [streak_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_savings_streaks SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_savings_streak(user_id, streak_id)
+
+    def upsert_streak_milestone(
+        self, user_id: str, streak_id: str, milestone_count: int
+    ) -> None:
+        now = _now_iso()
+        ms_id = f"sms_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO piggy_savings_streak_milestones (
+                    id, streak_id, user_id, milestone_count, achieved_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (ms_id, streak_id, user_id, milestone_count, now),
+            )
+            conn.commit()
+
+    def list_streak_milestones(
+        self, user_id: str, streak_id: str
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_savings_streak_milestones
+                WHERE streak_id = ? AND user_id = ?
+                ORDER BY milestone_count ASC
+                """,
+                (streak_id, user_id),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def list_eligible_jar_contributions(
+        self, user_id: str, linked_jar_id: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = [
+            "user_id = ?",
+            "activity_type = 'CONTRIBUTION'",
+            "COALESCE(is_reversed, 0) = 0",
+        ]
+        params: List[Any] = [user_id]
+        if linked_jar_id:
+            clauses.append("jar_id = ?")
+            params.append(linked_jar_id)
+        sql = f"""
+            SELECT id, jar_id, amount, created_at
+            FROM piggy_jar_activities
+            WHERE {' AND '.join(clauses)}
+            ORDER BY created_at ASC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
             return [dict(r) for r in rows]
 
     def skip_occurrence(self, user_id: str, occ_id: str) -> Dict[str, Any]:
@@ -5618,6 +6423,139 @@ class PiggySQLiteRepository:
             ).fetchall()
             return [dict(r) for r in rows]
 
+    # ------------------------------------------------------------------
+    # Feature 11: Savings Streaks
+    # ------------------------------------------------------------------
+
+    def list_savings_streaks(
+        self, user_id: str, status: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if status:
+            clauses.append("status = ?")
+            params.append(status.upper())
+        sql = f"""
+            SELECT * FROM piggy_savings_streaks
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE status WHEN 'ACTIVE' THEN 0 WHEN 'PAUSED' THEN 1 ELSE 2 END ASC,
+                created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_savings_streak(
+        self, user_id: str, streak_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_savings_streaks WHERE id = ? AND user_id = ?",
+                (streak_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_savings_streak(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        streak_id = f"strk_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_savings_streaks (
+                    id, user_id, name, cadence, min_amount, start_date,
+                    linked_jar_id, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+                """,
+                (
+                    streak_id,
+                    user_id,
+                    data["name"],
+                    data["cadence"],
+                    data["min_amount"],
+                    data["start_date"],
+                    data.get("linked_jar_id"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_savings_streak(user_id, streak_id)  # type: ignore[return-value]
+
+    def update_savings_streak(
+        self, user_id: str, streak_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {"name", "min_amount", "status", "paused_at", "ended_at"}
+        fields = {k: v for k, v in updates.items() if k in allowed}
+        if not fields:
+            return self.get_savings_streak(user_id, streak_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [streak_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_savings_streaks SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_savings_streak(user_id, streak_id)
+
+    def upsert_streak_milestone(
+        self, user_id: str, streak_id: str, milestone_count: int
+    ) -> None:
+        now = _now_iso()
+        ms_id = f"sms_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO piggy_savings_streak_milestones (
+                    id, streak_id, user_id, milestone_count, achieved_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (ms_id, streak_id, user_id, milestone_count, now),
+            )
+            conn.commit()
+
+    def list_streak_milestones(
+        self, user_id: str, streak_id: str
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_savings_streak_milestones
+                WHERE streak_id = ? AND user_id = ?
+                ORDER BY milestone_count ASC
+                """,
+                (streak_id, user_id),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def list_eligible_jar_contributions(
+        self, user_id: str, linked_jar_id: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = [
+            "user_id = ?",
+            "activity_type = 'CONTRIBUTION'",
+            "COALESCE(is_reversed, 0) = 0",
+        ]
+        params: List[Any] = [user_id]
+        if linked_jar_id:
+            clauses.append("jar_id = ?")
+            params.append(linked_jar_id)
+        sql = f"""
+            SELECT id, jar_id, amount, created_at
+            FROM piggy_jar_activities
+            WHERE {' AND '.join(clauses)}
+            ORDER BY created_at ASC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
     def upsert_intelligence_insights(
         self, user_id: str, insights: List[Dict[str, Any]]
     ) -> List[Dict[str, Any]]:
@@ -6134,6 +7072,139 @@ class PiggySQLiteRepository:
             ).fetchall()
             return [dict(r) for r in rows]
 
+    # ------------------------------------------------------------------
+    # Feature 11: Savings Streaks
+    # ------------------------------------------------------------------
+
+    def list_savings_streaks(
+        self, user_id: str, status: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if status:
+            clauses.append("status = ?")
+            params.append(status.upper())
+        sql = f"""
+            SELECT * FROM piggy_savings_streaks
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE status WHEN 'ACTIVE' THEN 0 WHEN 'PAUSED' THEN 1 ELSE 2 END ASC,
+                created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_savings_streak(
+        self, user_id: str, streak_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_savings_streaks WHERE id = ? AND user_id = ?",
+                (streak_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_savings_streak(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        streak_id = f"strk_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_savings_streaks (
+                    id, user_id, name, cadence, min_amount, start_date,
+                    linked_jar_id, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+                """,
+                (
+                    streak_id,
+                    user_id,
+                    data["name"],
+                    data["cadence"],
+                    data["min_amount"],
+                    data["start_date"],
+                    data.get("linked_jar_id"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_savings_streak(user_id, streak_id)  # type: ignore[return-value]
+
+    def update_savings_streak(
+        self, user_id: str, streak_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {"name", "min_amount", "status", "paused_at", "ended_at"}
+        fields = {k: v for k, v in updates.items() if k in allowed}
+        if not fields:
+            return self.get_savings_streak(user_id, streak_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [streak_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_savings_streaks SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_savings_streak(user_id, streak_id)
+
+    def upsert_streak_milestone(
+        self, user_id: str, streak_id: str, milestone_count: int
+    ) -> None:
+        now = _now_iso()
+        ms_id = f"sms_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO piggy_savings_streak_milestones (
+                    id, streak_id, user_id, milestone_count, achieved_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (ms_id, streak_id, user_id, milestone_count, now),
+            )
+            conn.commit()
+
+    def list_streak_milestones(
+        self, user_id: str, streak_id: str
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_savings_streak_milestones
+                WHERE streak_id = ? AND user_id = ?
+                ORDER BY milestone_count ASC
+                """,
+                (streak_id, user_id),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def list_eligible_jar_contributions(
+        self, user_id: str, linked_jar_id: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = [
+            "user_id = ?",
+            "activity_type = 'CONTRIBUTION'",
+            "COALESCE(is_reversed, 0) = 0",
+        ]
+        params: List[Any] = [user_id]
+        if linked_jar_id:
+            clauses.append("jar_id = ?")
+            params.append(linked_jar_id)
+        sql = f"""
+            SELECT id, jar_id, amount, created_at
+            FROM piggy_jar_activities
+            WHERE {' AND '.join(clauses)}
+            ORDER BY created_at ASC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
     def mark_intelligence_insight_read(
         self, user_id: str, insight_id: str
     ) -> Optional[Dict[str, Any]]:
@@ -6578,4 +7649,137 @@ class PiggySQLiteRepository:
                 """,
                 (challenge_id, user_id),
             ).fetchall()
+            return [dict(r) for r in rows]
+
+    # ------------------------------------------------------------------
+    # Feature 11: Savings Streaks
+    # ------------------------------------------------------------------
+
+    def list_savings_streaks(
+        self, user_id: str, status: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if status:
+            clauses.append("status = ?")
+            params.append(status.upper())
+        sql = f"""
+            SELECT * FROM piggy_savings_streaks
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE status WHEN 'ACTIVE' THEN 0 WHEN 'PAUSED' THEN 1 ELSE 2 END ASC,
+                created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_savings_streak(
+        self, user_id: str, streak_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_savings_streaks WHERE id = ? AND user_id = ?",
+                (streak_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_savings_streak(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        now = _now_iso()
+        streak_id = f"strk_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_savings_streaks (
+                    id, user_id, name, cadence, min_amount, start_date,
+                    linked_jar_id, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+                """,
+                (
+                    streak_id,
+                    user_id,
+                    data["name"],
+                    data["cadence"],
+                    data["min_amount"],
+                    data["start_date"],
+                    data.get("linked_jar_id"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_savings_streak(user_id, streak_id)  # type: ignore[return-value]
+
+    def update_savings_streak(
+        self, user_id: str, streak_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        allowed = {"name", "min_amount", "status", "paused_at", "ended_at"}
+        fields = {k: v for k, v in updates.items() if k in allowed}
+        if not fields:
+            return self.get_savings_streak(user_id, streak_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [streak_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_savings_streaks SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_savings_streak(user_id, streak_id)
+
+    def upsert_streak_milestone(
+        self, user_id: str, streak_id: str, milestone_count: int
+    ) -> None:
+        now = _now_iso()
+        ms_id = f"sms_{uuid.uuid4().hex[:12]}"
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO piggy_savings_streak_milestones (
+                    id, streak_id, user_id, milestone_count, achieved_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (ms_id, streak_id, user_id, milestone_count, now),
+            )
+            conn.commit()
+
+    def list_streak_milestones(
+        self, user_id: str, streak_id: str
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM piggy_savings_streak_milestones
+                WHERE streak_id = ? AND user_id = ?
+                ORDER BY milestone_count ASC
+                """,
+                (streak_id, user_id),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def list_eligible_jar_contributions(
+        self, user_id: str, linked_jar_id: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        clauses = [
+            "user_id = ?",
+            "activity_type = 'CONTRIBUTION'",
+            "COALESCE(is_reversed, 0) = 0",
+        ]
+        params: List[Any] = [user_id]
+        if linked_jar_id:
+            clauses.append("jar_id = ?")
+            params.append(linked_jar_id)
+        sql = f"""
+            SELECT id, jar_id, amount, created_at
+            FROM piggy_jar_activities
+            WHERE {' AND '.join(clauses)}
+            ORDER BY created_at ASC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
             return [dict(r) for r in rows]

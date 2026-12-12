@@ -26,6 +26,9 @@ from ..schemas.models import (
     RecurringScheduleCreate,
     RecurringScheduleResponse,
     RecurringScheduleUpdate,
+    StreakCreate,
+    StreakResponse,
+    StreakUpdate,
     WishlistItemCreate,
     WishlistItemResponse,
     WishlistItemUpdate,
@@ -72,6 +75,7 @@ from ..schemas.models import (
 from ..services.dashboard_service import PiggyDashboardService
 from ..services.intelligence_service import PiggyIntelligenceService
 from ..services.challenges_service import PiggyChallengesService
+from ..services.streaks_service import PiggyStreaksService
 from ..services.wishlist_service import PiggyWishlistService
 
 router = APIRouter(tags=["piggy"])
@@ -1983,6 +1987,117 @@ def get_challenge(
     return c
 
 
+# ---------------------------------------------------------------------------
+# Feature 11: Savings Streaks
+# ---------------------------------------------------------------------------
+
+
+def get_streaks_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+) -> PiggyStreaksService:
+    return PiggyStreaksService(repository=repo)
+
+
+@router.get("/streaks", response_model=List[StreakResponse])
+def list_streaks(
+    status_filter: Optional[str] = Query(default=None, alias="status"),
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> List[StreakResponse]:
+    return st.list_streaks(
+        get_user_id(user), status=status_filter, reference_date=reference_date
+    )
+
+
+@router.post("/streaks", response_model=StreakResponse, status_code=status.HTTP_201_CREATED)
+def create_streak(
+    payload: StreakCreate,
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> StreakResponse:
+    try:
+        return st.create_streak(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.get("/streaks/{streak_id}", response_model=StreakResponse)
+def get_streak(
+    streak_id: str,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> StreakResponse:
+    s = st.get_streak(get_user_id(user), streak_id, reference_date=reference_date)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
+    return s
+
+
+@router.patch("/streaks/{streak_id}", response_model=StreakResponse)
+def update_streak(
+    streak_id: str,
+    payload: StreakUpdate,
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> StreakResponse:
+    try:
+        s = st.update_streak(get_user_id(user), streak_id, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
+    return s
+
+
+@router.post("/streaks/{streak_id}/pause", response_model=StreakResponse)
+def pause_streak(
+    streak_id: str,
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> StreakResponse:
+    try:
+        s = st.transition_status(get_user_id(user), streak_id, "PAUSED")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
+    return s
+
+
+@router.post("/streaks/{streak_id}/resume", response_model=StreakResponse)
+def resume_streak(
+    streak_id: str,
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> StreakResponse:
+    try:
+        s = st.transition_status(get_user_id(user), streak_id, "ACTIVE")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
+    return s
+
+
+@router.post("/streaks/{streak_id}/end", response_model=StreakResponse)
+def end_streak(
+    streak_id: str,
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> StreakResponse:
+    try:
+        s = st.transition_status(get_user_id(user), streak_id, "ENDED")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
+    return s
+
+
 @router.patch("/challenges/{challenge_id}", response_model=ChallengeResponse)
 def update_challenge(
     challenge_id: str,
@@ -1997,6 +2112,117 @@ def update_challenge(
     if not c:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Challenge not found")
     return c
+
+
+# ---------------------------------------------------------------------------
+# Feature 11: Savings Streaks
+# ---------------------------------------------------------------------------
+
+
+def get_streaks_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+) -> PiggyStreaksService:
+    return PiggyStreaksService(repository=repo)
+
+
+@router.get("/streaks", response_model=List[StreakResponse])
+def list_streaks(
+    status_filter: Optional[str] = Query(default=None, alias="status"),
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> List[StreakResponse]:
+    return st.list_streaks(
+        get_user_id(user), status=status_filter, reference_date=reference_date
+    )
+
+
+@router.post("/streaks", response_model=StreakResponse, status_code=status.HTTP_201_CREATED)
+def create_streak(
+    payload: StreakCreate,
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> StreakResponse:
+    try:
+        return st.create_streak(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.get("/streaks/{streak_id}", response_model=StreakResponse)
+def get_streak(
+    streak_id: str,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> StreakResponse:
+    s = st.get_streak(get_user_id(user), streak_id, reference_date=reference_date)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
+    return s
+
+
+@router.patch("/streaks/{streak_id}", response_model=StreakResponse)
+def update_streak(
+    streak_id: str,
+    payload: StreakUpdate,
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> StreakResponse:
+    try:
+        s = st.update_streak(get_user_id(user), streak_id, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
+    return s
+
+
+@router.post("/streaks/{streak_id}/pause", response_model=StreakResponse)
+def pause_streak(
+    streak_id: str,
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> StreakResponse:
+    try:
+        s = st.transition_status(get_user_id(user), streak_id, "PAUSED")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
+    return s
+
+
+@router.post("/streaks/{streak_id}/resume", response_model=StreakResponse)
+def resume_streak(
+    streak_id: str,
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> StreakResponse:
+    try:
+        s = st.transition_status(get_user_id(user), streak_id, "ACTIVE")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
+    return s
+
+
+@router.post("/streaks/{streak_id}/end", response_model=StreakResponse)
+def end_streak(
+    streak_id: str,
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> StreakResponse:
+    try:
+        s = st.transition_status(get_user_id(user), streak_id, "ENDED")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
+    return s
 
 
 @router.post("/challenges/{challenge_id}/pause", response_model=ChallengeResponse)
@@ -2014,6 +2240,117 @@ def pause_challenge(
     return c
 
 
+# ---------------------------------------------------------------------------
+# Feature 11: Savings Streaks
+# ---------------------------------------------------------------------------
+
+
+def get_streaks_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+) -> PiggyStreaksService:
+    return PiggyStreaksService(repository=repo)
+
+
+@router.get("/streaks", response_model=List[StreakResponse])
+def list_streaks(
+    status_filter: Optional[str] = Query(default=None, alias="status"),
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> List[StreakResponse]:
+    return st.list_streaks(
+        get_user_id(user), status=status_filter, reference_date=reference_date
+    )
+
+
+@router.post("/streaks", response_model=StreakResponse, status_code=status.HTTP_201_CREATED)
+def create_streak(
+    payload: StreakCreate,
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> StreakResponse:
+    try:
+        return st.create_streak(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.get("/streaks/{streak_id}", response_model=StreakResponse)
+def get_streak(
+    streak_id: str,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> StreakResponse:
+    s = st.get_streak(get_user_id(user), streak_id, reference_date=reference_date)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
+    return s
+
+
+@router.patch("/streaks/{streak_id}", response_model=StreakResponse)
+def update_streak(
+    streak_id: str,
+    payload: StreakUpdate,
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> StreakResponse:
+    try:
+        s = st.update_streak(get_user_id(user), streak_id, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
+    return s
+
+
+@router.post("/streaks/{streak_id}/pause", response_model=StreakResponse)
+def pause_streak(
+    streak_id: str,
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> StreakResponse:
+    try:
+        s = st.transition_status(get_user_id(user), streak_id, "PAUSED")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
+    return s
+
+
+@router.post("/streaks/{streak_id}/resume", response_model=StreakResponse)
+def resume_streak(
+    streak_id: str,
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> StreakResponse:
+    try:
+        s = st.transition_status(get_user_id(user), streak_id, "ACTIVE")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
+    return s
+
+
+@router.post("/streaks/{streak_id}/end", response_model=StreakResponse)
+def end_streak(
+    streak_id: str,
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> StreakResponse:
+    try:
+        s = st.transition_status(get_user_id(user), streak_id, "ENDED")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
+    return s
+
+
 @router.post("/challenges/{challenge_id}/resume", response_model=ChallengeResponse)
 def resume_challenge(
     challenge_id: str,
@@ -2029,6 +2366,117 @@ def resume_challenge(
     return c
 
 
+# ---------------------------------------------------------------------------
+# Feature 11: Savings Streaks
+# ---------------------------------------------------------------------------
+
+
+def get_streaks_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+) -> PiggyStreaksService:
+    return PiggyStreaksService(repository=repo)
+
+
+@router.get("/streaks", response_model=List[StreakResponse])
+def list_streaks(
+    status_filter: Optional[str] = Query(default=None, alias="status"),
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> List[StreakResponse]:
+    return st.list_streaks(
+        get_user_id(user), status=status_filter, reference_date=reference_date
+    )
+
+
+@router.post("/streaks", response_model=StreakResponse, status_code=status.HTTP_201_CREATED)
+def create_streak(
+    payload: StreakCreate,
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> StreakResponse:
+    try:
+        return st.create_streak(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.get("/streaks/{streak_id}", response_model=StreakResponse)
+def get_streak(
+    streak_id: str,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> StreakResponse:
+    s = st.get_streak(get_user_id(user), streak_id, reference_date=reference_date)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
+    return s
+
+
+@router.patch("/streaks/{streak_id}", response_model=StreakResponse)
+def update_streak(
+    streak_id: str,
+    payload: StreakUpdate,
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> StreakResponse:
+    try:
+        s = st.update_streak(get_user_id(user), streak_id, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
+    return s
+
+
+@router.post("/streaks/{streak_id}/pause", response_model=StreakResponse)
+def pause_streak(
+    streak_id: str,
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> StreakResponse:
+    try:
+        s = st.transition_status(get_user_id(user), streak_id, "PAUSED")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
+    return s
+
+
+@router.post("/streaks/{streak_id}/resume", response_model=StreakResponse)
+def resume_streak(
+    streak_id: str,
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> StreakResponse:
+    try:
+        s = st.transition_status(get_user_id(user), streak_id, "ACTIVE")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
+    return s
+
+
+@router.post("/streaks/{streak_id}/end", response_model=StreakResponse)
+def end_streak(
+    streak_id: str,
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> StreakResponse:
+    try:
+        s = st.transition_status(get_user_id(user), streak_id, "ENDED")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
+    return s
+
+
 @router.post("/challenges/{challenge_id}/abandon", response_model=ChallengeResponse)
 def abandon_challenge(
     challenge_id: str,
@@ -2042,3 +2490,114 @@ def abandon_challenge(
     if not c:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Challenge not found")
     return c
+
+
+# ---------------------------------------------------------------------------
+# Feature 11: Savings Streaks
+# ---------------------------------------------------------------------------
+
+
+def get_streaks_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+) -> PiggyStreaksService:
+    return PiggyStreaksService(repository=repo)
+
+
+@router.get("/streaks", response_model=List[StreakResponse])
+def list_streaks(
+    status_filter: Optional[str] = Query(default=None, alias="status"),
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> List[StreakResponse]:
+    return st.list_streaks(
+        get_user_id(user), status=status_filter, reference_date=reference_date
+    )
+
+
+@router.post("/streaks", response_model=StreakResponse, status_code=status.HTTP_201_CREATED)
+def create_streak(
+    payload: StreakCreate,
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> StreakResponse:
+    try:
+        return st.create_streak(get_user_id(user), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.get("/streaks/{streak_id}", response_model=StreakResponse)
+def get_streak(
+    streak_id: str,
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> StreakResponse:
+    s = st.get_streak(get_user_id(user), streak_id, reference_date=reference_date)
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
+    return s
+
+
+@router.patch("/streaks/{streak_id}", response_model=StreakResponse)
+def update_streak(
+    streak_id: str,
+    payload: StreakUpdate,
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> StreakResponse:
+    try:
+        s = st.update_streak(get_user_id(user), streak_id, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
+    return s
+
+
+@router.post("/streaks/{streak_id}/pause", response_model=StreakResponse)
+def pause_streak(
+    streak_id: str,
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> StreakResponse:
+    try:
+        s = st.transition_status(get_user_id(user), streak_id, "PAUSED")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
+    return s
+
+
+@router.post("/streaks/{streak_id}/resume", response_model=StreakResponse)
+def resume_streak(
+    streak_id: str,
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> StreakResponse:
+    try:
+        s = st.transition_status(get_user_id(user), streak_id, "ACTIVE")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
+    return s
+
+
+@router.post("/streaks/{streak_id}/end", response_model=StreakResponse)
+def end_streak(
+    streak_id: str,
+    user: Any = Depends(get_current_user),
+    st: PiggyStreaksService = Depends(get_streaks_service),
+) -> StreakResponse:
+    try:
+        s = st.transition_status(get_user_id(user), streak_id, "ENDED")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not s:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Streak not found")
+    return s
