@@ -79,6 +79,11 @@ _MIGRATION_021_PATH = (
     / "migrations"
     / "021_piggy_emergency_fund_tracker.sql"
 )
+_MIGRATION_022_PATH = (
+    Path(__file__).resolve().parent.parent.parent.parent.parent
+    / "migrations"
+    / "022_piggy_financial_journal.sql"
+)
 
 _BUILTIN_EXPENSE_CATEGORIES = [
     ("cat_exp_food", "Food & Dining", "restaurant", "#ED8298"),
@@ -140,6 +145,7 @@ class PiggySQLiteRepository:
         sql_019 = _MIGRATION_019_PATH.read_text(encoding="utf-8")
         sql_020 = _MIGRATION_020_PATH.read_text(encoding="utf-8")
         sql_021 = _MIGRATION_021_PATH.read_text(encoding="utf-8")
+        sql_022 = _MIGRATION_022_PATH.read_text(encoding="utf-8")
         with self._get_connection() as conn:
             conn.executescript(sql)
             conn.executescript(sql_010)
@@ -154,6 +160,7 @@ class PiggySQLiteRepository:
             conn.executescript(sql_019)
             conn.executescript(sql_020)
             conn.executescript(sql_021)
+            conn.executescript(sql_022)
             cols = {
                 row["name"]
                 for row in conn.execute("PRAGMA table_info(piggy_transactions)").fetchall()
@@ -3112,6 +3119,126 @@ class PiggySQLiteRepository:
         finally:
             conn.close()
 
+    # ------------------------------------------------------------------
+    # Feature 16: Financial Journal
+    # ------------------------------------------------------------------
+
+    def list_journal_entries(
+        self,
+        user_id: str,
+        search: Optional[str] = None,
+        entry_type: Optional[str] = None,
+        tag: Optional[str] = None,
+        include_archived: bool = False,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if not include_archived:
+            clauses.append("is_archived = 0")
+        if search:
+            clauses.append("(LOWER(title) LIKE ? OR LOWER(body) LIKE ?)")
+            q = f"%{search.strip().lower()}%"
+            params.extend([q, q])
+        if entry_type:
+            clauses.append("entry_type = ?")
+            params.append(entry_type.upper())
+        if tag:
+            clauses.append("LOWER(tags_json) LIKE ?")
+            params.append(f'%"{tag.strip().lower()}"%')
+
+        sql = f"""
+            SELECT * FROM piggy_journal_entries
+            WHERE {' AND '.join(clauses)}
+            ORDER BY entry_date DESC, created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_journal_entry(
+        self, user_id: str, entry_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_journal_entry(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        entry_id = f"jrn_{uuid.uuid4().hex[:12]}"
+        tags_json = _json.dumps(data.get("tags") or [])
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_journal_entries (
+                    id, user_id, title, body, entry_type, entry_date, tags_json,
+                    mood, amount, category, linked_record_type, linked_record_id,
+                    is_archived, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                """,
+                (
+                    entry_id,
+                    user_id,
+                    data["title"],
+                    data["body"],
+                    data["entry_type"],
+                    data["entry_date"],
+                    tags_json,
+                    data.get("mood"),
+                    data.get("amount"),
+                    data.get("category"),
+                    data.get("linked_record_type"),
+                    data.get("linked_record_id"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_journal_entry(user_id, entry_id)  # type: ignore[return-value]
+
+    def update_journal_entry(
+        self, user_id: str, entry_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        import json as _json
+
+        fields: Dict[str, Any] = {}
+        for k in ("title", "body", "entry_type", "entry_date", "mood", "amount", "category"):
+            if k in updates and updates[k] is not None:
+                fields[k] = updates[k]
+        if "tags" in updates and updates["tags"] is not None:
+            fields["tags_json"] = _json.dumps(updates["tags"])
+        if "is_archived" in updates and updates["is_archived"] is not None:
+            fields["is_archived"] = 1 if updates["is_archived"] else 0
+        if not fields:
+            return self.get_journal_entry(user_id, entry_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [entry_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_journal_entries SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_journal_entry(user_id, entry_id)
+
+    def delete_journal_entry(self, user_id: str, entry_id: str) -> bool:
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                "DELETE FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
     def list_emergency_fund_activities(
         self, user_id: str, fund_id: str
     ) -> List[Dict[str, Any]]:
@@ -3179,6 +3306,126 @@ class PiggySQLiteRepository:
             raise
         finally:
             conn.close()
+
+    # ------------------------------------------------------------------
+    # Feature 16: Financial Journal
+    # ------------------------------------------------------------------
+
+    def list_journal_entries(
+        self,
+        user_id: str,
+        search: Optional[str] = None,
+        entry_type: Optional[str] = None,
+        tag: Optional[str] = None,
+        include_archived: bool = False,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if not include_archived:
+            clauses.append("is_archived = 0")
+        if search:
+            clauses.append("(LOWER(title) LIKE ? OR LOWER(body) LIKE ?)")
+            q = f"%{search.strip().lower()}%"
+            params.extend([q, q])
+        if entry_type:
+            clauses.append("entry_type = ?")
+            params.append(entry_type.upper())
+        if tag:
+            clauses.append("LOWER(tags_json) LIKE ?")
+            params.append(f'%"{tag.strip().lower()}"%')
+
+        sql = f"""
+            SELECT * FROM piggy_journal_entries
+            WHERE {' AND '.join(clauses)}
+            ORDER BY entry_date DESC, created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_journal_entry(
+        self, user_id: str, entry_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_journal_entry(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        entry_id = f"jrn_{uuid.uuid4().hex[:12]}"
+        tags_json = _json.dumps(data.get("tags") or [])
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_journal_entries (
+                    id, user_id, title, body, entry_type, entry_date, tags_json,
+                    mood, amount, category, linked_record_type, linked_record_id,
+                    is_archived, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                """,
+                (
+                    entry_id,
+                    user_id,
+                    data["title"],
+                    data["body"],
+                    data["entry_type"],
+                    data["entry_date"],
+                    tags_json,
+                    data.get("mood"),
+                    data.get("amount"),
+                    data.get("category"),
+                    data.get("linked_record_type"),
+                    data.get("linked_record_id"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_journal_entry(user_id, entry_id)  # type: ignore[return-value]
+
+    def update_journal_entry(
+        self, user_id: str, entry_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        import json as _json
+
+        fields: Dict[str, Any] = {}
+        for k in ("title", "body", "entry_type", "entry_date", "mood", "amount", "category"):
+            if k in updates and updates[k] is not None:
+                fields[k] = updates[k]
+        if "tags" in updates and updates["tags"] is not None:
+            fields["tags_json"] = _json.dumps(updates["tags"])
+        if "is_archived" in updates and updates["is_archived"] is not None:
+            fields["is_archived"] = 1 if updates["is_archived"] else 0
+        if not fields:
+            return self.get_journal_entry(user_id, entry_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [entry_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_journal_entries SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_journal_entry(user_id, entry_id)
+
+    def delete_journal_entry(self, user_id: str, entry_id: str) -> bool:
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                "DELETE FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
 
     def upsert_intelligence_insights(
         self, user_id: str, insights: List[Dict[str, Any]]
@@ -4151,6 +4398,126 @@ class PiggySQLiteRepository:
         finally:
             conn.close()
 
+    # ------------------------------------------------------------------
+    # Feature 16: Financial Journal
+    # ------------------------------------------------------------------
+
+    def list_journal_entries(
+        self,
+        user_id: str,
+        search: Optional[str] = None,
+        entry_type: Optional[str] = None,
+        tag: Optional[str] = None,
+        include_archived: bool = False,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if not include_archived:
+            clauses.append("is_archived = 0")
+        if search:
+            clauses.append("(LOWER(title) LIKE ? OR LOWER(body) LIKE ?)")
+            q = f"%{search.strip().lower()}%"
+            params.extend([q, q])
+        if entry_type:
+            clauses.append("entry_type = ?")
+            params.append(entry_type.upper())
+        if tag:
+            clauses.append("LOWER(tags_json) LIKE ?")
+            params.append(f'%"{tag.strip().lower()}"%')
+
+        sql = f"""
+            SELECT * FROM piggy_journal_entries
+            WHERE {' AND '.join(clauses)}
+            ORDER BY entry_date DESC, created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_journal_entry(
+        self, user_id: str, entry_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_journal_entry(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        entry_id = f"jrn_{uuid.uuid4().hex[:12]}"
+        tags_json = _json.dumps(data.get("tags") or [])
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_journal_entries (
+                    id, user_id, title, body, entry_type, entry_date, tags_json,
+                    mood, amount, category, linked_record_type, linked_record_id,
+                    is_archived, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                """,
+                (
+                    entry_id,
+                    user_id,
+                    data["title"],
+                    data["body"],
+                    data["entry_type"],
+                    data["entry_date"],
+                    tags_json,
+                    data.get("mood"),
+                    data.get("amount"),
+                    data.get("category"),
+                    data.get("linked_record_type"),
+                    data.get("linked_record_id"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_journal_entry(user_id, entry_id)  # type: ignore[return-value]
+
+    def update_journal_entry(
+        self, user_id: str, entry_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        import json as _json
+
+        fields: Dict[str, Any] = {}
+        for k in ("title", "body", "entry_type", "entry_date", "mood", "amount", "category"):
+            if k in updates and updates[k] is not None:
+                fields[k] = updates[k]
+        if "tags" in updates and updates["tags"] is not None:
+            fields["tags_json"] = _json.dumps(updates["tags"])
+        if "is_archived" in updates and updates["is_archived"] is not None:
+            fields["is_archived"] = 1 if updates["is_archived"] else 0
+        if not fields:
+            return self.get_journal_entry(user_id, entry_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [entry_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_journal_entries SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_journal_entry(user_id, entry_id)
+
+    def delete_journal_entry(self, user_id: str, entry_id: str) -> bool:
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                "DELETE FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
     def list_emergency_fund_activities(
         self, user_id: str, fund_id: str
     ) -> List[Dict[str, Any]]:
@@ -4218,6 +4585,126 @@ class PiggySQLiteRepository:
             raise
         finally:
             conn.close()
+
+    # ------------------------------------------------------------------
+    # Feature 16: Financial Journal
+    # ------------------------------------------------------------------
+
+    def list_journal_entries(
+        self,
+        user_id: str,
+        search: Optional[str] = None,
+        entry_type: Optional[str] = None,
+        tag: Optional[str] = None,
+        include_archived: bool = False,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if not include_archived:
+            clauses.append("is_archived = 0")
+        if search:
+            clauses.append("(LOWER(title) LIKE ? OR LOWER(body) LIKE ?)")
+            q = f"%{search.strip().lower()}%"
+            params.extend([q, q])
+        if entry_type:
+            clauses.append("entry_type = ?")
+            params.append(entry_type.upper())
+        if tag:
+            clauses.append("LOWER(tags_json) LIKE ?")
+            params.append(f'%"{tag.strip().lower()}"%')
+
+        sql = f"""
+            SELECT * FROM piggy_journal_entries
+            WHERE {' AND '.join(clauses)}
+            ORDER BY entry_date DESC, created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_journal_entry(
+        self, user_id: str, entry_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_journal_entry(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        entry_id = f"jrn_{uuid.uuid4().hex[:12]}"
+        tags_json = _json.dumps(data.get("tags") or [])
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_journal_entries (
+                    id, user_id, title, body, entry_type, entry_date, tags_json,
+                    mood, amount, category, linked_record_type, linked_record_id,
+                    is_archived, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                """,
+                (
+                    entry_id,
+                    user_id,
+                    data["title"],
+                    data["body"],
+                    data["entry_type"],
+                    data["entry_date"],
+                    tags_json,
+                    data.get("mood"),
+                    data.get("amount"),
+                    data.get("category"),
+                    data.get("linked_record_type"),
+                    data.get("linked_record_id"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_journal_entry(user_id, entry_id)  # type: ignore[return-value]
+
+    def update_journal_entry(
+        self, user_id: str, entry_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        import json as _json
+
+        fields: Dict[str, Any] = {}
+        for k in ("title", "body", "entry_type", "entry_date", "mood", "amount", "category"):
+            if k in updates and updates[k] is not None:
+                fields[k] = updates[k]
+        if "tags" in updates and updates["tags"] is not None:
+            fields["tags_json"] = _json.dumps(updates["tags"])
+        if "is_archived" in updates and updates["is_archived"] is not None:
+            fields["is_archived"] = 1 if updates["is_archived"] else 0
+        if not fields:
+            return self.get_journal_entry(user_id, entry_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [entry_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_journal_entries SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_journal_entry(user_id, entry_id)
+
+    def delete_journal_entry(self, user_id: str, entry_id: str) -> bool:
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                "DELETE FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
 
     def mark_intelligence_insight_read(
         self, user_id: str, insight_id: str
@@ -5120,6 +5607,126 @@ class PiggySQLiteRepository:
         finally:
             conn.close()
 
+    # ------------------------------------------------------------------
+    # Feature 16: Financial Journal
+    # ------------------------------------------------------------------
+
+    def list_journal_entries(
+        self,
+        user_id: str,
+        search: Optional[str] = None,
+        entry_type: Optional[str] = None,
+        tag: Optional[str] = None,
+        include_archived: bool = False,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if not include_archived:
+            clauses.append("is_archived = 0")
+        if search:
+            clauses.append("(LOWER(title) LIKE ? OR LOWER(body) LIKE ?)")
+            q = f"%{search.strip().lower()}%"
+            params.extend([q, q])
+        if entry_type:
+            clauses.append("entry_type = ?")
+            params.append(entry_type.upper())
+        if tag:
+            clauses.append("LOWER(tags_json) LIKE ?")
+            params.append(f'%"{tag.strip().lower()}"%')
+
+        sql = f"""
+            SELECT * FROM piggy_journal_entries
+            WHERE {' AND '.join(clauses)}
+            ORDER BY entry_date DESC, created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_journal_entry(
+        self, user_id: str, entry_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_journal_entry(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        entry_id = f"jrn_{uuid.uuid4().hex[:12]}"
+        tags_json = _json.dumps(data.get("tags") or [])
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_journal_entries (
+                    id, user_id, title, body, entry_type, entry_date, tags_json,
+                    mood, amount, category, linked_record_type, linked_record_id,
+                    is_archived, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                """,
+                (
+                    entry_id,
+                    user_id,
+                    data["title"],
+                    data["body"],
+                    data["entry_type"],
+                    data["entry_date"],
+                    tags_json,
+                    data.get("mood"),
+                    data.get("amount"),
+                    data.get("category"),
+                    data.get("linked_record_type"),
+                    data.get("linked_record_id"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_journal_entry(user_id, entry_id)  # type: ignore[return-value]
+
+    def update_journal_entry(
+        self, user_id: str, entry_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        import json as _json
+
+        fields: Dict[str, Any] = {}
+        for k in ("title", "body", "entry_type", "entry_date", "mood", "amount", "category"):
+            if k in updates and updates[k] is not None:
+                fields[k] = updates[k]
+        if "tags" in updates and updates["tags"] is not None:
+            fields["tags_json"] = _json.dumps(updates["tags"])
+        if "is_archived" in updates and updates["is_archived"] is not None:
+            fields["is_archived"] = 1 if updates["is_archived"] else 0
+        if not fields:
+            return self.get_journal_entry(user_id, entry_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [entry_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_journal_entries SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_journal_entry(user_id, entry_id)
+
+    def delete_journal_entry(self, user_id: str, entry_id: str) -> bool:
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                "DELETE FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
     def list_emergency_fund_activities(
         self, user_id: str, fund_id: str
     ) -> List[Dict[str, Any]]:
@@ -5187,6 +5794,126 @@ class PiggySQLiteRepository:
             raise
         finally:
             conn.close()
+
+    # ------------------------------------------------------------------
+    # Feature 16: Financial Journal
+    # ------------------------------------------------------------------
+
+    def list_journal_entries(
+        self,
+        user_id: str,
+        search: Optional[str] = None,
+        entry_type: Optional[str] = None,
+        tag: Optional[str] = None,
+        include_archived: bool = False,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if not include_archived:
+            clauses.append("is_archived = 0")
+        if search:
+            clauses.append("(LOWER(title) LIKE ? OR LOWER(body) LIKE ?)")
+            q = f"%{search.strip().lower()}%"
+            params.extend([q, q])
+        if entry_type:
+            clauses.append("entry_type = ?")
+            params.append(entry_type.upper())
+        if tag:
+            clauses.append("LOWER(tags_json) LIKE ?")
+            params.append(f'%"{tag.strip().lower()}"%')
+
+        sql = f"""
+            SELECT * FROM piggy_journal_entries
+            WHERE {' AND '.join(clauses)}
+            ORDER BY entry_date DESC, created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_journal_entry(
+        self, user_id: str, entry_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_journal_entry(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        entry_id = f"jrn_{uuid.uuid4().hex[:12]}"
+        tags_json = _json.dumps(data.get("tags") or [])
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_journal_entries (
+                    id, user_id, title, body, entry_type, entry_date, tags_json,
+                    mood, amount, category, linked_record_type, linked_record_id,
+                    is_archived, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                """,
+                (
+                    entry_id,
+                    user_id,
+                    data["title"],
+                    data["body"],
+                    data["entry_type"],
+                    data["entry_date"],
+                    tags_json,
+                    data.get("mood"),
+                    data.get("amount"),
+                    data.get("category"),
+                    data.get("linked_record_type"),
+                    data.get("linked_record_id"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_journal_entry(user_id, entry_id)  # type: ignore[return-value]
+
+    def update_journal_entry(
+        self, user_id: str, entry_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        import json as _json
+
+        fields: Dict[str, Any] = {}
+        for k in ("title", "body", "entry_type", "entry_date", "mood", "amount", "category"):
+            if k in updates and updates[k] is not None:
+                fields[k] = updates[k]
+        if "tags" in updates and updates["tags"] is not None:
+            fields["tags_json"] = _json.dumps(updates["tags"])
+        if "is_archived" in updates and updates["is_archived"] is not None:
+            fields["is_archived"] = 1 if updates["is_archived"] else 0
+        if not fields:
+            return self.get_journal_entry(user_id, entry_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [entry_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_journal_entries SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_journal_entry(user_id, entry_id)
+
+    def delete_journal_entry(self, user_id: str, entry_id: str) -> bool:
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                "DELETE FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
 
     def approve_occurrence(self, user_id: str, occ_id: str) -> Dict[str, Any]:
         now = _now_iso()
@@ -6198,6 +6925,126 @@ class PiggySQLiteRepository:
         finally:
             conn.close()
 
+    # ------------------------------------------------------------------
+    # Feature 16: Financial Journal
+    # ------------------------------------------------------------------
+
+    def list_journal_entries(
+        self,
+        user_id: str,
+        search: Optional[str] = None,
+        entry_type: Optional[str] = None,
+        tag: Optional[str] = None,
+        include_archived: bool = False,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if not include_archived:
+            clauses.append("is_archived = 0")
+        if search:
+            clauses.append("(LOWER(title) LIKE ? OR LOWER(body) LIKE ?)")
+            q = f"%{search.strip().lower()}%"
+            params.extend([q, q])
+        if entry_type:
+            clauses.append("entry_type = ?")
+            params.append(entry_type.upper())
+        if tag:
+            clauses.append("LOWER(tags_json) LIKE ?")
+            params.append(f'%"{tag.strip().lower()}"%')
+
+        sql = f"""
+            SELECT * FROM piggy_journal_entries
+            WHERE {' AND '.join(clauses)}
+            ORDER BY entry_date DESC, created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_journal_entry(
+        self, user_id: str, entry_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_journal_entry(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        entry_id = f"jrn_{uuid.uuid4().hex[:12]}"
+        tags_json = _json.dumps(data.get("tags") or [])
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_journal_entries (
+                    id, user_id, title, body, entry_type, entry_date, tags_json,
+                    mood, amount, category, linked_record_type, linked_record_id,
+                    is_archived, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                """,
+                (
+                    entry_id,
+                    user_id,
+                    data["title"],
+                    data["body"],
+                    data["entry_type"],
+                    data["entry_date"],
+                    tags_json,
+                    data.get("mood"),
+                    data.get("amount"),
+                    data.get("category"),
+                    data.get("linked_record_type"),
+                    data.get("linked_record_id"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_journal_entry(user_id, entry_id)  # type: ignore[return-value]
+
+    def update_journal_entry(
+        self, user_id: str, entry_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        import json as _json
+
+        fields: Dict[str, Any] = {}
+        for k in ("title", "body", "entry_type", "entry_date", "mood", "amount", "category"):
+            if k in updates and updates[k] is not None:
+                fields[k] = updates[k]
+        if "tags" in updates and updates["tags"] is not None:
+            fields["tags_json"] = _json.dumps(updates["tags"])
+        if "is_archived" in updates and updates["is_archived"] is not None:
+            fields["is_archived"] = 1 if updates["is_archived"] else 0
+        if not fields:
+            return self.get_journal_entry(user_id, entry_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [entry_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_journal_entries SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_journal_entry(user_id, entry_id)
+
+    def delete_journal_entry(self, user_id: str, entry_id: str) -> bool:
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                "DELETE FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
     def list_emergency_fund_activities(
         self, user_id: str, fund_id: str
     ) -> List[Dict[str, Any]]:
@@ -6265,6 +7112,126 @@ class PiggySQLiteRepository:
             raise
         finally:
             conn.close()
+
+    # ------------------------------------------------------------------
+    # Feature 16: Financial Journal
+    # ------------------------------------------------------------------
+
+    def list_journal_entries(
+        self,
+        user_id: str,
+        search: Optional[str] = None,
+        entry_type: Optional[str] = None,
+        tag: Optional[str] = None,
+        include_archived: bool = False,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if not include_archived:
+            clauses.append("is_archived = 0")
+        if search:
+            clauses.append("(LOWER(title) LIKE ? OR LOWER(body) LIKE ?)")
+            q = f"%{search.strip().lower()}%"
+            params.extend([q, q])
+        if entry_type:
+            clauses.append("entry_type = ?")
+            params.append(entry_type.upper())
+        if tag:
+            clauses.append("LOWER(tags_json) LIKE ?")
+            params.append(f'%"{tag.strip().lower()}"%')
+
+        sql = f"""
+            SELECT * FROM piggy_journal_entries
+            WHERE {' AND '.join(clauses)}
+            ORDER BY entry_date DESC, created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_journal_entry(
+        self, user_id: str, entry_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_journal_entry(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        entry_id = f"jrn_{uuid.uuid4().hex[:12]}"
+        tags_json = _json.dumps(data.get("tags") or [])
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_journal_entries (
+                    id, user_id, title, body, entry_type, entry_date, tags_json,
+                    mood, amount, category, linked_record_type, linked_record_id,
+                    is_archived, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                """,
+                (
+                    entry_id,
+                    user_id,
+                    data["title"],
+                    data["body"],
+                    data["entry_type"],
+                    data["entry_date"],
+                    tags_json,
+                    data.get("mood"),
+                    data.get("amount"),
+                    data.get("category"),
+                    data.get("linked_record_type"),
+                    data.get("linked_record_id"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_journal_entry(user_id, entry_id)  # type: ignore[return-value]
+
+    def update_journal_entry(
+        self, user_id: str, entry_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        import json as _json
+
+        fields: Dict[str, Any] = {}
+        for k in ("title", "body", "entry_type", "entry_date", "mood", "amount", "category"):
+            if k in updates and updates[k] is not None:
+                fields[k] = updates[k]
+        if "tags" in updates and updates["tags"] is not None:
+            fields["tags_json"] = _json.dumps(updates["tags"])
+        if "is_archived" in updates and updates["is_archived"] is not None:
+            fields["is_archived"] = 1 if updates["is_archived"] else 0
+        if not fields:
+            return self.get_journal_entry(user_id, entry_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [entry_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_journal_entries SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_journal_entry(user_id, entry_id)
+
+    def delete_journal_entry(self, user_id: str, entry_id: str) -> bool:
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                "DELETE FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
 
     def upsert_intelligence_insights(
         self, user_id: str, insights: List[Dict[str, Any]]
@@ -7237,6 +8204,126 @@ class PiggySQLiteRepository:
         finally:
             conn.close()
 
+    # ------------------------------------------------------------------
+    # Feature 16: Financial Journal
+    # ------------------------------------------------------------------
+
+    def list_journal_entries(
+        self,
+        user_id: str,
+        search: Optional[str] = None,
+        entry_type: Optional[str] = None,
+        tag: Optional[str] = None,
+        include_archived: bool = False,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if not include_archived:
+            clauses.append("is_archived = 0")
+        if search:
+            clauses.append("(LOWER(title) LIKE ? OR LOWER(body) LIKE ?)")
+            q = f"%{search.strip().lower()}%"
+            params.extend([q, q])
+        if entry_type:
+            clauses.append("entry_type = ?")
+            params.append(entry_type.upper())
+        if tag:
+            clauses.append("LOWER(tags_json) LIKE ?")
+            params.append(f'%"{tag.strip().lower()}"%')
+
+        sql = f"""
+            SELECT * FROM piggy_journal_entries
+            WHERE {' AND '.join(clauses)}
+            ORDER BY entry_date DESC, created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_journal_entry(
+        self, user_id: str, entry_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_journal_entry(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        entry_id = f"jrn_{uuid.uuid4().hex[:12]}"
+        tags_json = _json.dumps(data.get("tags") or [])
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_journal_entries (
+                    id, user_id, title, body, entry_type, entry_date, tags_json,
+                    mood, amount, category, linked_record_type, linked_record_id,
+                    is_archived, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                """,
+                (
+                    entry_id,
+                    user_id,
+                    data["title"],
+                    data["body"],
+                    data["entry_type"],
+                    data["entry_date"],
+                    tags_json,
+                    data.get("mood"),
+                    data.get("amount"),
+                    data.get("category"),
+                    data.get("linked_record_type"),
+                    data.get("linked_record_id"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_journal_entry(user_id, entry_id)  # type: ignore[return-value]
+
+    def update_journal_entry(
+        self, user_id: str, entry_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        import json as _json
+
+        fields: Dict[str, Any] = {}
+        for k in ("title", "body", "entry_type", "entry_date", "mood", "amount", "category"):
+            if k in updates and updates[k] is not None:
+                fields[k] = updates[k]
+        if "tags" in updates and updates["tags"] is not None:
+            fields["tags_json"] = _json.dumps(updates["tags"])
+        if "is_archived" in updates and updates["is_archived"] is not None:
+            fields["is_archived"] = 1 if updates["is_archived"] else 0
+        if not fields:
+            return self.get_journal_entry(user_id, entry_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [entry_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_journal_entries SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_journal_entry(user_id, entry_id)
+
+    def delete_journal_entry(self, user_id: str, entry_id: str) -> bool:
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                "DELETE FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
     def list_emergency_fund_activities(
         self, user_id: str, fund_id: str
     ) -> List[Dict[str, Any]]:
@@ -7304,6 +8391,126 @@ class PiggySQLiteRepository:
             raise
         finally:
             conn.close()
+
+    # ------------------------------------------------------------------
+    # Feature 16: Financial Journal
+    # ------------------------------------------------------------------
+
+    def list_journal_entries(
+        self,
+        user_id: str,
+        search: Optional[str] = None,
+        entry_type: Optional[str] = None,
+        tag: Optional[str] = None,
+        include_archived: bool = False,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if not include_archived:
+            clauses.append("is_archived = 0")
+        if search:
+            clauses.append("(LOWER(title) LIKE ? OR LOWER(body) LIKE ?)")
+            q = f"%{search.strip().lower()}%"
+            params.extend([q, q])
+        if entry_type:
+            clauses.append("entry_type = ?")
+            params.append(entry_type.upper())
+        if tag:
+            clauses.append("LOWER(tags_json) LIKE ?")
+            params.append(f'%"{tag.strip().lower()}"%')
+
+        sql = f"""
+            SELECT * FROM piggy_journal_entries
+            WHERE {' AND '.join(clauses)}
+            ORDER BY entry_date DESC, created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_journal_entry(
+        self, user_id: str, entry_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_journal_entry(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        entry_id = f"jrn_{uuid.uuid4().hex[:12]}"
+        tags_json = _json.dumps(data.get("tags") or [])
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_journal_entries (
+                    id, user_id, title, body, entry_type, entry_date, tags_json,
+                    mood, amount, category, linked_record_type, linked_record_id,
+                    is_archived, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                """,
+                (
+                    entry_id,
+                    user_id,
+                    data["title"],
+                    data["body"],
+                    data["entry_type"],
+                    data["entry_date"],
+                    tags_json,
+                    data.get("mood"),
+                    data.get("amount"),
+                    data.get("category"),
+                    data.get("linked_record_type"),
+                    data.get("linked_record_id"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_journal_entry(user_id, entry_id)  # type: ignore[return-value]
+
+    def update_journal_entry(
+        self, user_id: str, entry_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        import json as _json
+
+        fields: Dict[str, Any] = {}
+        for k in ("title", "body", "entry_type", "entry_date", "mood", "amount", "category"):
+            if k in updates and updates[k] is not None:
+                fields[k] = updates[k]
+        if "tags" in updates and updates["tags"] is not None:
+            fields["tags_json"] = _json.dumps(updates["tags"])
+        if "is_archived" in updates and updates["is_archived"] is not None:
+            fields["is_archived"] = 1 if updates["is_archived"] else 0
+        if not fields:
+            return self.get_journal_entry(user_id, entry_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [entry_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_journal_entries SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_journal_entry(user_id, entry_id)
+
+    def delete_journal_entry(self, user_id: str, entry_id: str) -> bool:
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                "DELETE FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
 
     def mark_intelligence_insight_read(
         self, user_id: str, insight_id: str
@@ -8206,6 +9413,126 @@ class PiggySQLiteRepository:
         finally:
             conn.close()
 
+    # ------------------------------------------------------------------
+    # Feature 16: Financial Journal
+    # ------------------------------------------------------------------
+
+    def list_journal_entries(
+        self,
+        user_id: str,
+        search: Optional[str] = None,
+        entry_type: Optional[str] = None,
+        tag: Optional[str] = None,
+        include_archived: bool = False,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if not include_archived:
+            clauses.append("is_archived = 0")
+        if search:
+            clauses.append("(LOWER(title) LIKE ? OR LOWER(body) LIKE ?)")
+            q = f"%{search.strip().lower()}%"
+            params.extend([q, q])
+        if entry_type:
+            clauses.append("entry_type = ?")
+            params.append(entry_type.upper())
+        if tag:
+            clauses.append("LOWER(tags_json) LIKE ?")
+            params.append(f'%"{tag.strip().lower()}"%')
+
+        sql = f"""
+            SELECT * FROM piggy_journal_entries
+            WHERE {' AND '.join(clauses)}
+            ORDER BY entry_date DESC, created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_journal_entry(
+        self, user_id: str, entry_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_journal_entry(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        entry_id = f"jrn_{uuid.uuid4().hex[:12]}"
+        tags_json = _json.dumps(data.get("tags") or [])
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_journal_entries (
+                    id, user_id, title, body, entry_type, entry_date, tags_json,
+                    mood, amount, category, linked_record_type, linked_record_id,
+                    is_archived, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                """,
+                (
+                    entry_id,
+                    user_id,
+                    data["title"],
+                    data["body"],
+                    data["entry_type"],
+                    data["entry_date"],
+                    tags_json,
+                    data.get("mood"),
+                    data.get("amount"),
+                    data.get("category"),
+                    data.get("linked_record_type"),
+                    data.get("linked_record_id"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_journal_entry(user_id, entry_id)  # type: ignore[return-value]
+
+    def update_journal_entry(
+        self, user_id: str, entry_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        import json as _json
+
+        fields: Dict[str, Any] = {}
+        for k in ("title", "body", "entry_type", "entry_date", "mood", "amount", "category"):
+            if k in updates and updates[k] is not None:
+                fields[k] = updates[k]
+        if "tags" in updates and updates["tags"] is not None:
+            fields["tags_json"] = _json.dumps(updates["tags"])
+        if "is_archived" in updates and updates["is_archived"] is not None:
+            fields["is_archived"] = 1 if updates["is_archived"] else 0
+        if not fields:
+            return self.get_journal_entry(user_id, entry_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [entry_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_journal_entries SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_journal_entry(user_id, entry_id)
+
+    def delete_journal_entry(self, user_id: str, entry_id: str) -> bool:
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                "DELETE FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
     def list_emergency_fund_activities(
         self, user_id: str, fund_id: str
     ) -> List[Dict[str, Any]]:
@@ -8273,6 +9600,126 @@ class PiggySQLiteRepository:
             raise
         finally:
             conn.close()
+
+    # ------------------------------------------------------------------
+    # Feature 16: Financial Journal
+    # ------------------------------------------------------------------
+
+    def list_journal_entries(
+        self,
+        user_id: str,
+        search: Optional[str] = None,
+        entry_type: Optional[str] = None,
+        tag: Optional[str] = None,
+        include_archived: bool = False,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if not include_archived:
+            clauses.append("is_archived = 0")
+        if search:
+            clauses.append("(LOWER(title) LIKE ? OR LOWER(body) LIKE ?)")
+            q = f"%{search.strip().lower()}%"
+            params.extend([q, q])
+        if entry_type:
+            clauses.append("entry_type = ?")
+            params.append(entry_type.upper())
+        if tag:
+            clauses.append("LOWER(tags_json) LIKE ?")
+            params.append(f'%"{tag.strip().lower()}"%')
+
+        sql = f"""
+            SELECT * FROM piggy_journal_entries
+            WHERE {' AND '.join(clauses)}
+            ORDER BY entry_date DESC, created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_journal_entry(
+        self, user_id: str, entry_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_journal_entry(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        entry_id = f"jrn_{uuid.uuid4().hex[:12]}"
+        tags_json = _json.dumps(data.get("tags") or [])
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_journal_entries (
+                    id, user_id, title, body, entry_type, entry_date, tags_json,
+                    mood, amount, category, linked_record_type, linked_record_id,
+                    is_archived, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                """,
+                (
+                    entry_id,
+                    user_id,
+                    data["title"],
+                    data["body"],
+                    data["entry_type"],
+                    data["entry_date"],
+                    tags_json,
+                    data.get("mood"),
+                    data.get("amount"),
+                    data.get("category"),
+                    data.get("linked_record_type"),
+                    data.get("linked_record_id"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_journal_entry(user_id, entry_id)  # type: ignore[return-value]
+
+    def update_journal_entry(
+        self, user_id: str, entry_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        import json as _json
+
+        fields: Dict[str, Any] = {}
+        for k in ("title", "body", "entry_type", "entry_date", "mood", "amount", "category"):
+            if k in updates and updates[k] is not None:
+                fields[k] = updates[k]
+        if "tags" in updates and updates["tags"] is not None:
+            fields["tags_json"] = _json.dumps(updates["tags"])
+        if "is_archived" in updates and updates["is_archived"] is not None:
+            fields["is_archived"] = 1 if updates["is_archived"] else 0
+        if not fields:
+            return self.get_journal_entry(user_id, entry_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [entry_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_journal_entries SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_journal_entry(user_id, entry_id)
+
+    def delete_journal_entry(self, user_id: str, entry_id: str) -> bool:
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                "DELETE FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
 
     def skip_occurrence(self, user_id: str, occ_id: str) -> Dict[str, Any]:
         now = _now_iso()
@@ -9239,6 +10686,126 @@ class PiggySQLiteRepository:
         finally:
             conn.close()
 
+    # ------------------------------------------------------------------
+    # Feature 16: Financial Journal
+    # ------------------------------------------------------------------
+
+    def list_journal_entries(
+        self,
+        user_id: str,
+        search: Optional[str] = None,
+        entry_type: Optional[str] = None,
+        tag: Optional[str] = None,
+        include_archived: bool = False,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if not include_archived:
+            clauses.append("is_archived = 0")
+        if search:
+            clauses.append("(LOWER(title) LIKE ? OR LOWER(body) LIKE ?)")
+            q = f"%{search.strip().lower()}%"
+            params.extend([q, q])
+        if entry_type:
+            clauses.append("entry_type = ?")
+            params.append(entry_type.upper())
+        if tag:
+            clauses.append("LOWER(tags_json) LIKE ?")
+            params.append(f'%"{tag.strip().lower()}"%')
+
+        sql = f"""
+            SELECT * FROM piggy_journal_entries
+            WHERE {' AND '.join(clauses)}
+            ORDER BY entry_date DESC, created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_journal_entry(
+        self, user_id: str, entry_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_journal_entry(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        entry_id = f"jrn_{uuid.uuid4().hex[:12]}"
+        tags_json = _json.dumps(data.get("tags") or [])
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_journal_entries (
+                    id, user_id, title, body, entry_type, entry_date, tags_json,
+                    mood, amount, category, linked_record_type, linked_record_id,
+                    is_archived, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                """,
+                (
+                    entry_id,
+                    user_id,
+                    data["title"],
+                    data["body"],
+                    data["entry_type"],
+                    data["entry_date"],
+                    tags_json,
+                    data.get("mood"),
+                    data.get("amount"),
+                    data.get("category"),
+                    data.get("linked_record_type"),
+                    data.get("linked_record_id"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_journal_entry(user_id, entry_id)  # type: ignore[return-value]
+
+    def update_journal_entry(
+        self, user_id: str, entry_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        import json as _json
+
+        fields: Dict[str, Any] = {}
+        for k in ("title", "body", "entry_type", "entry_date", "mood", "amount", "category"):
+            if k in updates and updates[k] is not None:
+                fields[k] = updates[k]
+        if "tags" in updates and updates["tags"] is not None:
+            fields["tags_json"] = _json.dumps(updates["tags"])
+        if "is_archived" in updates and updates["is_archived"] is not None:
+            fields["is_archived"] = 1 if updates["is_archived"] else 0
+        if not fields:
+            return self.get_journal_entry(user_id, entry_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [entry_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_journal_entries SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_journal_entry(user_id, entry_id)
+
+    def delete_journal_entry(self, user_id: str, entry_id: str) -> bool:
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                "DELETE FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
     def list_emergency_fund_activities(
         self, user_id: str, fund_id: str
     ) -> List[Dict[str, Any]]:
@@ -9306,6 +10873,126 @@ class PiggySQLiteRepository:
             raise
         finally:
             conn.close()
+
+    # ------------------------------------------------------------------
+    # Feature 16: Financial Journal
+    # ------------------------------------------------------------------
+
+    def list_journal_entries(
+        self,
+        user_id: str,
+        search: Optional[str] = None,
+        entry_type: Optional[str] = None,
+        tag: Optional[str] = None,
+        include_archived: bool = False,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if not include_archived:
+            clauses.append("is_archived = 0")
+        if search:
+            clauses.append("(LOWER(title) LIKE ? OR LOWER(body) LIKE ?)")
+            q = f"%{search.strip().lower()}%"
+            params.extend([q, q])
+        if entry_type:
+            clauses.append("entry_type = ?")
+            params.append(entry_type.upper())
+        if tag:
+            clauses.append("LOWER(tags_json) LIKE ?")
+            params.append(f'%"{tag.strip().lower()}"%')
+
+        sql = f"""
+            SELECT * FROM piggy_journal_entries
+            WHERE {' AND '.join(clauses)}
+            ORDER BY entry_date DESC, created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_journal_entry(
+        self, user_id: str, entry_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_journal_entry(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        entry_id = f"jrn_{uuid.uuid4().hex[:12]}"
+        tags_json = _json.dumps(data.get("tags") or [])
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_journal_entries (
+                    id, user_id, title, body, entry_type, entry_date, tags_json,
+                    mood, amount, category, linked_record_type, linked_record_id,
+                    is_archived, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                """,
+                (
+                    entry_id,
+                    user_id,
+                    data["title"],
+                    data["body"],
+                    data["entry_type"],
+                    data["entry_date"],
+                    tags_json,
+                    data.get("mood"),
+                    data.get("amount"),
+                    data.get("category"),
+                    data.get("linked_record_type"),
+                    data.get("linked_record_id"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_journal_entry(user_id, entry_id)  # type: ignore[return-value]
+
+    def update_journal_entry(
+        self, user_id: str, entry_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        import json as _json
+
+        fields: Dict[str, Any] = {}
+        for k in ("title", "body", "entry_type", "entry_date", "mood", "amount", "category"):
+            if k in updates and updates[k] is not None:
+                fields[k] = updates[k]
+        if "tags" in updates and updates["tags"] is not None:
+            fields["tags_json"] = _json.dumps(updates["tags"])
+        if "is_archived" in updates and updates["is_archived"] is not None:
+            fields["is_archived"] = 1 if updates["is_archived"] else 0
+        if not fields:
+            return self.get_journal_entry(user_id, entry_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [entry_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_journal_entries SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_journal_entry(user_id, entry_id)
+
+    def delete_journal_entry(self, user_id: str, entry_id: str) -> bool:
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                "DELETE FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
 
     def upsert_intelligence_insights(
         self, user_id: str, insights: List[Dict[str, Any]]
@@ -10278,6 +11965,126 @@ class PiggySQLiteRepository:
         finally:
             conn.close()
 
+    # ------------------------------------------------------------------
+    # Feature 16: Financial Journal
+    # ------------------------------------------------------------------
+
+    def list_journal_entries(
+        self,
+        user_id: str,
+        search: Optional[str] = None,
+        entry_type: Optional[str] = None,
+        tag: Optional[str] = None,
+        include_archived: bool = False,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if not include_archived:
+            clauses.append("is_archived = 0")
+        if search:
+            clauses.append("(LOWER(title) LIKE ? OR LOWER(body) LIKE ?)")
+            q = f"%{search.strip().lower()}%"
+            params.extend([q, q])
+        if entry_type:
+            clauses.append("entry_type = ?")
+            params.append(entry_type.upper())
+        if tag:
+            clauses.append("LOWER(tags_json) LIKE ?")
+            params.append(f'%"{tag.strip().lower()}"%')
+
+        sql = f"""
+            SELECT * FROM piggy_journal_entries
+            WHERE {' AND '.join(clauses)}
+            ORDER BY entry_date DESC, created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_journal_entry(
+        self, user_id: str, entry_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_journal_entry(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        entry_id = f"jrn_{uuid.uuid4().hex[:12]}"
+        tags_json = _json.dumps(data.get("tags") or [])
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_journal_entries (
+                    id, user_id, title, body, entry_type, entry_date, tags_json,
+                    mood, amount, category, linked_record_type, linked_record_id,
+                    is_archived, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                """,
+                (
+                    entry_id,
+                    user_id,
+                    data["title"],
+                    data["body"],
+                    data["entry_type"],
+                    data["entry_date"],
+                    tags_json,
+                    data.get("mood"),
+                    data.get("amount"),
+                    data.get("category"),
+                    data.get("linked_record_type"),
+                    data.get("linked_record_id"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_journal_entry(user_id, entry_id)  # type: ignore[return-value]
+
+    def update_journal_entry(
+        self, user_id: str, entry_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        import json as _json
+
+        fields: Dict[str, Any] = {}
+        for k in ("title", "body", "entry_type", "entry_date", "mood", "amount", "category"):
+            if k in updates and updates[k] is not None:
+                fields[k] = updates[k]
+        if "tags" in updates and updates["tags"] is not None:
+            fields["tags_json"] = _json.dumps(updates["tags"])
+        if "is_archived" in updates and updates["is_archived"] is not None:
+            fields["is_archived"] = 1 if updates["is_archived"] else 0
+        if not fields:
+            return self.get_journal_entry(user_id, entry_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [entry_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_journal_entries SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_journal_entry(user_id, entry_id)
+
+    def delete_journal_entry(self, user_id: str, entry_id: str) -> bool:
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                "DELETE FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
     def list_emergency_fund_activities(
         self, user_id: str, fund_id: str
     ) -> List[Dict[str, Any]]:
@@ -10345,6 +12152,126 @@ class PiggySQLiteRepository:
             raise
         finally:
             conn.close()
+
+    # ------------------------------------------------------------------
+    # Feature 16: Financial Journal
+    # ------------------------------------------------------------------
+
+    def list_journal_entries(
+        self,
+        user_id: str,
+        search: Optional[str] = None,
+        entry_type: Optional[str] = None,
+        tag: Optional[str] = None,
+        include_archived: bool = False,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: List[Any] = [user_id]
+        if not include_archived:
+            clauses.append("is_archived = 0")
+        if search:
+            clauses.append("(LOWER(title) LIKE ? OR LOWER(body) LIKE ?)")
+            q = f"%{search.strip().lower()}%"
+            params.extend([q, q])
+        if entry_type:
+            clauses.append("entry_type = ?")
+            params.append(entry_type.upper())
+        if tag:
+            clauses.append("LOWER(tags_json) LIKE ?")
+            params.append(f'%"{tag.strip().lower()}"%')
+
+        sql = f"""
+            SELECT * FROM piggy_journal_entries
+            WHERE {' AND '.join(clauses)}
+            ORDER BY entry_date DESC, created_at DESC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_journal_entry(
+        self, user_id: str, entry_id: str
+    ) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_journal_entry(
+        self, user_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        import json as _json
+
+        now = _now_iso()
+        entry_id = f"jrn_{uuid.uuid4().hex[:12]}"
+        tags_json = _json.dumps(data.get("tags") or [])
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO piggy_journal_entries (
+                    id, user_id, title, body, entry_type, entry_date, tags_json,
+                    mood, amount, category, linked_record_type, linked_record_id,
+                    is_archived, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                """,
+                (
+                    entry_id,
+                    user_id,
+                    data["title"],
+                    data["body"],
+                    data["entry_type"],
+                    data["entry_date"],
+                    tags_json,
+                    data.get("mood"),
+                    data.get("amount"),
+                    data.get("category"),
+                    data.get("linked_record_type"),
+                    data.get("linked_record_id"),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.get_journal_entry(user_id, entry_id)  # type: ignore[return-value]
+
+    def update_journal_entry(
+        self, user_id: str, entry_id: str, updates: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        import json as _json
+
+        fields: Dict[str, Any] = {}
+        for k in ("title", "body", "entry_type", "entry_date", "mood", "amount", "category"):
+            if k in updates and updates[k] is not None:
+                fields[k] = updates[k]
+        if "tags" in updates and updates["tags"] is not None:
+            fields["tags_json"] = _json.dumps(updates["tags"])
+        if "is_archived" in updates and updates["is_archived"] is not None:
+            fields["is_archived"] = 1 if updates["is_archived"] else 0
+        if not fields:
+            return self.get_journal_entry(user_id, entry_id)
+        fields["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [entry_id, user_id]
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                f"UPDATE piggy_journal_entries SET {set_clause} WHERE id = ? AND user_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_journal_entry(user_id, entry_id)
+
+    def delete_journal_entry(self, user_id: str, entry_id: str) -> bool:
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                "DELETE FROM piggy_journal_entries WHERE id = ? AND user_id = ?",
+                (entry_id, user_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
 
     def mark_intelligence_insight_read(
         self, user_id: str, insight_id: str
@@ -11001,316 +12928,3 @@ class PiggySQLiteRepository:
             ).fetchone()
             return dict(row)
 
-    def list_health_snapshots(
-        self, user_id: str, limit: int = 12
-    ) -> List[Dict[str, Any]]:
-        with self._get_connection() as conn:
-            rows = conn.execute(
-                """
-                SELECT * FROM piggy_financial_health_snapshots
-                WHERE user_id = ?
-                ORDER BY period_label DESC, created_at DESC
-                LIMIT ?
-                """,
-                (user_id, limit),
-            ).fetchall()
-            return [dict(r) for r in rows]
-
-    # ------------------------------------------------------------------
-    # Feature 13: What-if Simulator
-    # ------------------------------------------------------------------
-
-    def list_simulations(
-        self, user_id: str, include_archived: bool = False
-    ) -> List[Dict[str, Any]]:
-        clauses = ["user_id = ?"]
-        if not include_archived:
-            clauses.append("is_archived = 0")
-        sql = f"""
-            SELECT * FROM piggy_simulations
-            WHERE {' AND '.join(clauses)}
-            ORDER BY created_at DESC
-        """
-        with self._get_connection() as conn:
-            rows = conn.execute(sql, (user_id,)).fetchall()
-            return [dict(r) for r in rows]
-
-    def get_simulation(
-        self, user_id: str, sim_id: str
-    ) -> Optional[Dict[str, Any]]:
-        with self._get_connection() as conn:
-            row = conn.execute(
-                "SELECT * FROM piggy_simulations WHERE id = ? AND user_id = ?",
-                (sim_id, user_id),
-            ).fetchone()
-            return dict(row) if row else None
-
-    def create_simulation(
-        self, user_id: str, data: Dict[str, Any]
-    ) -> Dict[str, Any]:
-        import json as _json
-
-        now = _now_iso()
-        sim_id = f"sim_{uuid.uuid4().hex[:12]}"
-        with self._get_connection() as conn:
-            conn.execute(
-                """
-                INSERT INTO piggy_simulations (
-                    id, user_id, name, scenario_type, duration_months,
-                    assumptions_json, results_json, baseline_date,
-                    calculation_version, is_archived, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
-                """,
-                (
-                    sim_id,
-                    user_id,
-                    data["name"],
-                    data["scenario_type"],
-                    data["duration_months"],
-                    _json.dumps(data["assumptions"]),
-                    _json.dumps(data["results"]),
-                    data["baseline_date"],
-                    data["calculation_version"],
-                    now,
-                    now,
-                ),
-            )
-            conn.commit()
-        return self.get_simulation(user_id, sim_id)  # type: ignore[return-value]
-
-    def update_simulation(
-        self, user_id: str, sim_id: str, updates: Dict[str, Any]
-    ) -> Optional[Dict[str, Any]]:
-        import json as _json
-
-        fields: Dict[str, Any] = {}
-        if "name" in updates and updates["name"] is not None:
-            fields["name"] = updates["name"]
-        if "duration_months" in updates and updates["duration_months"] is not None:
-            fields["duration_months"] = updates["duration_months"]
-        if "assumptions" in updates and updates["assumptions"] is not None:
-            fields["assumptions_json"] = _json.dumps(updates["assumptions"])
-        if "results" in updates and updates["results"] is not None:
-            fields["results_json"] = _json.dumps(updates["results"])
-        if "is_archived" in updates and updates["is_archived"] is not None:
-            fields["is_archived"] = 1 if updates["is_archived"] else 0
-        if not fields:
-            return self.get_simulation(user_id, sim_id)
-        fields["updated_at"] = _now_iso()
-        set_clause = ", ".join(f"{k} = ?" for k in fields)
-        params = list(fields.values()) + [sim_id, user_id]
-        with self._get_connection() as conn:
-            cur = conn.execute(
-                f"UPDATE piggy_simulations SET {set_clause} WHERE id = ? AND user_id = ?",
-                tuple(params),
-            )
-            conn.commit()
-            if cur.rowcount == 0:
-                return None
-        return self.get_simulation(user_id, sim_id)
-
-    def delete_simulation(self, user_id: str, sim_id: str) -> bool:
-        with self._get_connection() as conn:
-            cur = conn.execute(
-                "DELETE FROM piggy_simulations WHERE id = ? AND user_id = ?",
-                (sim_id, user_id),
-            )
-            conn.commit()
-            return cur.rowcount > 0
-
-    # ------------------------------------------------------------------
-    # Feature 15: Emergency Fund Tracker
-    # ------------------------------------------------------------------
-
-    def get_emergency_fund(self, user_id: str) -> Optional[Dict[str, Any]]:
-        with self._get_connection() as conn:
-            row = conn.execute(
-                "SELECT * FROM piggy_emergency_funds WHERE user_id = ?",
-                (user_id,),
-            ).fetchone()
-            return dict(row) if row else None
-
-    def upsert_emergency_fund(
-        self, user_id: str, data: Dict[str, Any]
-    ) -> Dict[str, Any]:
-        now = _now_iso()
-        with self._get_connection() as conn:
-            existing = conn.execute(
-                "SELECT id FROM piggy_emergency_funds WHERE user_id = ?",
-                (user_id,),
-            ).fetchone()
-            if existing:
-                conn.execute(
-                    """
-                    UPDATE piggy_emergency_funds
-                    SET name = ?, target_coverage_months = ?, monthly_essential_expenses = ?,
-                        target_amount = ?, linked_jar_id = ?, monthly_contribution_target = ?,
-                        status = ?, updated_at = ?
-                    WHERE user_id = ?
-                    """,
-                    (
-                        data["name"],
-                        data["target_coverage_months"],
-                        data["monthly_essential_expenses"],
-                        data["target_amount"],
-                        data.get("linked_jar_id"),
-                        data.get("monthly_contribution_target"),
-                        data.get("status", "ACTIVE"),
-                        now,
-                        user_id,
-                    ),
-                )
-            else:
-                ef_id = f"ef_{uuid.uuid4().hex[:12]}"
-                conn.execute(
-                    """
-                    INSERT INTO piggy_emergency_funds (
-                        id, user_id, name, target_coverage_months, monthly_essential_expenses,
-                        target_amount, protected_balance, linked_jar_id,
-                        monthly_contribution_target, status, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, '0.00', ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        ef_id,
-                        user_id,
-                        data["name"],
-                        data["target_coverage_months"],
-                        data["monthly_essential_expenses"],
-                        data["target_amount"],
-                        data.get("linked_jar_id"),
-                        data.get("monthly_contribution_target"),
-                        data.get("status", "ACTIVE"),
-                        now,
-                        now,
-                    ),
-                )
-            conn.commit()
-        return self.get_emergency_fund(user_id)  # type: ignore[return-value]
-
-    def record_emergency_fund_activity(
-        self,
-        user_id: str,
-        fund_id: str,
-        activity_type: str,
-        amount: str,
-        activity_date: str,
-        reason: Optional[str] = None,
-        notes: Optional[str] = None,
-    ) -> Dict[str, Any]:
-        from decimal import Decimal
-
-        now = _now_iso()
-        act_id = f"efa_{uuid.uuid4().hex[:12]}"
-        amt_d = Decimal(amount)
-        conn = self._get_connection()
-        try:
-            conn.execute("BEGIN IMMEDIATE;")
-            f_row = conn.execute(
-                "SELECT protected_balance FROM piggy_emergency_funds WHERE id = ? AND user_id = ?",
-                (fund_id, user_id),
-            ).fetchone()
-            if not f_row:
-                conn.rollback()
-                raise LookupError("Emergency fund not found")
-            cur_bal = Decimal(f_row["protected_balance"])
-            if activity_type == "WITHDRAWAL":
-                if amt_d > cur_bal:
-                    conn.rollback()
-                    raise ValueError("Withdrawal amount exceeds protected emergency fund balance.")
-                new_bal = cur_bal - amt_d
-            else:
-                new_bal = cur_bal + amt_d
-
-            conn.execute(
-                "UPDATE piggy_emergency_funds SET protected_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?",
-                (f"{new_bal.quantize(Decimal('0.01')):.2f}", now, fund_id, user_id),
-            )
-            conn.execute(
-                """
-                INSERT INTO piggy_emergency_fund_activities (
-                    id, fund_id, user_id, activity_type, amount, reason, notes,
-                    activity_date, is_reversed, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
-                """,
-                (act_id, fund_id, user_id, activity_type, amount, reason, notes, activity_date, now),
-            )
-            conn.commit()
-            row = conn.execute(
-                "SELECT * FROM piggy_emergency_fund_activities WHERE id = ?",
-                (act_id,),
-            ).fetchone()
-            return dict(row)
-        except Exception:
-            if conn.in_transaction:
-                conn.rollback()
-            raise
-        finally:
-            conn.close()
-
-    def list_emergency_fund_activities(
-        self, user_id: str, fund_id: str
-    ) -> List[Dict[str, Any]]:
-        with self._get_connection() as conn:
-            rows = conn.execute(
-                """
-                SELECT * FROM piggy_emergency_fund_activities
-                WHERE fund_id = ? AND user_id = ?
-                ORDER BY created_at DESC
-                """,
-                (fund_id, user_id),
-            ).fetchall()
-            return [dict(r) for r in rows]
-
-    def reverse_emergency_fund_activity(
-        self, user_id: str, fund_id: str, act_id: str
-    ) -> Dict[str, Any]:
-        from decimal import Decimal
-
-        now = _now_iso()
-        conn = self._get_connection()
-        try:
-            conn.execute("BEGIN IMMEDIATE;")
-            act = conn.execute(
-                "SELECT * FROM piggy_emergency_fund_activities WHERE id = ? AND fund_id = ? AND user_id = ?",
-                (act_id, fund_id, user_id),
-            ).fetchone()
-            if not act:
-                conn.rollback()
-                raise LookupError("Activity not found")
-            if act["is_reversed"]:
-                conn.rollback()
-                raise ValueError("Activity has already been reversed.")
-            f_row = conn.execute(
-                "SELECT protected_balance FROM piggy_emergency_funds WHERE id = ? AND user_id = ?",
-                (fund_id, user_id),
-            ).fetchone()
-            cur_bal = Decimal(f_row["protected_balance"])
-            amt_d = Decimal(act["amount"])
-            if act["activity_type"] == "CONTRIBUTION":
-                if amt_d > cur_bal:
-                    conn.rollback()
-                    raise ValueError("Cannot reverse contribution: insufficient balance.")
-                new_bal = cur_bal - amt_d
-            else:
-                new_bal = cur_bal + amt_d
-
-            conn.execute(
-                "UPDATE piggy_emergency_funds SET protected_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?",
-                (f"{new_bal.quantize(Decimal('0.01')):.2f}", now, fund_id, user_id),
-            )
-            conn.execute(
-                "UPDATE piggy_emergency_fund_activities SET is_reversed = 1, reversed_at = ? WHERE id = ?",
-                (now, act_id),
-            )
-            conn.commit()
-            row = conn.execute(
-                "SELECT * FROM piggy_emergency_fund_activities WHERE id = ?",
-                (act_id,),
-            ).fetchone()
-            return dict(row)
-        except Exception:
-            if conn.in_transaction:
-                conn.rollback()
-            raise
-        finally:
-            conn.close()

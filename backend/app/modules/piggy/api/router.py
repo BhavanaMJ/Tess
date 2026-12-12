@@ -18,6 +18,10 @@ from ..schemas.models import (
     EmergencyFundResponse,
     EmergencyFundSetupRequest,
     EmergencyFundWithdrawalRequest,
+    JournalEntryCreate,
+    JournalEntryResponse,
+    JournalEntryUpdate,
+    JournalSummaryResponse,
     ChallengeCatalogItem,
     ChallengeCreate,
     ChallengeResponse,
@@ -92,6 +96,7 @@ from ..services.challenges_service import PiggyChallengesService
 from ..services.health_score_service import PiggyHealthScoreService
 from ..services.affordability_service import PiggyAffordabilityService
 from ..services.emergency_fund_service import PiggyEmergencyFundService
+from ..services.journal_service import PiggyJournalService
 from ..services.simulator_service import PiggySimulatorService
 from ..services.streaks_service import PiggyStreaksService
 from ..services.wishlist_service import PiggyWishlistService
@@ -2303,6 +2308,112 @@ def reverse_emergency_fund_activity(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Feature 16: Financial Journal
+# ---------------------------------------------------------------------------
+
+
+def get_journal_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+) -> PiggyJournalService:
+    return PiggyJournalService(repository=repo)
+
+
+@router.get("/journal/summary", response_model=JournalSummaryResponse)
+def get_journal_summary(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalSummaryResponse:
+    return jrn.get_summary(get_user_id(user), reference_date=reference_date)
+
+
+@router.get("/journal", response_model=List[JournalEntryResponse])
+def list_journal_entries(
+    search: Optional[str] = Query(default=None),
+    entry_type: Optional[str] = Query(default=None),
+    tag: Optional[str] = Query(default=None),
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> List[JournalEntryResponse]:
+    return jrn.list_entries(
+        get_user_id(user),
+        search=search,
+        entry_type=entry_type,
+        tag=tag,
+        include_archived=include_archived,
+    )
+
+
+@router.post("/journal", response_model=JournalEntryResponse, status_code=status.HTTP_201_CREATED)
+def create_journal_entry(
+    payload: JournalEntryCreate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    return jrn.create_entry(get_user_id(user), payload)
+
+
+@router.get("/journal/{entry_id}", response_model=JournalEntryResponse)
+def get_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.get_entry(get_user_id(user), entry_id)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.patch("/journal/{entry_id}", response_model=JournalEntryResponse)
+def update_journal_entry(
+    entry_id: str,
+    payload: JournalEntryUpdate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.update_entry(get_user_id(user), entry_id, payload)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/archive", response_model=JournalEntryResponse)
+def archive_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, True)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/restore", response_model=JournalEntryResponse)
+def restore_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, False)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.delete("/journal/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> None:
+    if not jrn.delete_entry(get_user_id(user), entry_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+
+
 @router.patch("/streaks/{streak_id}", response_model=StreakResponse)
 def update_streak(
     streak_id: str,
@@ -2565,6 +2676,112 @@ def reverse_emergency_fund_activity(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Feature 16: Financial Journal
+# ---------------------------------------------------------------------------
+
+
+def get_journal_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+) -> PiggyJournalService:
+    return PiggyJournalService(repository=repo)
+
+
+@router.get("/journal/summary", response_model=JournalSummaryResponse)
+def get_journal_summary(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalSummaryResponse:
+    return jrn.get_summary(get_user_id(user), reference_date=reference_date)
+
+
+@router.get("/journal", response_model=List[JournalEntryResponse])
+def list_journal_entries(
+    search: Optional[str] = Query(default=None),
+    entry_type: Optional[str] = Query(default=None),
+    tag: Optional[str] = Query(default=None),
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> List[JournalEntryResponse]:
+    return jrn.list_entries(
+        get_user_id(user),
+        search=search,
+        entry_type=entry_type,
+        tag=tag,
+        include_archived=include_archived,
+    )
+
+
+@router.post("/journal", response_model=JournalEntryResponse, status_code=status.HTTP_201_CREATED)
+def create_journal_entry(
+    payload: JournalEntryCreate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    return jrn.create_entry(get_user_id(user), payload)
+
+
+@router.get("/journal/{entry_id}", response_model=JournalEntryResponse)
+def get_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.get_entry(get_user_id(user), entry_id)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.patch("/journal/{entry_id}", response_model=JournalEntryResponse)
+def update_journal_entry(
+    entry_id: str,
+    payload: JournalEntryUpdate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.update_entry(get_user_id(user), entry_id, payload)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/archive", response_model=JournalEntryResponse)
+def archive_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, True)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/restore", response_model=JournalEntryResponse)
+def restore_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, False)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.delete("/journal/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> None:
+    if not jrn.delete_entry(get_user_id(user), entry_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
 
 
 @router.post("/streaks/{streak_id}/pause", response_model=StreakResponse)
@@ -2830,6 +3047,112 @@ def reverse_emergency_fund_activity(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Feature 16: Financial Journal
+# ---------------------------------------------------------------------------
+
+
+def get_journal_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+) -> PiggyJournalService:
+    return PiggyJournalService(repository=repo)
+
+
+@router.get("/journal/summary", response_model=JournalSummaryResponse)
+def get_journal_summary(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalSummaryResponse:
+    return jrn.get_summary(get_user_id(user), reference_date=reference_date)
+
+
+@router.get("/journal", response_model=List[JournalEntryResponse])
+def list_journal_entries(
+    search: Optional[str] = Query(default=None),
+    entry_type: Optional[str] = Query(default=None),
+    tag: Optional[str] = Query(default=None),
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> List[JournalEntryResponse]:
+    return jrn.list_entries(
+        get_user_id(user),
+        search=search,
+        entry_type=entry_type,
+        tag=tag,
+        include_archived=include_archived,
+    )
+
+
+@router.post("/journal", response_model=JournalEntryResponse, status_code=status.HTTP_201_CREATED)
+def create_journal_entry(
+    payload: JournalEntryCreate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    return jrn.create_entry(get_user_id(user), payload)
+
+
+@router.get("/journal/{entry_id}", response_model=JournalEntryResponse)
+def get_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.get_entry(get_user_id(user), entry_id)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.patch("/journal/{entry_id}", response_model=JournalEntryResponse)
+def update_journal_entry(
+    entry_id: str,
+    payload: JournalEntryUpdate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.update_entry(get_user_id(user), entry_id, payload)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/archive", response_model=JournalEntryResponse)
+def archive_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, True)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/restore", response_model=JournalEntryResponse)
+def restore_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, False)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.delete("/journal/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> None:
+    if not jrn.delete_entry(get_user_id(user), entry_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+
+
 @router.post("/streaks/{streak_id}/resume", response_model=StreakResponse)
 def resume_streak(
     streak_id: str,
@@ -3093,6 +3416,112 @@ def reverse_emergency_fund_activity(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Feature 16: Financial Journal
+# ---------------------------------------------------------------------------
+
+
+def get_journal_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+) -> PiggyJournalService:
+    return PiggyJournalService(repository=repo)
+
+
+@router.get("/journal/summary", response_model=JournalSummaryResponse)
+def get_journal_summary(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalSummaryResponse:
+    return jrn.get_summary(get_user_id(user), reference_date=reference_date)
+
+
+@router.get("/journal", response_model=List[JournalEntryResponse])
+def list_journal_entries(
+    search: Optional[str] = Query(default=None),
+    entry_type: Optional[str] = Query(default=None),
+    tag: Optional[str] = Query(default=None),
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> List[JournalEntryResponse]:
+    return jrn.list_entries(
+        get_user_id(user),
+        search=search,
+        entry_type=entry_type,
+        tag=tag,
+        include_archived=include_archived,
+    )
+
+
+@router.post("/journal", response_model=JournalEntryResponse, status_code=status.HTTP_201_CREATED)
+def create_journal_entry(
+    payload: JournalEntryCreate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    return jrn.create_entry(get_user_id(user), payload)
+
+
+@router.get("/journal/{entry_id}", response_model=JournalEntryResponse)
+def get_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.get_entry(get_user_id(user), entry_id)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.patch("/journal/{entry_id}", response_model=JournalEntryResponse)
+def update_journal_entry(
+    entry_id: str,
+    payload: JournalEntryUpdate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.update_entry(get_user_id(user), entry_id, payload)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/archive", response_model=JournalEntryResponse)
+def archive_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, True)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/restore", response_model=JournalEntryResponse)
+def restore_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, False)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.delete("/journal/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> None:
+    if not jrn.delete_entry(get_user_id(user), entry_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+
+
 @router.post("/streaks/{streak_id}/end", response_model=StreakResponse)
 def end_streak(
     streak_id: str,
@@ -3354,6 +3783,112 @@ def reverse_emergency_fund_activity(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Feature 16: Financial Journal
+# ---------------------------------------------------------------------------
+
+
+def get_journal_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+) -> PiggyJournalService:
+    return PiggyJournalService(repository=repo)
+
+
+@router.get("/journal/summary", response_model=JournalSummaryResponse)
+def get_journal_summary(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalSummaryResponse:
+    return jrn.get_summary(get_user_id(user), reference_date=reference_date)
+
+
+@router.get("/journal", response_model=List[JournalEntryResponse])
+def list_journal_entries(
+    search: Optional[str] = Query(default=None),
+    entry_type: Optional[str] = Query(default=None),
+    tag: Optional[str] = Query(default=None),
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> List[JournalEntryResponse]:
+    return jrn.list_entries(
+        get_user_id(user),
+        search=search,
+        entry_type=entry_type,
+        tag=tag,
+        include_archived=include_archived,
+    )
+
+
+@router.post("/journal", response_model=JournalEntryResponse, status_code=status.HTTP_201_CREATED)
+def create_journal_entry(
+    payload: JournalEntryCreate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    return jrn.create_entry(get_user_id(user), payload)
+
+
+@router.get("/journal/{entry_id}", response_model=JournalEntryResponse)
+def get_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.get_entry(get_user_id(user), entry_id)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.patch("/journal/{entry_id}", response_model=JournalEntryResponse)
+def update_journal_entry(
+    entry_id: str,
+    payload: JournalEntryUpdate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.update_entry(get_user_id(user), entry_id, payload)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/archive", response_model=JournalEntryResponse)
+def archive_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, True)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/restore", response_model=JournalEntryResponse)
+def restore_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, False)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.delete("/journal/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> None:
+    if not jrn.delete_entry(get_user_id(user), entry_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
 
 
 @router.patch("/challenges/{challenge_id}", response_model=ChallengeResponse)
@@ -3670,6 +4205,112 @@ def reverse_emergency_fund_activity(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Feature 16: Financial Journal
+# ---------------------------------------------------------------------------
+
+
+def get_journal_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+) -> PiggyJournalService:
+    return PiggyJournalService(repository=repo)
+
+
+@router.get("/journal/summary", response_model=JournalSummaryResponse)
+def get_journal_summary(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalSummaryResponse:
+    return jrn.get_summary(get_user_id(user), reference_date=reference_date)
+
+
+@router.get("/journal", response_model=List[JournalEntryResponse])
+def list_journal_entries(
+    search: Optional[str] = Query(default=None),
+    entry_type: Optional[str] = Query(default=None),
+    tag: Optional[str] = Query(default=None),
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> List[JournalEntryResponse]:
+    return jrn.list_entries(
+        get_user_id(user),
+        search=search,
+        entry_type=entry_type,
+        tag=tag,
+        include_archived=include_archived,
+    )
+
+
+@router.post("/journal", response_model=JournalEntryResponse, status_code=status.HTTP_201_CREATED)
+def create_journal_entry(
+    payload: JournalEntryCreate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    return jrn.create_entry(get_user_id(user), payload)
+
+
+@router.get("/journal/{entry_id}", response_model=JournalEntryResponse)
+def get_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.get_entry(get_user_id(user), entry_id)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.patch("/journal/{entry_id}", response_model=JournalEntryResponse)
+def update_journal_entry(
+    entry_id: str,
+    payload: JournalEntryUpdate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.update_entry(get_user_id(user), entry_id, payload)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/archive", response_model=JournalEntryResponse)
+def archive_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, True)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/restore", response_model=JournalEntryResponse)
+def restore_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, False)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.delete("/journal/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> None:
+    if not jrn.delete_entry(get_user_id(user), entry_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+
+
 @router.patch("/streaks/{streak_id}", response_model=StreakResponse)
 def update_streak(
     streak_id: str,
@@ -3932,6 +4573,112 @@ def reverse_emergency_fund_activity(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Feature 16: Financial Journal
+# ---------------------------------------------------------------------------
+
+
+def get_journal_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+) -> PiggyJournalService:
+    return PiggyJournalService(repository=repo)
+
+
+@router.get("/journal/summary", response_model=JournalSummaryResponse)
+def get_journal_summary(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalSummaryResponse:
+    return jrn.get_summary(get_user_id(user), reference_date=reference_date)
+
+
+@router.get("/journal", response_model=List[JournalEntryResponse])
+def list_journal_entries(
+    search: Optional[str] = Query(default=None),
+    entry_type: Optional[str] = Query(default=None),
+    tag: Optional[str] = Query(default=None),
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> List[JournalEntryResponse]:
+    return jrn.list_entries(
+        get_user_id(user),
+        search=search,
+        entry_type=entry_type,
+        tag=tag,
+        include_archived=include_archived,
+    )
+
+
+@router.post("/journal", response_model=JournalEntryResponse, status_code=status.HTTP_201_CREATED)
+def create_journal_entry(
+    payload: JournalEntryCreate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    return jrn.create_entry(get_user_id(user), payload)
+
+
+@router.get("/journal/{entry_id}", response_model=JournalEntryResponse)
+def get_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.get_entry(get_user_id(user), entry_id)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.patch("/journal/{entry_id}", response_model=JournalEntryResponse)
+def update_journal_entry(
+    entry_id: str,
+    payload: JournalEntryUpdate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.update_entry(get_user_id(user), entry_id, payload)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/archive", response_model=JournalEntryResponse)
+def archive_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, True)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/restore", response_model=JournalEntryResponse)
+def restore_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, False)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.delete("/journal/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> None:
+    if not jrn.delete_entry(get_user_id(user), entry_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
 
 
 @router.post("/streaks/{streak_id}/pause", response_model=StreakResponse)
@@ -4197,6 +4944,112 @@ def reverse_emergency_fund_activity(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Feature 16: Financial Journal
+# ---------------------------------------------------------------------------
+
+
+def get_journal_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+) -> PiggyJournalService:
+    return PiggyJournalService(repository=repo)
+
+
+@router.get("/journal/summary", response_model=JournalSummaryResponse)
+def get_journal_summary(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalSummaryResponse:
+    return jrn.get_summary(get_user_id(user), reference_date=reference_date)
+
+
+@router.get("/journal", response_model=List[JournalEntryResponse])
+def list_journal_entries(
+    search: Optional[str] = Query(default=None),
+    entry_type: Optional[str] = Query(default=None),
+    tag: Optional[str] = Query(default=None),
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> List[JournalEntryResponse]:
+    return jrn.list_entries(
+        get_user_id(user),
+        search=search,
+        entry_type=entry_type,
+        tag=tag,
+        include_archived=include_archived,
+    )
+
+
+@router.post("/journal", response_model=JournalEntryResponse, status_code=status.HTTP_201_CREATED)
+def create_journal_entry(
+    payload: JournalEntryCreate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    return jrn.create_entry(get_user_id(user), payload)
+
+
+@router.get("/journal/{entry_id}", response_model=JournalEntryResponse)
+def get_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.get_entry(get_user_id(user), entry_id)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.patch("/journal/{entry_id}", response_model=JournalEntryResponse)
+def update_journal_entry(
+    entry_id: str,
+    payload: JournalEntryUpdate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.update_entry(get_user_id(user), entry_id, payload)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/archive", response_model=JournalEntryResponse)
+def archive_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, True)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/restore", response_model=JournalEntryResponse)
+def restore_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, False)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.delete("/journal/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> None:
+    if not jrn.delete_entry(get_user_id(user), entry_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+
+
 @router.post("/streaks/{streak_id}/resume", response_model=StreakResponse)
 def resume_streak(
     streak_id: str,
@@ -4460,6 +5313,112 @@ def reverse_emergency_fund_activity(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Feature 16: Financial Journal
+# ---------------------------------------------------------------------------
+
+
+def get_journal_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+) -> PiggyJournalService:
+    return PiggyJournalService(repository=repo)
+
+
+@router.get("/journal/summary", response_model=JournalSummaryResponse)
+def get_journal_summary(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalSummaryResponse:
+    return jrn.get_summary(get_user_id(user), reference_date=reference_date)
+
+
+@router.get("/journal", response_model=List[JournalEntryResponse])
+def list_journal_entries(
+    search: Optional[str] = Query(default=None),
+    entry_type: Optional[str] = Query(default=None),
+    tag: Optional[str] = Query(default=None),
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> List[JournalEntryResponse]:
+    return jrn.list_entries(
+        get_user_id(user),
+        search=search,
+        entry_type=entry_type,
+        tag=tag,
+        include_archived=include_archived,
+    )
+
+
+@router.post("/journal", response_model=JournalEntryResponse, status_code=status.HTTP_201_CREATED)
+def create_journal_entry(
+    payload: JournalEntryCreate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    return jrn.create_entry(get_user_id(user), payload)
+
+
+@router.get("/journal/{entry_id}", response_model=JournalEntryResponse)
+def get_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.get_entry(get_user_id(user), entry_id)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.patch("/journal/{entry_id}", response_model=JournalEntryResponse)
+def update_journal_entry(
+    entry_id: str,
+    payload: JournalEntryUpdate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.update_entry(get_user_id(user), entry_id, payload)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/archive", response_model=JournalEntryResponse)
+def archive_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, True)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/restore", response_model=JournalEntryResponse)
+def restore_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, False)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.delete("/journal/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> None:
+    if not jrn.delete_entry(get_user_id(user), entry_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+
+
 @router.post("/streaks/{streak_id}/end", response_model=StreakResponse)
 def end_streak(
     streak_id: str,
@@ -4721,6 +5680,112 @@ def reverse_emergency_fund_activity(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Feature 16: Financial Journal
+# ---------------------------------------------------------------------------
+
+
+def get_journal_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+) -> PiggyJournalService:
+    return PiggyJournalService(repository=repo)
+
+
+@router.get("/journal/summary", response_model=JournalSummaryResponse)
+def get_journal_summary(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalSummaryResponse:
+    return jrn.get_summary(get_user_id(user), reference_date=reference_date)
+
+
+@router.get("/journal", response_model=List[JournalEntryResponse])
+def list_journal_entries(
+    search: Optional[str] = Query(default=None),
+    entry_type: Optional[str] = Query(default=None),
+    tag: Optional[str] = Query(default=None),
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> List[JournalEntryResponse]:
+    return jrn.list_entries(
+        get_user_id(user),
+        search=search,
+        entry_type=entry_type,
+        tag=tag,
+        include_archived=include_archived,
+    )
+
+
+@router.post("/journal", response_model=JournalEntryResponse, status_code=status.HTTP_201_CREATED)
+def create_journal_entry(
+    payload: JournalEntryCreate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    return jrn.create_entry(get_user_id(user), payload)
+
+
+@router.get("/journal/{entry_id}", response_model=JournalEntryResponse)
+def get_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.get_entry(get_user_id(user), entry_id)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.patch("/journal/{entry_id}", response_model=JournalEntryResponse)
+def update_journal_entry(
+    entry_id: str,
+    payload: JournalEntryUpdate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.update_entry(get_user_id(user), entry_id, payload)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/archive", response_model=JournalEntryResponse)
+def archive_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, True)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/restore", response_model=JournalEntryResponse)
+def restore_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, False)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.delete("/journal/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> None:
+    if not jrn.delete_entry(get_user_id(user), entry_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
 
 
 @router.post("/challenges/{challenge_id}/pause", response_model=ChallengeResponse)
@@ -5036,6 +6101,112 @@ def reverse_emergency_fund_activity(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Feature 16: Financial Journal
+# ---------------------------------------------------------------------------
+
+
+def get_journal_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+) -> PiggyJournalService:
+    return PiggyJournalService(repository=repo)
+
+
+@router.get("/journal/summary", response_model=JournalSummaryResponse)
+def get_journal_summary(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalSummaryResponse:
+    return jrn.get_summary(get_user_id(user), reference_date=reference_date)
+
+
+@router.get("/journal", response_model=List[JournalEntryResponse])
+def list_journal_entries(
+    search: Optional[str] = Query(default=None),
+    entry_type: Optional[str] = Query(default=None),
+    tag: Optional[str] = Query(default=None),
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> List[JournalEntryResponse]:
+    return jrn.list_entries(
+        get_user_id(user),
+        search=search,
+        entry_type=entry_type,
+        tag=tag,
+        include_archived=include_archived,
+    )
+
+
+@router.post("/journal", response_model=JournalEntryResponse, status_code=status.HTTP_201_CREATED)
+def create_journal_entry(
+    payload: JournalEntryCreate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    return jrn.create_entry(get_user_id(user), payload)
+
+
+@router.get("/journal/{entry_id}", response_model=JournalEntryResponse)
+def get_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.get_entry(get_user_id(user), entry_id)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.patch("/journal/{entry_id}", response_model=JournalEntryResponse)
+def update_journal_entry(
+    entry_id: str,
+    payload: JournalEntryUpdate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.update_entry(get_user_id(user), entry_id, payload)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/archive", response_model=JournalEntryResponse)
+def archive_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, True)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/restore", response_model=JournalEntryResponse)
+def restore_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, False)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.delete("/journal/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> None:
+    if not jrn.delete_entry(get_user_id(user), entry_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+
+
 @router.patch("/streaks/{streak_id}", response_model=StreakResponse)
 def update_streak(
     streak_id: str,
@@ -5298,6 +6469,112 @@ def reverse_emergency_fund_activity(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Feature 16: Financial Journal
+# ---------------------------------------------------------------------------
+
+
+def get_journal_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+) -> PiggyJournalService:
+    return PiggyJournalService(repository=repo)
+
+
+@router.get("/journal/summary", response_model=JournalSummaryResponse)
+def get_journal_summary(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalSummaryResponse:
+    return jrn.get_summary(get_user_id(user), reference_date=reference_date)
+
+
+@router.get("/journal", response_model=List[JournalEntryResponse])
+def list_journal_entries(
+    search: Optional[str] = Query(default=None),
+    entry_type: Optional[str] = Query(default=None),
+    tag: Optional[str] = Query(default=None),
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> List[JournalEntryResponse]:
+    return jrn.list_entries(
+        get_user_id(user),
+        search=search,
+        entry_type=entry_type,
+        tag=tag,
+        include_archived=include_archived,
+    )
+
+
+@router.post("/journal", response_model=JournalEntryResponse, status_code=status.HTTP_201_CREATED)
+def create_journal_entry(
+    payload: JournalEntryCreate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    return jrn.create_entry(get_user_id(user), payload)
+
+
+@router.get("/journal/{entry_id}", response_model=JournalEntryResponse)
+def get_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.get_entry(get_user_id(user), entry_id)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.patch("/journal/{entry_id}", response_model=JournalEntryResponse)
+def update_journal_entry(
+    entry_id: str,
+    payload: JournalEntryUpdate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.update_entry(get_user_id(user), entry_id, payload)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/archive", response_model=JournalEntryResponse)
+def archive_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, True)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/restore", response_model=JournalEntryResponse)
+def restore_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, False)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.delete("/journal/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> None:
+    if not jrn.delete_entry(get_user_id(user), entry_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
 
 
 @router.post("/streaks/{streak_id}/pause", response_model=StreakResponse)
@@ -5563,6 +6840,112 @@ def reverse_emergency_fund_activity(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Feature 16: Financial Journal
+# ---------------------------------------------------------------------------
+
+
+def get_journal_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+) -> PiggyJournalService:
+    return PiggyJournalService(repository=repo)
+
+
+@router.get("/journal/summary", response_model=JournalSummaryResponse)
+def get_journal_summary(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalSummaryResponse:
+    return jrn.get_summary(get_user_id(user), reference_date=reference_date)
+
+
+@router.get("/journal", response_model=List[JournalEntryResponse])
+def list_journal_entries(
+    search: Optional[str] = Query(default=None),
+    entry_type: Optional[str] = Query(default=None),
+    tag: Optional[str] = Query(default=None),
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> List[JournalEntryResponse]:
+    return jrn.list_entries(
+        get_user_id(user),
+        search=search,
+        entry_type=entry_type,
+        tag=tag,
+        include_archived=include_archived,
+    )
+
+
+@router.post("/journal", response_model=JournalEntryResponse, status_code=status.HTTP_201_CREATED)
+def create_journal_entry(
+    payload: JournalEntryCreate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    return jrn.create_entry(get_user_id(user), payload)
+
+
+@router.get("/journal/{entry_id}", response_model=JournalEntryResponse)
+def get_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.get_entry(get_user_id(user), entry_id)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.patch("/journal/{entry_id}", response_model=JournalEntryResponse)
+def update_journal_entry(
+    entry_id: str,
+    payload: JournalEntryUpdate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.update_entry(get_user_id(user), entry_id, payload)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/archive", response_model=JournalEntryResponse)
+def archive_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, True)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/restore", response_model=JournalEntryResponse)
+def restore_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, False)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.delete("/journal/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> None:
+    if not jrn.delete_entry(get_user_id(user), entry_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+
+
 @router.post("/streaks/{streak_id}/resume", response_model=StreakResponse)
 def resume_streak(
     streak_id: str,
@@ -5826,6 +7209,112 @@ def reverse_emergency_fund_activity(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Feature 16: Financial Journal
+# ---------------------------------------------------------------------------
+
+
+def get_journal_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+) -> PiggyJournalService:
+    return PiggyJournalService(repository=repo)
+
+
+@router.get("/journal/summary", response_model=JournalSummaryResponse)
+def get_journal_summary(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalSummaryResponse:
+    return jrn.get_summary(get_user_id(user), reference_date=reference_date)
+
+
+@router.get("/journal", response_model=List[JournalEntryResponse])
+def list_journal_entries(
+    search: Optional[str] = Query(default=None),
+    entry_type: Optional[str] = Query(default=None),
+    tag: Optional[str] = Query(default=None),
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> List[JournalEntryResponse]:
+    return jrn.list_entries(
+        get_user_id(user),
+        search=search,
+        entry_type=entry_type,
+        tag=tag,
+        include_archived=include_archived,
+    )
+
+
+@router.post("/journal", response_model=JournalEntryResponse, status_code=status.HTTP_201_CREATED)
+def create_journal_entry(
+    payload: JournalEntryCreate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    return jrn.create_entry(get_user_id(user), payload)
+
+
+@router.get("/journal/{entry_id}", response_model=JournalEntryResponse)
+def get_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.get_entry(get_user_id(user), entry_id)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.patch("/journal/{entry_id}", response_model=JournalEntryResponse)
+def update_journal_entry(
+    entry_id: str,
+    payload: JournalEntryUpdate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.update_entry(get_user_id(user), entry_id, payload)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/archive", response_model=JournalEntryResponse)
+def archive_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, True)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/restore", response_model=JournalEntryResponse)
+def restore_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, False)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.delete("/journal/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> None:
+    if not jrn.delete_entry(get_user_id(user), entry_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+
+
 @router.post("/streaks/{streak_id}/end", response_model=StreakResponse)
 def end_streak(
     streak_id: str,
@@ -6087,6 +7576,112 @@ def reverse_emergency_fund_activity(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Feature 16: Financial Journal
+# ---------------------------------------------------------------------------
+
+
+def get_journal_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+) -> PiggyJournalService:
+    return PiggyJournalService(repository=repo)
+
+
+@router.get("/journal/summary", response_model=JournalSummaryResponse)
+def get_journal_summary(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalSummaryResponse:
+    return jrn.get_summary(get_user_id(user), reference_date=reference_date)
+
+
+@router.get("/journal", response_model=List[JournalEntryResponse])
+def list_journal_entries(
+    search: Optional[str] = Query(default=None),
+    entry_type: Optional[str] = Query(default=None),
+    tag: Optional[str] = Query(default=None),
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> List[JournalEntryResponse]:
+    return jrn.list_entries(
+        get_user_id(user),
+        search=search,
+        entry_type=entry_type,
+        tag=tag,
+        include_archived=include_archived,
+    )
+
+
+@router.post("/journal", response_model=JournalEntryResponse, status_code=status.HTTP_201_CREATED)
+def create_journal_entry(
+    payload: JournalEntryCreate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    return jrn.create_entry(get_user_id(user), payload)
+
+
+@router.get("/journal/{entry_id}", response_model=JournalEntryResponse)
+def get_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.get_entry(get_user_id(user), entry_id)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.patch("/journal/{entry_id}", response_model=JournalEntryResponse)
+def update_journal_entry(
+    entry_id: str,
+    payload: JournalEntryUpdate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.update_entry(get_user_id(user), entry_id, payload)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/archive", response_model=JournalEntryResponse)
+def archive_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, True)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/restore", response_model=JournalEntryResponse)
+def restore_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, False)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.delete("/journal/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> None:
+    if not jrn.delete_entry(get_user_id(user), entry_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
 
 
 @router.post("/challenges/{challenge_id}/resume", response_model=ChallengeResponse)
@@ -6402,6 +7997,112 @@ def reverse_emergency_fund_activity(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Feature 16: Financial Journal
+# ---------------------------------------------------------------------------
+
+
+def get_journal_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+) -> PiggyJournalService:
+    return PiggyJournalService(repository=repo)
+
+
+@router.get("/journal/summary", response_model=JournalSummaryResponse)
+def get_journal_summary(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalSummaryResponse:
+    return jrn.get_summary(get_user_id(user), reference_date=reference_date)
+
+
+@router.get("/journal", response_model=List[JournalEntryResponse])
+def list_journal_entries(
+    search: Optional[str] = Query(default=None),
+    entry_type: Optional[str] = Query(default=None),
+    tag: Optional[str] = Query(default=None),
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> List[JournalEntryResponse]:
+    return jrn.list_entries(
+        get_user_id(user),
+        search=search,
+        entry_type=entry_type,
+        tag=tag,
+        include_archived=include_archived,
+    )
+
+
+@router.post("/journal", response_model=JournalEntryResponse, status_code=status.HTTP_201_CREATED)
+def create_journal_entry(
+    payload: JournalEntryCreate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    return jrn.create_entry(get_user_id(user), payload)
+
+
+@router.get("/journal/{entry_id}", response_model=JournalEntryResponse)
+def get_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.get_entry(get_user_id(user), entry_id)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.patch("/journal/{entry_id}", response_model=JournalEntryResponse)
+def update_journal_entry(
+    entry_id: str,
+    payload: JournalEntryUpdate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.update_entry(get_user_id(user), entry_id, payload)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/archive", response_model=JournalEntryResponse)
+def archive_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, True)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/restore", response_model=JournalEntryResponse)
+def restore_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, False)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.delete("/journal/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> None:
+    if not jrn.delete_entry(get_user_id(user), entry_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+
+
 @router.patch("/streaks/{streak_id}", response_model=StreakResponse)
 def update_streak(
     streak_id: str,
@@ -6664,6 +8365,112 @@ def reverse_emergency_fund_activity(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Feature 16: Financial Journal
+# ---------------------------------------------------------------------------
+
+
+def get_journal_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+) -> PiggyJournalService:
+    return PiggyJournalService(repository=repo)
+
+
+@router.get("/journal/summary", response_model=JournalSummaryResponse)
+def get_journal_summary(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalSummaryResponse:
+    return jrn.get_summary(get_user_id(user), reference_date=reference_date)
+
+
+@router.get("/journal", response_model=List[JournalEntryResponse])
+def list_journal_entries(
+    search: Optional[str] = Query(default=None),
+    entry_type: Optional[str] = Query(default=None),
+    tag: Optional[str] = Query(default=None),
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> List[JournalEntryResponse]:
+    return jrn.list_entries(
+        get_user_id(user),
+        search=search,
+        entry_type=entry_type,
+        tag=tag,
+        include_archived=include_archived,
+    )
+
+
+@router.post("/journal", response_model=JournalEntryResponse, status_code=status.HTTP_201_CREATED)
+def create_journal_entry(
+    payload: JournalEntryCreate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    return jrn.create_entry(get_user_id(user), payload)
+
+
+@router.get("/journal/{entry_id}", response_model=JournalEntryResponse)
+def get_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.get_entry(get_user_id(user), entry_id)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.patch("/journal/{entry_id}", response_model=JournalEntryResponse)
+def update_journal_entry(
+    entry_id: str,
+    payload: JournalEntryUpdate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.update_entry(get_user_id(user), entry_id, payload)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/archive", response_model=JournalEntryResponse)
+def archive_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, True)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/restore", response_model=JournalEntryResponse)
+def restore_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, False)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.delete("/journal/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> None:
+    if not jrn.delete_entry(get_user_id(user), entry_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
 
 
 @router.post("/streaks/{streak_id}/pause", response_model=StreakResponse)
@@ -6929,6 +8736,112 @@ def reverse_emergency_fund_activity(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Feature 16: Financial Journal
+# ---------------------------------------------------------------------------
+
+
+def get_journal_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+) -> PiggyJournalService:
+    return PiggyJournalService(repository=repo)
+
+
+@router.get("/journal/summary", response_model=JournalSummaryResponse)
+def get_journal_summary(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalSummaryResponse:
+    return jrn.get_summary(get_user_id(user), reference_date=reference_date)
+
+
+@router.get("/journal", response_model=List[JournalEntryResponse])
+def list_journal_entries(
+    search: Optional[str] = Query(default=None),
+    entry_type: Optional[str] = Query(default=None),
+    tag: Optional[str] = Query(default=None),
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> List[JournalEntryResponse]:
+    return jrn.list_entries(
+        get_user_id(user),
+        search=search,
+        entry_type=entry_type,
+        tag=tag,
+        include_archived=include_archived,
+    )
+
+
+@router.post("/journal", response_model=JournalEntryResponse, status_code=status.HTTP_201_CREATED)
+def create_journal_entry(
+    payload: JournalEntryCreate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    return jrn.create_entry(get_user_id(user), payload)
+
+
+@router.get("/journal/{entry_id}", response_model=JournalEntryResponse)
+def get_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.get_entry(get_user_id(user), entry_id)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.patch("/journal/{entry_id}", response_model=JournalEntryResponse)
+def update_journal_entry(
+    entry_id: str,
+    payload: JournalEntryUpdate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.update_entry(get_user_id(user), entry_id, payload)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/archive", response_model=JournalEntryResponse)
+def archive_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, True)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/restore", response_model=JournalEntryResponse)
+def restore_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, False)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.delete("/journal/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> None:
+    if not jrn.delete_entry(get_user_id(user), entry_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+
+
 @router.post("/streaks/{streak_id}/resume", response_model=StreakResponse)
 def resume_streak(
     streak_id: str,
@@ -7192,6 +9105,112 @@ def reverse_emergency_fund_activity(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Feature 16: Financial Journal
+# ---------------------------------------------------------------------------
+
+
+def get_journal_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+) -> PiggyJournalService:
+    return PiggyJournalService(repository=repo)
+
+
+@router.get("/journal/summary", response_model=JournalSummaryResponse)
+def get_journal_summary(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalSummaryResponse:
+    return jrn.get_summary(get_user_id(user), reference_date=reference_date)
+
+
+@router.get("/journal", response_model=List[JournalEntryResponse])
+def list_journal_entries(
+    search: Optional[str] = Query(default=None),
+    entry_type: Optional[str] = Query(default=None),
+    tag: Optional[str] = Query(default=None),
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> List[JournalEntryResponse]:
+    return jrn.list_entries(
+        get_user_id(user),
+        search=search,
+        entry_type=entry_type,
+        tag=tag,
+        include_archived=include_archived,
+    )
+
+
+@router.post("/journal", response_model=JournalEntryResponse, status_code=status.HTTP_201_CREATED)
+def create_journal_entry(
+    payload: JournalEntryCreate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    return jrn.create_entry(get_user_id(user), payload)
+
+
+@router.get("/journal/{entry_id}", response_model=JournalEntryResponse)
+def get_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.get_entry(get_user_id(user), entry_id)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.patch("/journal/{entry_id}", response_model=JournalEntryResponse)
+def update_journal_entry(
+    entry_id: str,
+    payload: JournalEntryUpdate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.update_entry(get_user_id(user), entry_id, payload)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/archive", response_model=JournalEntryResponse)
+def archive_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, True)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/restore", response_model=JournalEntryResponse)
+def restore_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, False)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.delete("/journal/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> None:
+    if not jrn.delete_entry(get_user_id(user), entry_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+
+
 @router.post("/streaks/{streak_id}/end", response_model=StreakResponse)
 def end_streak(
     streak_id: str,
@@ -7453,6 +9472,112 @@ def reverse_emergency_fund_activity(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Feature 16: Financial Journal
+# ---------------------------------------------------------------------------
+
+
+def get_journal_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+) -> PiggyJournalService:
+    return PiggyJournalService(repository=repo)
+
+
+@router.get("/journal/summary", response_model=JournalSummaryResponse)
+def get_journal_summary(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalSummaryResponse:
+    return jrn.get_summary(get_user_id(user), reference_date=reference_date)
+
+
+@router.get("/journal", response_model=List[JournalEntryResponse])
+def list_journal_entries(
+    search: Optional[str] = Query(default=None),
+    entry_type: Optional[str] = Query(default=None),
+    tag: Optional[str] = Query(default=None),
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> List[JournalEntryResponse]:
+    return jrn.list_entries(
+        get_user_id(user),
+        search=search,
+        entry_type=entry_type,
+        tag=tag,
+        include_archived=include_archived,
+    )
+
+
+@router.post("/journal", response_model=JournalEntryResponse, status_code=status.HTTP_201_CREATED)
+def create_journal_entry(
+    payload: JournalEntryCreate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    return jrn.create_entry(get_user_id(user), payload)
+
+
+@router.get("/journal/{entry_id}", response_model=JournalEntryResponse)
+def get_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.get_entry(get_user_id(user), entry_id)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.patch("/journal/{entry_id}", response_model=JournalEntryResponse)
+def update_journal_entry(
+    entry_id: str,
+    payload: JournalEntryUpdate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.update_entry(get_user_id(user), entry_id, payload)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/archive", response_model=JournalEntryResponse)
+def archive_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, True)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/restore", response_model=JournalEntryResponse)
+def restore_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, False)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.delete("/journal/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> None:
+    if not jrn.delete_entry(get_user_id(user), entry_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
 
 
 @router.post("/challenges/{challenge_id}/abandon", response_model=ChallengeResponse)
@@ -7768,6 +9893,112 @@ def reverse_emergency_fund_activity(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Feature 16: Financial Journal
+# ---------------------------------------------------------------------------
+
+
+def get_journal_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+) -> PiggyJournalService:
+    return PiggyJournalService(repository=repo)
+
+
+@router.get("/journal/summary", response_model=JournalSummaryResponse)
+def get_journal_summary(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalSummaryResponse:
+    return jrn.get_summary(get_user_id(user), reference_date=reference_date)
+
+
+@router.get("/journal", response_model=List[JournalEntryResponse])
+def list_journal_entries(
+    search: Optional[str] = Query(default=None),
+    entry_type: Optional[str] = Query(default=None),
+    tag: Optional[str] = Query(default=None),
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> List[JournalEntryResponse]:
+    return jrn.list_entries(
+        get_user_id(user),
+        search=search,
+        entry_type=entry_type,
+        tag=tag,
+        include_archived=include_archived,
+    )
+
+
+@router.post("/journal", response_model=JournalEntryResponse, status_code=status.HTTP_201_CREATED)
+def create_journal_entry(
+    payload: JournalEntryCreate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    return jrn.create_entry(get_user_id(user), payload)
+
+
+@router.get("/journal/{entry_id}", response_model=JournalEntryResponse)
+def get_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.get_entry(get_user_id(user), entry_id)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.patch("/journal/{entry_id}", response_model=JournalEntryResponse)
+def update_journal_entry(
+    entry_id: str,
+    payload: JournalEntryUpdate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.update_entry(get_user_id(user), entry_id, payload)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/archive", response_model=JournalEntryResponse)
+def archive_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, True)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/restore", response_model=JournalEntryResponse)
+def restore_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, False)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.delete("/journal/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> None:
+    if not jrn.delete_entry(get_user_id(user), entry_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+
+
 @router.patch("/streaks/{streak_id}", response_model=StreakResponse)
 def update_streak(
     streak_id: str,
@@ -8030,6 +10261,112 @@ def reverse_emergency_fund_activity(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Feature 16: Financial Journal
+# ---------------------------------------------------------------------------
+
+
+def get_journal_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+) -> PiggyJournalService:
+    return PiggyJournalService(repository=repo)
+
+
+@router.get("/journal/summary", response_model=JournalSummaryResponse)
+def get_journal_summary(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalSummaryResponse:
+    return jrn.get_summary(get_user_id(user), reference_date=reference_date)
+
+
+@router.get("/journal", response_model=List[JournalEntryResponse])
+def list_journal_entries(
+    search: Optional[str] = Query(default=None),
+    entry_type: Optional[str] = Query(default=None),
+    tag: Optional[str] = Query(default=None),
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> List[JournalEntryResponse]:
+    return jrn.list_entries(
+        get_user_id(user),
+        search=search,
+        entry_type=entry_type,
+        tag=tag,
+        include_archived=include_archived,
+    )
+
+
+@router.post("/journal", response_model=JournalEntryResponse, status_code=status.HTTP_201_CREATED)
+def create_journal_entry(
+    payload: JournalEntryCreate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    return jrn.create_entry(get_user_id(user), payload)
+
+
+@router.get("/journal/{entry_id}", response_model=JournalEntryResponse)
+def get_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.get_entry(get_user_id(user), entry_id)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.patch("/journal/{entry_id}", response_model=JournalEntryResponse)
+def update_journal_entry(
+    entry_id: str,
+    payload: JournalEntryUpdate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.update_entry(get_user_id(user), entry_id, payload)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/archive", response_model=JournalEntryResponse)
+def archive_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, True)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/restore", response_model=JournalEntryResponse)
+def restore_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, False)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.delete("/journal/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> None:
+    if not jrn.delete_entry(get_user_id(user), entry_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
 
 
 @router.post("/streaks/{streak_id}/pause", response_model=StreakResponse)
@@ -8295,6 +10632,112 @@ def reverse_emergency_fund_activity(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Feature 16: Financial Journal
+# ---------------------------------------------------------------------------
+
+
+def get_journal_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+) -> PiggyJournalService:
+    return PiggyJournalService(repository=repo)
+
+
+@router.get("/journal/summary", response_model=JournalSummaryResponse)
+def get_journal_summary(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalSummaryResponse:
+    return jrn.get_summary(get_user_id(user), reference_date=reference_date)
+
+
+@router.get("/journal", response_model=List[JournalEntryResponse])
+def list_journal_entries(
+    search: Optional[str] = Query(default=None),
+    entry_type: Optional[str] = Query(default=None),
+    tag: Optional[str] = Query(default=None),
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> List[JournalEntryResponse]:
+    return jrn.list_entries(
+        get_user_id(user),
+        search=search,
+        entry_type=entry_type,
+        tag=tag,
+        include_archived=include_archived,
+    )
+
+
+@router.post("/journal", response_model=JournalEntryResponse, status_code=status.HTTP_201_CREATED)
+def create_journal_entry(
+    payload: JournalEntryCreate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    return jrn.create_entry(get_user_id(user), payload)
+
+
+@router.get("/journal/{entry_id}", response_model=JournalEntryResponse)
+def get_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.get_entry(get_user_id(user), entry_id)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.patch("/journal/{entry_id}", response_model=JournalEntryResponse)
+def update_journal_entry(
+    entry_id: str,
+    payload: JournalEntryUpdate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.update_entry(get_user_id(user), entry_id, payload)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/archive", response_model=JournalEntryResponse)
+def archive_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, True)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/restore", response_model=JournalEntryResponse)
+def restore_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, False)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.delete("/journal/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> None:
+    if not jrn.delete_entry(get_user_id(user), entry_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+
+
 @router.post("/streaks/{streak_id}/resume", response_model=StreakResponse)
 def resume_streak(
     streak_id: str,
@@ -8558,6 +11001,112 @@ def reverse_emergency_fund_activity(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Feature 16: Financial Journal
+# ---------------------------------------------------------------------------
+
+
+def get_journal_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+) -> PiggyJournalService:
+    return PiggyJournalService(repository=repo)
+
+
+@router.get("/journal/summary", response_model=JournalSummaryResponse)
+def get_journal_summary(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalSummaryResponse:
+    return jrn.get_summary(get_user_id(user), reference_date=reference_date)
+
+
+@router.get("/journal", response_model=List[JournalEntryResponse])
+def list_journal_entries(
+    search: Optional[str] = Query(default=None),
+    entry_type: Optional[str] = Query(default=None),
+    tag: Optional[str] = Query(default=None),
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> List[JournalEntryResponse]:
+    return jrn.list_entries(
+        get_user_id(user),
+        search=search,
+        entry_type=entry_type,
+        tag=tag,
+        include_archived=include_archived,
+    )
+
+
+@router.post("/journal", response_model=JournalEntryResponse, status_code=status.HTTP_201_CREATED)
+def create_journal_entry(
+    payload: JournalEntryCreate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    return jrn.create_entry(get_user_id(user), payload)
+
+
+@router.get("/journal/{entry_id}", response_model=JournalEntryResponse)
+def get_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.get_entry(get_user_id(user), entry_id)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.patch("/journal/{entry_id}", response_model=JournalEntryResponse)
+def update_journal_entry(
+    entry_id: str,
+    payload: JournalEntryUpdate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.update_entry(get_user_id(user), entry_id, payload)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/archive", response_model=JournalEntryResponse)
+def archive_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, True)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/restore", response_model=JournalEntryResponse)
+def restore_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, False)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.delete("/journal/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> None:
+    if not jrn.delete_entry(get_user_id(user), entry_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+
+
 @router.post("/streaks/{streak_id}/end", response_model=StreakResponse)
 def end_streak(
     streak_id: str,
@@ -8819,3 +11368,109 @@ def reverse_emergency_fund_activity(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Feature 16: Financial Journal
+# ---------------------------------------------------------------------------
+
+
+def get_journal_service(
+    repo: PiggySQLiteRepository = Depends(get_piggy_repository),
+) -> PiggyJournalService:
+    return PiggyJournalService(repository=repo)
+
+
+@router.get("/journal/summary", response_model=JournalSummaryResponse)
+def get_journal_summary(
+    reference_date: Optional[date] = Query(default=None),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalSummaryResponse:
+    return jrn.get_summary(get_user_id(user), reference_date=reference_date)
+
+
+@router.get("/journal", response_model=List[JournalEntryResponse])
+def list_journal_entries(
+    search: Optional[str] = Query(default=None),
+    entry_type: Optional[str] = Query(default=None),
+    tag: Optional[str] = Query(default=None),
+    include_archived: bool = Query(default=False),
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> List[JournalEntryResponse]:
+    return jrn.list_entries(
+        get_user_id(user),
+        search=search,
+        entry_type=entry_type,
+        tag=tag,
+        include_archived=include_archived,
+    )
+
+
+@router.post("/journal", response_model=JournalEntryResponse, status_code=status.HTTP_201_CREATED)
+def create_journal_entry(
+    payload: JournalEntryCreate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    return jrn.create_entry(get_user_id(user), payload)
+
+
+@router.get("/journal/{entry_id}", response_model=JournalEntryResponse)
+def get_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.get_entry(get_user_id(user), entry_id)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.patch("/journal/{entry_id}", response_model=JournalEntryResponse)
+def update_journal_entry(
+    entry_id: str,
+    payload: JournalEntryUpdate,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.update_entry(get_user_id(user), entry_id, payload)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/archive", response_model=JournalEntryResponse)
+def archive_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, True)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.post("/journal/{entry_id}/restore", response_model=JournalEntryResponse)
+def restore_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> JournalEntryResponse:
+    e = jrn.set_archived(get_user_id(user), entry_id, False)
+    if not e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")
+    return e
+
+
+@router.delete("/journal/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_journal_entry(
+    entry_id: str,
+    user: Any = Depends(get_current_user),
+    jrn: PiggyJournalService = Depends(get_journal_service),
+) -> None:
+    if not jrn.delete_entry(get_user_id(user), entry_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found")

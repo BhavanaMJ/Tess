@@ -914,6 +914,71 @@ class EmergencyFundResponse(BaseModel):
     recent_activities: List[EmergencyFundActivityResponse] = Field(default_factory=list)
 
 
+# ---------------------------------------------------------------------------
+# Feature 16: Financial Journal
+# ---------------------------------------------------------------------------
+
+
+
+class JournalEntryType(str, Enum):
+    DAILY_REFLECTION = "DAILY_REFLECTION"
+    PURCHASE_REFLECTION = "PURCHASE_REFLECTION"
+    SAVINGS_REFLECTION = "SAVINGS_REFLECTION"
+    MONTHLY_REVIEW = "MONTHLY_REVIEW"
+    GOAL_REFLECTION = "GOAL_REFLECTION"
+    FINANCIAL_DECISION = "FINANCIAL_DECISION"
+    FREE_FORM = "FREE_FORM"
+
+
+class JournalEntryCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=160)
+    body: str = Field(..., min_length=1, max_length=10000)
+    entry_type: JournalEntryType = JournalEntryType.FREE_FORM
+    entry_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    tags: List[str] = Field(default_factory=list)
+    mood: Optional[str] = Field(default=None, max_length=40)
+    amount: Optional[str] = None
+    category: Optional[str] = Field(default=None, max_length=80)
+    linked_record_type: Optional[str] = Field(default=None, max_length=60)
+    linked_record_id: Optional[str] = Field(default=None, max_length=80)
+
+
+class JournalEntryUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    body: Optional[str] = Field(default=None, min_length=1, max_length=10000)
+    entry_type: Optional[JournalEntryType] = None
+    entry_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    tags: Optional[List[str]] = None
+    mood: Optional[str] = Field(default=None, max_length=40)
+    amount: Optional[str] = None
+    category: Optional[str] = Field(default=None, max_length=80)
+
+
+class JournalEntryResponse(BaseModel):
+    id: str
+    user_id: str
+    title: str
+    body: str
+    entry_type: JournalEntryType
+    entry_date: str
+    tags: List[str] = Field(default_factory=list)
+    mood: Optional[str] = None
+    amount: Optional[str] = None
+    category: Optional[str] = None
+    linked_record_type: Optional[str] = None
+    linked_record_id: Optional[str] = None
+    is_archived: bool = False
+    created_at: str
+    updated_at: str
+
+
+class JournalSummaryResponse(BaseModel):
+    total_entries: int
+    entries_this_month: int
+    entry_type_counts: Dict[str, int] = Field(default_factory=dict)
+    top_tags: Dict[str, int] = Field(default_factory=dict)
+
+
 
 
 class CalendarEventResponse(BaseModel):
@@ -1622,6 +1687,71 @@ class EmergencyFundResponse(BaseModel):
     recent_activities: List[EmergencyFundActivityResponse] = Field(default_factory=list)
 
 
+# ---------------------------------------------------------------------------
+# Feature 16: Financial Journal
+# ---------------------------------------------------------------------------
+
+
+
+class JournalEntryType(str, Enum):
+    DAILY_REFLECTION = "DAILY_REFLECTION"
+    PURCHASE_REFLECTION = "PURCHASE_REFLECTION"
+    SAVINGS_REFLECTION = "SAVINGS_REFLECTION"
+    MONTHLY_REVIEW = "MONTHLY_REVIEW"
+    GOAL_REFLECTION = "GOAL_REFLECTION"
+    FINANCIAL_DECISION = "FINANCIAL_DECISION"
+    FREE_FORM = "FREE_FORM"
+
+
+class JournalEntryCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=160)
+    body: str = Field(..., min_length=1, max_length=10000)
+    entry_type: JournalEntryType = JournalEntryType.FREE_FORM
+    entry_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    tags: List[str] = Field(default_factory=list)
+    mood: Optional[str] = Field(default=None, max_length=40)
+    amount: Optional[str] = None
+    category: Optional[str] = Field(default=None, max_length=80)
+    linked_record_type: Optional[str] = Field(default=None, max_length=60)
+    linked_record_id: Optional[str] = Field(default=None, max_length=80)
+
+
+class JournalEntryUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    body: Optional[str] = Field(default=None, min_length=1, max_length=10000)
+    entry_type: Optional[JournalEntryType] = None
+    entry_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    tags: Optional[List[str]] = None
+    mood: Optional[str] = Field(default=None, max_length=40)
+    amount: Optional[str] = None
+    category: Optional[str] = Field(default=None, max_length=80)
+
+
+class JournalEntryResponse(BaseModel):
+    id: str
+    user_id: str
+    title: str
+    body: str
+    entry_type: JournalEntryType
+    entry_date: str
+    tags: List[str] = Field(default_factory=list)
+    mood: Optional[str] = None
+    amount: Optional[str] = None
+    category: Optional[str] = None
+    linked_record_type: Optional[str] = None
+    linked_record_id: Optional[str] = None
+    is_archived: bool = False
+    created_at: str
+    updated_at: str
+
+
+class JournalSummaryResponse(BaseModel):
+    total_entries: int
+    entries_this_month: int
+    entry_type_counts: Dict[str, int] = Field(default_factory=dict)
+    top_tags: Dict[str, int] = Field(default_factory=dict)
+
+
 
 
 class AffordabilityAssessmentResponse(BaseModel):
@@ -2026,6 +2156,71 @@ class EmergencyFundResponse(BaseModel):
     recent_activities: List[EmergencyFundActivityResponse] = Field(default_factory=list)
 
 
+
+# ---------------------------------------------------------------------------
+# Feature 16: Financial Journal
+# ---------------------------------------------------------------------------
+
+
+class JournalEntryType(str, Enum):
+    DAILY_REFLECTION = "DAILY_REFLECTION"
+    PURCHASE_REFLECTION = "PURCHASE_REFLECTION"
+    SAVINGS_REFLECTION = "SAVINGS_REFLECTION"
+    MONTHLY_REVIEW = "MONTHLY_REVIEW"
+    GOAL_REFLECTION = "GOAL_REFLECTION"
+    FINANCIAL_DECISION = "FINANCIAL_DECISION"
+    FREE_FORM = "FREE_FORM"
+
+
+class JournalEntryCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=160)
+    body: str = Field(..., min_length=1, max_length=10000)
+    entry_type: JournalEntryType = JournalEntryType.FREE_FORM
+    entry_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    tags: List[str] = Field(default_factory=list)
+    mood: Optional[str] = Field(default=None, max_length=40)
+    amount: Optional[str] = None
+    category: Optional[str] = Field(default=None, max_length=80)
+    linked_record_type: Optional[str] = Field(default=None, max_length=60)
+    linked_record_id: Optional[str] = Field(default=None, max_length=80)
+
+
+class JournalEntryUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    body: Optional[str] = Field(default=None, min_length=1, max_length=10000)
+    entry_type: Optional[JournalEntryType] = None
+    entry_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    tags: Optional[List[str]] = None
+    mood: Optional[str] = Field(default=None, max_length=40)
+    amount: Optional[str] = None
+    category: Optional[str] = Field(default=None, max_length=80)
+
+
+class JournalEntryResponse(BaseModel):
+    id: str
+    user_id: str
+    title: str
+    body: str
+    entry_type: JournalEntryType
+    entry_date: str
+    tags: List[str] = Field(default_factory=list)
+    mood: Optional[str] = None
+    amount: Optional[str] = None
+    category: Optional[str] = None
+    linked_record_type: Optional[str] = None
+    linked_record_id: Optional[str] = None
+    is_archived: bool = False
+    created_at: str
+    updated_at: str
+
+
+class JournalSummaryResponse(BaseModel):
+    total_entries: int
+    entries_this_month: int
+    entry_type_counts: Dict[str, int] = Field(default_factory=dict)
+    top_tags: Dict[str, int] = Field(default_factory=dict)
+
+
 # ---------------------------------------------------------------------------
 # Feature 12: Financial Health Score
 # ---------------------------------------------------------------------------
@@ -2247,6 +2442,71 @@ class EmergencyFundResponse(BaseModel):
     status: str = "ACTIVE"
     recommendation: str = ""
     recent_activities: List[EmergencyFundActivityResponse] = Field(default_factory=list)
+
+
+
+# ---------------------------------------------------------------------------
+# Feature 16: Financial Journal
+# ---------------------------------------------------------------------------
+
+
+class JournalEntryType(str, Enum):
+    DAILY_REFLECTION = "DAILY_REFLECTION"
+    PURCHASE_REFLECTION = "PURCHASE_REFLECTION"
+    SAVINGS_REFLECTION = "SAVINGS_REFLECTION"
+    MONTHLY_REVIEW = "MONTHLY_REVIEW"
+    GOAL_REFLECTION = "GOAL_REFLECTION"
+    FINANCIAL_DECISION = "FINANCIAL_DECISION"
+    FREE_FORM = "FREE_FORM"
+
+
+class JournalEntryCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=160)
+    body: str = Field(..., min_length=1, max_length=10000)
+    entry_type: JournalEntryType = JournalEntryType.FREE_FORM
+    entry_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    tags: List[str] = Field(default_factory=list)
+    mood: Optional[str] = Field(default=None, max_length=40)
+    amount: Optional[str] = None
+    category: Optional[str] = Field(default=None, max_length=80)
+    linked_record_type: Optional[str] = Field(default=None, max_length=60)
+    linked_record_id: Optional[str] = Field(default=None, max_length=80)
+
+
+class JournalEntryUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    body: Optional[str] = Field(default=None, min_length=1, max_length=10000)
+    entry_type: Optional[JournalEntryType] = None
+    entry_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    tags: Optional[List[str]] = None
+    mood: Optional[str] = Field(default=None, max_length=40)
+    amount: Optional[str] = None
+    category: Optional[str] = Field(default=None, max_length=80)
+
+
+class JournalEntryResponse(BaseModel):
+    id: str
+    user_id: str
+    title: str
+    body: str
+    entry_type: JournalEntryType
+    entry_date: str
+    tags: List[str] = Field(default_factory=list)
+    mood: Optional[str] = None
+    amount: Optional[str] = None
+    category: Optional[str] = None
+    linked_record_type: Optional[str] = None
+    linked_record_id: Optional[str] = None
+    is_archived: bool = False
+    created_at: str
+    updated_at: str
+
+
+class JournalSummaryResponse(BaseModel):
+    total_entries: int
+    entries_this_month: int
+    entry_type_counts: Dict[str, int] = Field(default_factory=dict)
+    top_tags: Dict[str, int] = Field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
@@ -2535,3 +2795,67 @@ class EmergencyFundResponse(BaseModel):
     status: str = "ACTIVE"
     recommendation: str = ""
     recent_activities: List[EmergencyFundActivityResponse] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# Feature 16: Financial Journal
+# ---------------------------------------------------------------------------
+
+
+class JournalEntryType(str, Enum):
+    DAILY_REFLECTION = "DAILY_REFLECTION"
+    PURCHASE_REFLECTION = "PURCHASE_REFLECTION"
+    SAVINGS_REFLECTION = "SAVINGS_REFLECTION"
+    MONTHLY_REVIEW = "MONTHLY_REVIEW"
+    GOAL_REFLECTION = "GOAL_REFLECTION"
+    FINANCIAL_DECISION = "FINANCIAL_DECISION"
+    FREE_FORM = "FREE_FORM"
+
+
+class JournalEntryCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=160)
+    body: str = Field(..., min_length=1, max_length=10000)
+    entry_type: JournalEntryType = JournalEntryType.FREE_FORM
+    entry_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    tags: List[str] = Field(default_factory=list)
+    mood: Optional[str] = Field(default=None, max_length=40)
+    amount: Optional[str] = None
+    category: Optional[str] = Field(default=None, max_length=80)
+    linked_record_type: Optional[str] = Field(default=None, max_length=60)
+    linked_record_id: Optional[str] = Field(default=None, max_length=80)
+
+
+class JournalEntryUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    body: Optional[str] = Field(default=None, min_length=1, max_length=10000)
+    entry_type: Optional[JournalEntryType] = None
+    entry_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    tags: Optional[List[str]] = None
+    mood: Optional[str] = Field(default=None, max_length=40)
+    amount: Optional[str] = None
+    category: Optional[str] = Field(default=None, max_length=80)
+
+
+class JournalEntryResponse(BaseModel):
+    id: str
+    user_id: str
+    title: str
+    body: str
+    entry_type: JournalEntryType
+    entry_date: str
+    tags: List[str] = Field(default_factory=list)
+    mood: Optional[str] = None
+    amount: Optional[str] = None
+    category: Optional[str] = None
+    linked_record_type: Optional[str] = None
+    linked_record_id: Optional[str] = None
+    is_archived: bool = False
+    created_at: str
+    updated_at: str
+
+
+class JournalSummaryResponse(BaseModel):
+    total_entries: int
+    entries_this_month: int
+    entry_type_counts: Dict[str, int] = Field(default_factory=dict)
+    top_tags: Dict[str, int] = Field(default_factory=dict)

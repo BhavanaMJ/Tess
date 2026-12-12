@@ -1736,3 +1736,40 @@ class EmergencyFundModel {
     );
   }
 }
+
+class JournalEntryModel {
+  final String id;
+  final String title;
+  final String body;
+  final String entryType;
+  final String entryDate;
+  final List<String> tags;
+  final String? mood;
+  final bool isArchived;
+
+  const JournalEntryModel({
+    required this.id,
+    required this.title,
+    required this.body,
+    required this.entryType,
+    required this.entryDate,
+    required this.tags,
+    this.mood,
+    required this.isArchived,
+  });
+
+  factory JournalEntryModel.fromJson(Map<String, dynamic> json) {
+    return JournalEntryModel(
+      id: json['id'] as String? ?? '',
+      title: json['title'] as String? ?? '',
+      body: json['body'] as String? ?? '',
+      entryType: json['entry_type'] as String? ?? 'FREE_FORM',
+      entryDate: json['entry_date'] as String? ?? '',
+      tags: (json['tags'] as List<dynamic>? ?? [])
+          .map((e) => e.toString())
+          .toList(),
+      mood: json['mood'] as String?,
+      isArchived: json['is_archived'] as bool? ?? false,
+    );
+  }
+}

@@ -988,4 +988,71 @@ class PiggyApiService {
     );
     return EmergencyFundModel.fromJson(res as Map<String, dynamic>);
   }
+
+  // ---------------------------------------------------------------------------
+  // Feature 16: Financial Journal
+  // ---------------------------------------------------------------------------
+
+  Future<List<JournalEntryModel>> listJournalEntries({
+    String? search,
+    String? entryType,
+  }) async {
+    final qp = <String, String>{};
+    if (search != null && search.isNotEmpty) qp['search'] = search;
+    if (entryType != null && entryType.isNotEmpty) {
+      qp['entry_type'] = entryType;
+    }
+    final query = qp.isEmpty ? '' : '?${Uri(queryParameters: qp).query}';
+    final res = await _apiClient.get('$_prefix/journal$query');
+    return (res as List<dynamic>)
+        .map((e) => JournalEntryModel.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<JournalEntryModel> createJournalEntry({
+    required String title,
+    required String body,
+    String entryType = 'FREE_FORM',
+    String? mood,
+    List<String> tags = const [],
+  }) async {
+    final res = await _apiClient.post(
+      '$_prefix/journal',
+      body: {
+        'title': title,
+        'body': body,
+        'entry_type': entryType,
+        if (mood != null && mood.isNotEmpty) 'mood': mood,
+        'tags': tags,
+      },
+    );
+    return JournalEntryModel.fromJson(res as Map<String, dynamic>);
+  }
+
+  Future<void> archiveJournalEntry(String id) async {
+    await _apiClient.post('$_prefix/journal/$id/archive');
+  }
+
+  Future<JournalEntryModel> updateJournalEntry(
+    String id, {
+    String? title,
+    String? body,
+    String? entryType,
+    String? mood,
+  }) async {
+    final res = await _apiClient.patch(
+      '$_prefix/journal/$id',
+      body: {
+        if (title != null) 'title': title,
+        if (body != null) 'body': body,
+        if (entryType != null) 'entry_type': entryType,
+        if (mood != null) 'mood': mood,
+      },
+    );
+    return JournalEntryModel.fromJson(res as Map<String, dynamic>);
+  }
+
+  Future<void> deleteJournalEntry(String id) async {
+    await _apiClient.delete('$_prefix/journal/$id');
+  }
 }
