@@ -46,8 +46,13 @@ class _JarDetailsScreenState extends State<JarDetailsScreen> {
   Future<void> _loadDetails() async {
     setState(() => _loading = true);
     try {
-      final prog = await _api.getJarProgress(_jar.id);
-      final acts = await _api.listJarActivities(_jar.id);
+      final localJars = widget.controller.localJarsRepository;
+      final prog = localJars != null
+          ? await localJars.getJarProgress(_jar.id)
+          : await _api.getJarProgress(_jar.id);
+      final acts = localJars != null
+          ? await localJars.listJarActivityModels(_jar.id)
+          : await _api.listJarActivities(_jar.id);
       if (mounted) {
         setState(() {
           _progress = prog;
@@ -114,19 +119,33 @@ class _JarDetailsScreenState extends State<JarDetailsScreen> {
               Navigator.pop(ctx);
               setState(() => _submitting = true);
               try {
-                final updated = isContribution
-                    ? await _api.contributeToJar(
-                        _jar.id,
-                        amount: amtCtrl.text.trim(),
-                        note: noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim(),
-                        idempotencyKey: 'ui_${DateTime.now().microsecondsSinceEpoch}',
-                      )
-                    : await _api.withdrawFromJar(
-                        _jar.id,
-                        amount: amtCtrl.text.trim(),
-                        note: noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim(),
-                        idempotencyKey: 'ui_${DateTime.now().microsecondsSinceEpoch}',
-                      );
+                final localJars = widget.controller.localJarsRepository;
+                final note = noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim();
+                final updated = localJars != null
+                    ? (isContribution
+                        ? await localJars.contributeToJar(
+                            _jar.id,
+                            amount: amtCtrl.text.trim(),
+                            note: note,
+                          )
+                        : await localJars.withdrawFromJar(
+                            _jar.id,
+                            amount: amtCtrl.text.trim(),
+                            note: note,
+                          ))
+                    : (isContribution
+                        ? await _api.contributeToJar(
+                            _jar.id,
+                            amount: amtCtrl.text.trim(),
+                            note: note,
+                            idempotencyKey: 'ui_${DateTime.now().microsecondsSinceEpoch}',
+                          )
+                        : await _api.withdrawFromJar(
+                            _jar.id,
+                            amount: amtCtrl.text.trim(),
+                            note: note,
+                            idempotencyKey: 'ui_${DateTime.now().microsecondsSinceEpoch}',
+                          ));
                 if (mounted) setState(() => _jar = updated);
                 await widget.controller.loadDashboard(refresh: true);
                 await _loadDetails();
@@ -192,14 +211,21 @@ class _JarDetailsScreenState extends State<JarDetailsScreen> {
               Navigator.pop(ctx);
               setState(() => _submitting = true);
               try {
+                final localJars = widget.controller.localJarsRepository;
                 final today = DateTime.now().toIso8601String().split('T').first;
-                final updated = await _api.confirmJarPurchase(
-                  _jar.id,
-                  purchaseAmount: amtCtrl.text.trim(),
-                  purchaseDate: today,
-                  description: descCtrl.text.trim(),
-                  idempotencyKey: 'buy_${DateTime.now().microsecondsSinceEpoch}',
-                );
+                final updated = localJars != null
+                    ? await localJars.confirmJarPurchase(
+                        _jar.id,
+                        purchaseAmount: amtCtrl.text.trim(),
+                        title: descCtrl.text.trim(),
+                      )
+                    : await _api.confirmJarPurchase(
+                        _jar.id,
+                        purchaseAmount: amtCtrl.text.trim(),
+                        purchaseDate: today,
+                        description: descCtrl.text.trim(),
+                        idempotencyKey: 'buy_${DateTime.now().microsecondsSinceEpoch}',
+                      );
                 if (mounted) setState(() => _jar = updated);
                 await widget.controller.loadDashboard(refresh: true);
                 await _loadDetails();
@@ -236,12 +262,23 @@ class _JarDetailsScreenState extends State<JarDetailsScreen> {
           if (!isCompleted)
             PopupMenuButton<String>(
               onSelected: (v) async {
-                if (v == 'pause') {
-                  _jar = await _api.pauseJar(_jar.id);
-                } else if (v == 'resume') {
-                  _jar = await _api.resumeJar(_jar.id);
-                } else if (v == 'archive') {
-                  _jar = await _api.archiveJar(_jar.id);
+                final localJars = widget.controller.localJarsRepository;
+                if (localJars != null) {
+                  if (v == 'pause') {
+                    _jar = await localJars.updateJar(_jar.id, status: 'PAUSED');
+                  } else if (v == 'resume') {
+                    _jar = await localJars.updateJar(_jar.id, status: 'ACTIVE');
+                  } else if (v == 'archive') {
+                    _jar = await localJars.updateJar(_jar.id, status: 'ARCHIVED');
+                  }
+                } else {
+                  if (v == 'pause') {
+                    _jar = await _api.pauseJar(_jar.id);
+                  } else if (v == 'resume') {
+                    _jar = await _api.resumeJar(_jar.id);
+                  } else if (v == 'archive') {
+                    _jar = await _api.archiveJar(_jar.id);
+                  }
                 }
                 if (mounted) setState(() {});
                 await widget.controller.loadDashboard(refresh: true);

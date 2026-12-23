@@ -42,7 +42,10 @@ class _BudgetOverviewScreenState extends State<BudgetOverviewScreen> {
       _error = null;
     });
     try {
-      final list = await _api.listBudgetPlans();
+      final localBudget = widget.controller.localBudgetRepository;
+      final list = localBudget != null
+          ? await localBudget.listBudgetPlans()
+          : await _api.listBudgetPlans();
       if (mounted) setState(() => _plans = list);
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
@@ -143,15 +146,37 @@ class _BudgetOverviewScreenState extends State<BudgetOverviewScreen> {
                 if ((double.tryParse(transCtrl.text.trim()) ?? 0) > 0) {
                   cats.add({'category': 'Transportation', 'limit_amount': transCtrl.text.trim()});
                 }
-                await _api.createBudgetPlan(
-                  name: nameCtrl.text.trim(),
-                  budgetType: budgetType,
-                  startDate: start,
-                  endDate: end,
-                  overallLimit: limitCtrl.text.trim().isEmpty ? '0.00' : limitCtrl.text.trim(),
-                  rolloverPolicy: rollover,
-                  categoryLimits: cats,
-                );
+                final localBudget = widget.controller.localBudgetRepository;
+                if (localBudget != null) {
+                  await localBudget.createBudgetPlan(
+                    name: nameCtrl.text.trim(),
+                    periodType: 'MONTHLY',
+                    startDate: start,
+                    endDate: end,
+                    totalLimit: limitCtrl.text.trim().isEmpty ? '0.00' : limitCtrl.text.trim(),
+                    categoryLimits: cats
+                        .map((e) => {
+                              'category': e['category'].toString(),
+                              'limit_amount': e['limit_amount'].toString(),
+                            })
+                        .toList(),
+                  );
+                } else {
+                  await _api.createBudgetPlan(
+                    name: nameCtrl.text.trim(),
+                    budgetType: budgetType,
+                    startDate: start,
+                    endDate: end,
+                    overallLimit: limitCtrl.text.trim().isEmpty ? '0.00' : limitCtrl.text.trim(),
+                    rolloverPolicy: rollover,
+                    categoryLimits: cats
+                        .map((e) => {
+                              'category': e['category'].toString(),
+                              'limit_amount': e['limit_amount'].toString(),
+                            })
+                        .toList(),
+                  );
+                }
                 if (ctx.mounted) Navigator.pop(ctx);
                 await _loadPlans();
               },
@@ -240,9 +265,20 @@ class _BudgetOverviewScreenState extends State<BudgetOverviewScreen> {
                                         ),
                                         PopupMenuButton<String>(
                                           onSelected: (v) async {
-                                            if (v == 'pause') await _api.pauseBudgetPlan(plan.id);
-                                            if (v == 'resume') await _api.resumeBudgetPlan(plan.id);
-                                            if (v == 'archive') await _api.archiveBudgetPlan(plan.id);
+                                            final localBudget = widget.controller.localBudgetRepository;
+                                            if (localBudget != null) {
+                                              if (v == 'pause') {
+                                                await localBudget.updateBudgetPlan(plan.id, status: 'PAUSED');
+                                              } else if (v == 'resume') {
+                                                await localBudget.updateBudgetPlan(plan.id, status: 'ACTIVE');
+                                              } else if (v == 'archive') {
+                                                await localBudget.archiveBudgetPlan(plan.id);
+                                              }
+                                            } else {
+                                              if (v == 'pause') await _api.pauseBudgetPlan(plan.id);
+                                              if (v == 'resume') await _api.resumeBudgetPlan(plan.id);
+                                              if (v == 'archive') await _api.archiveBudgetPlan(plan.id);
+                                            }
                                             await _loadPlans();
                                           },
                                           itemBuilder: (_) => [

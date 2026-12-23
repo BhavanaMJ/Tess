@@ -1,13 +1,18 @@
 import 'package:flutter/material.dart';
 import '../../domain/entities/actual_wear_record.dart';
 import '../theme/wardrobe_theme.dart';
+import 'garment_image_placeholder.dart';
 
 class ActualOutfitCard extends StatelessWidget {
   final ActualWearRecord wear;
+  final VoidCallback? onEdit;
+  final VoidCallback? onDelete;
 
   const ActualOutfitCard({
     super.key,
     required this.wear,
+    this.onEdit,
+    this.onDelete,
   });
 
   @override
@@ -44,6 +49,22 @@ class ActualOutfitCard extends StatelessWidget {
                 ),
               ),
               const Spacer(),
+              if (onEdit != null)
+                IconButton(
+                  icon: Icon(Icons.edit_outlined, size: 18, color: WardrobeTheme.electricCyan),
+                  tooltip: 'Edit wear',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                  onPressed: onEdit,
+                ),
+              if (onDelete != null)
+                IconButton(
+                  icon: Icon(Icons.delete_outline, size: 18, color: WardrobeTheme.statusCritical),
+                  tooltip: 'Delete wear',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                  onPressed: onDelete,
+                ),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
@@ -86,6 +107,27 @@ class ActualOutfitCard extends StatelessWidget {
             ),
           ],
           const SizedBox(height: 10),
+          if (outfit.items.isNotEmpty) ...[
+            SizedBox(
+              height: 56,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: outfit.items.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                itemBuilder: (_, idx) {
+                  final item = outfit.items[idx];
+                  return GarmentImagePlaceholder(
+                    imageUrl: item.thumbnailRef,
+                    category: item.mainCategory,
+                    width: 56,
+                    height: 56,
+                    borderRadius: 10,
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
           // Constituent Garment chips
           if (outfit.items.isNotEmpty)
             Wrap(

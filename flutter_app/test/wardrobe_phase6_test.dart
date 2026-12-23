@@ -46,6 +46,35 @@ class MockCalendarRepository implements CalendarRepository {
   );
 
   @override
+  Future<ActualWearRecord> updateActualWear({
+    required String wearId,
+    DateTime? actualWornDate,
+    String? notes,
+  }) async {
+    final existing = wears[wearId] ?? wears.values.first;
+    final updated = ActualWearRecord(
+      id: existing.id,
+      userId: existing.userId,
+      actualWornDate: actualWornDate != null
+          ? '${actualWornDate.year}-${actualWornDate.month.toString().padLeft(2, '0')}-${actualWornDate.day.toString().padLeft(2, '0')}'
+          : existing.actualWornDate,
+      outfitId: existing.outfitId,
+      outfitName: existing.outfitName,
+      wornAt: existing.wornAt,
+      createdAt: existing.createdAt,
+      notes: notes ?? existing.notes,
+      outfit: existing.outfit,
+    );
+    wears[wearId] = updated;
+    return updated;
+  }
+
+  @override
+  Future<void> deleteActualWear(String wearId) async {
+    wears.remove(wearId);
+  }
+
+  @override
   Future<CalendarDayDetail> getDayDetail(DateTime date) async {
     final dStr = '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
     final dayPlans = plans.values.where((p) => p.plannedDate == dStr).toList();
@@ -86,12 +115,13 @@ class MockCalendarRepository implements CalendarRepository {
     required DateTime plannedDate,
     required String occasion,
     String? notes,
+    List<String>? itemIds,
   }) async {
     final dStr = '${plannedDate.year}-${plannedDate.month.toString().padLeft(2, '0')}-${plannedDate.day.toString().padLeft(2, '0')}';
     final plan = OutfitPlan(
       id: 'plan_${DateTime.now().millisecondsSinceEpoch}',
       userId: 'user_1',
-      outfitId: outfitId,
+      outfitId: outfitId ?? 'custom_clothes',
       outfitName: mockOutfit.name,
       outfit: mockOutfit,
       plannedDate: dStr,
@@ -133,7 +163,8 @@ class MockCalendarRepository implements CalendarRepository {
 
   @override
   Future<ActualWearRecord> recordActualWear({
-    required String outfitId,
+    String? outfitId,
+    List<String> garmentIds = const [],
     required DateTime actualWornDate,
     String? planId,
     String? notes,
@@ -143,7 +174,7 @@ class MockCalendarRepository implements CalendarRepository {
     final wear = ActualWearRecord(
       id: 'wear_${DateTime.now().millisecondsSinceEpoch}',
       userId: 'user_1',
-      outfitId: outfitId,
+      outfitId: outfitId ?? 'custom_clothes',
       outfitName: mockOutfit.name,
       outfit: mockOutfit,
       planId: planId,

@@ -23,3 +23,4 @@
    - Fixed split-brain drift between `LocalWardrobeDB` and `_SESSION_WARDROBE_STORE` by adding `wash_count`, `last_washed_date`, and `active_batch_id` to `LocalWardrobeDB`, routing all mutations through `WardrobeService.update_item_fields()`, and guarding `calendar_service.py` against double-incrementing `wear_count` when `outfit_service.wear_outfit()` already ran.
 2. **Smart Capture Synthetic Image & Network Coupling (5 failures in `test_wardrobe_capture.py`):**
    - Updated `_generate_test_image()` to render a centered garment rectangle on a neutral white canvas (matching real flat-lay contrast for `U2NetSalientGarmentDetector`) and added an offline test-double fixture (`LocalNeuralVisionProvider` + mocked `Supabase`), eliminating live network calls to `supabase.co` and `Ollama` without weakening any assertions or skipping any tests.
+

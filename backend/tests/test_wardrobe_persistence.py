@@ -53,3 +53,4 @@ def test_laundry_updates_survive_session_cache_clear():
     assert reloaded.laundry_status == "CLEAN"
     assert reloaded.wear_count >= 1
     assert reloaded.wash_count >= 1
+

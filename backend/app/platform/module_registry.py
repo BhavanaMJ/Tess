@@ -51,3 +51,4 @@ class ModuleRegistry:
             app.include_router(desc.router, prefix=desc.prefix)
             mounted.append(desc.name)
         return mounted
+

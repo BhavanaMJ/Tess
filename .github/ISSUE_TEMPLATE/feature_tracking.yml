@@ -1,0 +1,94 @@
+name: TESS Feature Tracking
+description: Track a TESS module feature from implementation through automated verification
+title: "[FEATURE] <Module> - <Feature ID>: <Short Title>"
+labels: ["feature-sprint"]
+body:
+  - type: dropdown
+    id: module
+    attributes:
+      label: Module
+      options:
+        - Core / Platform
+        - Piggy
+        - Wardrobe
+        - Orna
+        - Health
+        - Agent / Futures
+    validations:
+      required: true
+
+  - type: input
+    id: feature_id
+    attributes:
+      label: Feature ID
+      placeholder: "e.g., PIGGY-01, WARDROBE-03"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Feature Description
+      description: Concise summary of the feature scope and affected files/tables.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: implementation_status
+    attributes:
+      label: Implementation Status
+      options:
+        - BACKLOG
+        - READY
+        - IMPLEMENTING
+        - TESTING
+        - FAILED
+        - VERIFIED
+        - BLOCKED
+    validations:
+      required: true
+
+  - type: dropdown
+    id: test_status
+    attributes:
+      label: Test Status
+      options:
+        - NOT TESTED
+        - VERIFIED
+        - VERIFIED WITH LIMITATIONS
+        - FAILED
+        - BLOCKED
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance_criteria
+    attributes:
+      label: Acceptance Criteria
+      description: List verifiable criteria (happy path, invalid input, empty states, persistence, offline/error handling).
+      value: |
+        - [ ] Successful operation verified
+        - [ ] Invalid input & empty states handled
+        - [ ] Persistence / DB constraints verified
+        - [ ] Formatting & static analysis clean
+    validations:
+      required: true
+
+  - type: input
+    id: pull_request
+    attributes:
+      label: Pull Request
+      placeholder: "PR # or branch name"
+
+  - type: textarea
+    id: blockers
+    attributes:
+      label: Blockers
+      placeholder: "None, or describe blocking issues/dependencies."
+
+  - type: textarea
+    id: test_evidence
+    attributes:
+      label: Test Evidence
+      description: Paste output from `./scripts/test_feature.sh <feature_name>` or link to feature test report.
+

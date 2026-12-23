@@ -49,7 +49,10 @@ class _SavingsGoalsScreenState extends State<SavingsGoalsScreen> {
       _error = null;
     });
     try {
-      final jars = await _api.listSavingsJars();
+      final localJars = widget.controller.localJarsRepository;
+      final jars = localJars != null
+          ? await localJars.listJars()
+          : await _api.listSavingsJars();
       if (mounted) setState(() => _allJars = jars);
     } catch (e) {
       if (mounted) {
@@ -87,11 +90,19 @@ class _SavingsGoalsScreenState extends State<SavingsGoalsScreen> {
           ElevatedButton(
             onPressed: () async {
               if (!(formKey.currentState?.validate() ?? false)) return;
-              await _api.contributeToJar(
-                jar.id,
-                amount: addCtrl.text.trim(),
-                idempotencyKey: 'ui_${DateTime.now().microsecondsSinceEpoch}',
-              );
+              final localJars = widget.controller.localJarsRepository;
+              if (localJars != null) {
+                await localJars.contributeToJar(
+                  jar.id,
+                  amount: addCtrl.text.trim(),
+                );
+              } else {
+                await _api.contributeToJar(
+                  jar.id,
+                  amount: addCtrl.text.trim(),
+                  idempotencyKey: 'ui_${DateTime.now().microsecondsSinceEpoch}',
+                );
+              }
               await widget.controller.loadDashboard(refresh: true);
               if (ctx.mounted) Navigator.pop(ctx);
               await _loadJars();

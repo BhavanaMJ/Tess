@@ -86,3 +86,4 @@ def test_invalid_jwt_rejected():
             "/api/v1/wardrobe/capture/images/jwt-user-123/originals/test.jpg?token=invalid.jwt.token"
         )
         assert resp_media.status_code == 401
+

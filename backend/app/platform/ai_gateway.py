@@ -121,3 +121,4 @@ class PlatformAIGateway:
 
 def get_ai_gateway() -> PlatformAIGateway:
     return PlatformAIGateway()
+

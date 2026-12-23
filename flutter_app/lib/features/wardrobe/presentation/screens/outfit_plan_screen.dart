@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
+import '../../data/repositories/wardrobe_repository_impl.dart';
 import '../../domain/entities/calendar_intelligence.dart';
 import '../../domain/entities/outfit.dart';
 import '../../domain/entities/outfit_plan.dart';
+import '../../domain/entities/garment.dart';
 import '../controllers/calendar_controller.dart';
 import '../controllers/outfit_controller.dart';
 import '../theme/wardrobe_theme.dart';
+import '../widgets/garment_image_placeholder.dart';
 import '../widgets/repeated_outfit_warning.dart';
 
 class OutfitPlanScreen extends StatefulWidget {
@@ -33,6 +36,9 @@ class _OutfitPlanScreenState extends State<OutfitPlanScreen> {
   late TextEditingController _notesController;
   RepetitionCheck? _repetitionCheck;
   List<Outfit> _availableOutfits = [];
+  List<Garment> _wardrobeItems = [];
+  final Set<String> _selectedItemIds = {};
+  bool _loadingClothes = true;
 
   final List<String> _occasions = const [
     'Work',
@@ -58,8 +64,23 @@ class _OutfitPlanScreenState extends State<OutfitPlanScreen> {
     _notesController = TextEditingController(text: widget.existingPlan?.notes ?? '');
 
     _loadAvailableOutfits();
-    if (_selectedOutfitId != null) {
+    _loadWardrobeItems();
+    if (_selectedOutfitId != null && _selectedOutfitId != 'custom_clothes') {
       _checkRepetition(_selectedOutfitId!);
+    }
+  }
+
+  Future<void> _loadWardrobeItems() async {
+    try {
+      final list = await WardrobeRepositoryImpl().getGarments();
+      if (!mounted) return;
+      setState(() {
+        _wardrobeItems = list;
+        _loadingClothes = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loadingClothes = false);
     }
   }
 
@@ -115,9 +136,13 @@ class _OutfitPlanScreenState extends State<OutfitPlanScreen> {
 
   Future<void> _savePlan() async {
     final outfitId = _selectedOutfitId;
-    if (outfitId == null || outfitId.isEmpty) {
+    final notesText = _notesController.text.trim();
+    final hasClothes = _selectedItemIds.isNotEmpty;
+    final hasOutfit = outfitId != null && outfitId.isNotEmpty;
+
+    if (widget.existingPlan == null && !hasClothes && !hasOutfit && notesText.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please select an outfit to plan')),
+        const SnackBar(content: Text('Please select clothes, an outfit, or add a note')),
       );
       return;
     }
@@ -127,14 +152,15 @@ class _OutfitPlanScreenState extends State<OutfitPlanScreen> {
         planId: widget.existingPlan!.id,
         plannedDate: _selectedDate,
         occasion: _occasionController.text.trim(),
-        notes: _notesController.text.trim(),
+        notes: notesText,
       );
     } else {
       await widget.controller.createPlan(
-        outfitId: outfitId,
+        outfitId: hasOutfit ? outfitId : 'custom_clothes',
         plannedDate: _selectedDate,
         occasion: _occasionController.text.trim(),
-        notes: _notesController.text.trim(),
+        notes: notesText.isNotEmpty ? notesText : null,
+        itemIds: hasClothes ? _selectedItemIds.toList() : null,
       );
     }
 
@@ -266,6 +292,89 @@ class _OutfitPlanScreenState extends State<OutfitPlanScreen> {
                 onDismiss: () => setState(() => _repetitionCheck = null),
               ),
             ],
+
+            const SizedBox(height: 20),
+
+            // Select Clothes from Wardrobe
+            Text(
+              'Select Clothes (${_selectedItemIds.length} selected)',
+              style: TextStyle(color: WardrobeTheme.textPrimary, fontWeight: FontWeight.w600, fontSize: 14),
+            ),
+            const SizedBox(height: 8),
+            if (_loadingClothes)
+              const Center(child: Padding(padding: EdgeInsets.all(16), child: CircularProgressIndicator()))
+            else if (_wardrobeItems.isEmpty)
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: WardrobeTheme.spatialSurface,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: WardrobeTheme.border),
+                ),
+                child: Text(
+                  'No clothes found in wardrobe. You can add a note below.',
+                  style: TextStyle(color: WardrobeTheme.textMuted, fontSize: 12),
+                ),
+              )
+            else
+              Container(
+                constraints: const BoxConstraints(maxHeight: 260),
+                decoration: BoxDecoration(
+                  color: WardrobeTheme.spatialSurface,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: WardrobeTheme.border),
+                ),
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: _wardrobeItems.length,
+                  separatorBuilder: (_, __) => Divider(height: 1, color: WardrobeTheme.border),
+                  itemBuilder: (context, index) {
+                    final item = _wardrobeItems[index];
+                    final isSelected = _selectedItemIds.contains(item.id);
+                    return CheckboxListTile(
+                      value: isSelected,
+                      activeColor: WardrobeTheme.electricViolet,
+                      onChanged: (checked) {
+                        setState(() {
+                          if (checked == true) {
+                            _selectedItemIds.add(item.id);
+                            _selectedOutfitId = null;
+                            _selectedOutfitName = null;
+                          } else {
+                            _selectedItemIds.remove(item.id);
+                          }
+                        });
+                      },
+                      secondary: SizedBox(
+                        width: 40,
+                        height: 40,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: GarmentImagePlaceholder(
+                            imageUrl: item.thumbnailRef ?? item.displayImageRef,
+                            category: item.mainCategory,
+                            width: 40,
+                            height: 40,
+                            borderRadius: 6,
+                          ),
+                        ),
+                      ),
+                      title: Text(
+                        item.name,
+                        style: TextStyle(
+                          color: WardrobeTheme.textPrimary,
+                          fontSize: 13,
+                          fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
+                        ),
+                      ),
+                      subtitle: Text(
+                        item.mainCategory,
+                        style: TextStyle(color: WardrobeTheme.textMuted, fontSize: 11),
+                      ),
+                    );
+                  },
+                ),
+              ),
 
             const SizedBox(height: 20),
 

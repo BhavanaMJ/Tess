@@ -1,0 +1,7 @@
+appId: ai.tess.companion.flutter
+---
+- launchApp
+- assertVisible: "Welcome to TESS"
+- assertVisible: "See Where Today Takes You."
+- assertVisible: "Sign In"
+

@@ -126,3 +126,4 @@ _DEFAULT_NOTIFICATION_SERVICE = PlatformNotificationService()
 
 def get_notification_service() -> PlatformNotificationService:
     return _DEFAULT_NOTIFICATION_SERVICE
+

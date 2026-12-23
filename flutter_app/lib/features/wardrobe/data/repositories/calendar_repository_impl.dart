@@ -91,6 +91,7 @@ class CalendarRepositoryImpl implements CalendarRepository {
     required DateTime plannedDate,
     required String occasion,
     String? notes,
+    List<String>? itemIds,
   }) async {
     final dateStr = _formatDate(plannedDate);
     final payload = {
@@ -98,6 +99,7 @@ class CalendarRepositoryImpl implements CalendarRepository {
       'planned_date': dateStr,
       'occasion': occasion,
       if (notes != null) 'notes': notes,
+      if (itemIds != null && itemIds.isNotEmpty) 'item_ids': itemIds,
     };
 
     final plan = await _apiService.createPlan(payload);
@@ -130,7 +132,8 @@ class CalendarRepositoryImpl implements CalendarRepository {
 
   @override
   Future<ActualWearRecord> recordActualWear({
-    required String outfitId,
+    String? outfitId,
+    List<String> garmentIds = const [],
     required DateTime actualWornDate,
     String? planId,
     String? notes,
@@ -138,7 +141,8 @@ class CalendarRepositoryImpl implements CalendarRepository {
   }) async {
     final dateStr = _formatDate(actualWornDate);
     final payload = {
-      'outfit_id': outfitId,
+      if (outfitId != null) 'outfit_id': outfitId,
+      if (garmentIds.isNotEmpty) 'garment_ids': garmentIds,
       'actual_worn_date': dateStr,
       if (planId != null) 'plan_id': planId,
       if (notes != null) 'notes': notes,
@@ -151,6 +155,26 @@ class CalendarRepositoryImpl implements CalendarRepository {
       _localPlans[wear.planId!] = _localPlans[wear.planId!]!.copyWith(isWorn: true);
     }
     return wear;
+  }
+
+  @override
+  Future<ActualWearRecord> updateActualWear({
+    required String wearId,
+    DateTime? actualWornDate,
+    String? notes,
+  }) async {
+    final payload = <String, dynamic>{};
+    if (actualWornDate != null) payload['actual_worn_date'] = _formatDate(actualWornDate);
+    if (notes != null) payload['notes'] = notes;
+    final wear = await _apiService.updateActualWear(wearId, payload);
+    _localActualWears[wear.id] = wear;
+    return wear;
+  }
+
+  @override
+  Future<void> deleteActualWear(String wearId) async {
+    await _apiService.deleteActualWear(wearId);
+    _localActualWears.remove(wearId);
   }
 
   @override

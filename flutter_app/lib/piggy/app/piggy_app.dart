@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/auth/auth_service.dart';
 import '../../core/auth/auth_state.dart';
 import '../config/piggy_config.dart';
+import '../data/local/piggy_local_ledger_repository.dart';
 import 'piggy_shell_screen.dart';
 import '../theme/piggy_colors.dart';
 import '../theme/piggy_spacing.dart';
@@ -18,12 +19,14 @@ class PiggyApp extends StatelessWidget {
   final PiggyConfig? config;
   final AuthService? authService;
   final Widget? authenticatedHome;
+  final PiggyLocalLedgerRepository? localRepository;
 
   const PiggyApp({
     super.key,
     this.config,
     this.authService,
     this.authenticatedHome,
+    this.localRepository,
   });
 
   @override
@@ -38,11 +41,17 @@ class PiggyApp extends StatelessWidget {
           theme: PiggyTheme.lightTheme,
           darkTheme: PiggyTheme.darkTheme,
           themeMode: PiggyThemeController.instance.themeMode,
-          home: PiggyAuthGate(
-            config: cfg,
-            authService: authService,
-            authenticatedHome: authenticatedHome,
-          ),
+          home: config?.useLocalDatabase == true
+              ? (authenticatedHome ??
+                  PiggyShellScreen(
+                    authService: authService,
+                    localRepository: localRepository,
+                  ))
+              : PiggyAuthGate(
+                  config: cfg,
+                  authService: authService,
+                  authenticatedHome: authenticatedHome,
+                ),
         );
       },
     );

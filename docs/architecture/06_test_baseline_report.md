@@ -36,3 +36,4 @@
 - `test_wear_outfit_updates_laundry_and_wear_counts`
 - **Root Cause (Pre-Existing Implementation Issue):** `WardrobeService` reads/writes `LocalWardrobeDB` (SQLite) when Supabase tables are absent (`PGRST205`), while `LaundryService` and `OutfitService` update in-memory `_SESSION_WARDROBE_STORE` without updating `LocalWardrobeDB.wardrobe_items`, causing `GET /api/v1/wardrobe/items/{id}` to return stale `CLEAN` state.
 - **Stage 2 Disposition:** Explicitly documented as pre-existing; not modified in Stage 2 per the prohibition on rewriting Smart Wardrobe internals.
+

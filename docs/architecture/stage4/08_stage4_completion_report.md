@@ -26,3 +26,4 @@ Stage 4 established TESS's reusable platform foundation and standardized module 
 - `PlatformNotificationService` currently stores notification history in-memory (sufficient for monolith single-process/local-first dev; future PostgreSQL persistence can back `NotificationStore` without changing module callers).
 - `PlatformAIGateway` covers text generation; Wardrobe's specialized U2-Net/vision pipeline remains in `app/services/wardrobe/vision_provider.py`.
 - **Readiness:** TESS is **ready** to implement **Piggy** (Personal Finance) as its first independent-capable module using `scripts/scaffold_module.py` and the Stage 4 platform services.
+

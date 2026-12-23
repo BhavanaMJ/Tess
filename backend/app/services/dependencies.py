@@ -33,3 +33,4 @@ def get_companion_service(
     supabase: Client = Depends(get_supabase_client),
 ) -> CompanionService:
     return CompanionService(supabase=supabase, user_id=get_user_id(user))
+

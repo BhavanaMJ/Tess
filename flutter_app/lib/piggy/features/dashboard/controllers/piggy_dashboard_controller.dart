@@ -1,12 +1,26 @@
 import 'package:flutter/foundation.dart';
+import '../../../data/local/piggy_local_budget_repository.dart';
+import '../../../data/local/piggy_local_jars_repository.dart';
+import '../../../data/local/piggy_local_ledger_repository.dart';
 import '../models/dashboard_models.dart';
 import '../services/piggy_api_service.dart';
 
 class PiggyDashboardController extends ChangeNotifier {
   final PiggyApiService _apiService;
+  final PiggyLocalLedgerRepository? _localRepository;
 
-  PiggyDashboardController({PiggyApiService? apiService})
-      : _apiService = apiService ?? PiggyApiService();
+  PiggyDashboardController({
+    PiggyApiService? apiService,
+    PiggyLocalLedgerRepository? localRepository,
+  })  : _apiService = apiService ?? PiggyApiService(),
+        _localRepository = localRepository;
+
+  bool get isLocalMode => _localRepository != null;
+  PiggyLocalLedgerRepository? get localRepository => _localRepository;
+  PiggyLocalJarsRepository? get localJarsRepository =>
+      _localRepository == null ? null : PiggyLocalJarsRepository(_localRepository!.dataSource);
+  PiggyLocalBudgetRepository? get localBudgetRepository =>
+      _localRepository == null ? null : PiggyLocalBudgetRepository(_localRepository!.dataSource);
 
   PiggyDashboardData? _data;
   ReportingPeriod _selectedPeriod = ReportingPeriod.thisMonth;
@@ -39,7 +53,12 @@ class PiggyDashboardController extends ChangeNotifier {
     notifyListeners();
 
     try {
-      _data = await _apiService.fetchDashboard(period: _selectedPeriod);
+      final localRepo = _localRepository;
+      if (localRepo != null) {
+        _data = await localRepo.fetchDashboardData(period: _selectedPeriod);
+      } else {
+        _data = await _apiService.fetchDashboard(period: _selectedPeriod);
+      }
     } catch (e) {
       _errorMessage = e.toString().replaceFirst('ApiException', '').trim();
       if (_errorMessage?.isEmpty ?? true) {
@@ -77,6 +96,24 @@ class PiggyDashboardController extends ChangeNotifier {
     _isSubmitting = true;
     notifyListeners();
     try {
+      final localRepo = _localRepository;
+      if (localRepo != null) {
+        await localRepo.createTransaction(
+          title: title,
+          amount: amount,
+          transactionType: transactionType,
+          category: category,
+          categoryId: categoryId,
+          subcategoryId: subcategoryId,
+          subcategory: subcategory,
+          transactionDate: transactionDate,
+          transactionTime: transactionTime,
+          paymentMethod: paymentMethod,
+          notes: notes,
+        );
+        await loadDashboard(refresh: true);
+        return true;
+      }
       final created = await _apiService.createTransaction(
         title: title,
         amount: amount,
@@ -125,6 +162,25 @@ class PiggyDashboardController extends ChangeNotifier {
     _isSubmitting = true;
     notifyListeners();
     try {
+      final localRepo = _localRepository;
+      if (localRepo != null) {
+        await localRepo.updateTransaction(
+          id,
+          title: title,
+          amount: amount,
+          transactionType: transactionType,
+          category: category,
+          categoryId: categoryId,
+          subcategoryId: subcategoryId,
+          subcategory: subcategory,
+          paymentMethod: paymentMethod,
+          transactionDate: transactionDate,
+          transactionTime: transactionTime,
+          notes: notes,
+        );
+        await loadDashboard(refresh: true);
+        return true;
+      }
       await _apiService.updateTransaction(
         id,
         title: title,
@@ -159,7 +215,12 @@ class PiggyDashboardController extends ChangeNotifier {
     _isSubmitting = true;
     notifyListeners();
     try {
-      await _apiService.deleteTransaction(id);
+      final localRepo = _localRepository;
+      if (localRepo != null) {
+        await localRepo.deleteTransaction(id);
+      } else {
+        await _apiService.deleteTransaction(id);
+      }
       await loadDashboard(refresh: true);
     } finally {
       _isSubmitting = false;
@@ -190,12 +251,25 @@ class PiggyDashboardController extends ChangeNotifier {
     _isSubmitting = true;
     notifyListeners();
     try {
-      await _apiService.createSavingsJar(
-        name: name,
-        targetAmount: targetAmount,
-        savedAmount: savedAmount,
-        targetDate: targetDate,
-      );
+      final localJars = localJarsRepository;
+      if (localJars != null) {
+        final jar = await localJars.createJar(
+          name: name,
+          targetAmount: targetAmount,
+          targetDate: targetDate,
+        );
+        final initialSaved = double.tryParse(savedAmount.trim()) ?? 0;
+        if (initialSaved > 0) {
+          await localJars.contributeToJar(jar.id, amount: savedAmount.trim());
+        }
+      } else {
+        await _apiService.createSavingsJar(
+          name: name,
+          targetAmount: targetAmount,
+          savedAmount: savedAmount,
+          targetDate: targetDate,
+        );
+      }
       await loadDashboard(refresh: true);
     } finally {
       _isSubmitting = false;

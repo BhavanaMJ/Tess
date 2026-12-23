@@ -14,6 +14,7 @@ from app.schemas.calendar import (
     OutfitPlanUpdate,
     OutfitPlanResponse,
     ActualWearCreate,
+    ActualWearUpdate,
     ActualWearResponse,
     CalendarDayDetailResponse,
     CalendarWeekResponse,
@@ -128,6 +129,38 @@ async def record_actual_wear(
     except Exception as e:
         logger.error(f"[CalendarRouter] Error recording actual wear: {e}")
         raise HTTPException(status_code=500, detail="Failed to record actual wear.")
+
+@router.put("/wear/{wear_id}", response_model=ActualWearResponse)
+async def update_actual_wear(
+    wear_id: str,
+    req: ActualWearUpdate,
+    service: CalendarService = Depends(get_calendar_service),
+):
+    """Updates an actual wear record's date or notes."""
+    try:
+        return service.update_actual_wear(wear_id, req)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"[CalendarRouter] Error updating actual wear: {e}")
+        raise HTTPException(status_code=500, detail="Failed to update actual wear.")
+
+
+@router.delete("/wear/{wear_id}")
+async def delete_actual_wear(
+    wear_id: str,
+    service: CalendarService = Depends(get_calendar_service),
+):
+    """Deletes an actual wear record."""
+    try:
+        service.delete_actual_wear(wear_id)
+        return {"status": "success", "message": "Wear record deleted successfully."}
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"[CalendarRouter] Error deleting actual wear: {e}")
+        raise HTTPException(status_code=500, detail="Failed to delete actual wear.")
+
 
 @router.get("/history", response_model=List[ActualWearResponse])
 async def get_outfit_history(

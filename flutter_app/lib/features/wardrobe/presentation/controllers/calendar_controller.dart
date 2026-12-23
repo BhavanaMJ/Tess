@@ -148,6 +148,7 @@ class CalendarController extends ChangeNotifier {
     required DateTime plannedDate,
     required String occasion,
     String? notes,
+    List<String>? itemIds,
   }) async {
     _isLoading = true;
     _errorMessage = null;
@@ -159,6 +160,7 @@ class CalendarController extends ChangeNotifier {
         plannedDate: plannedDate,
         occasion: occasion,
         notes: notes,
+        itemIds: itemIds,
       );
       await loadCalendarData();
       await loadUpcomingPlans();
@@ -207,7 +209,8 @@ class CalendarController extends ChangeNotifier {
   }
 
   Future<ActualWearRecord?> recordActualWear({
-    required String outfitId,
+    String? outfitId,
+    List<String> garmentIds = const [],
     required DateTime actualWornDate,
     String? planId,
     String? notes,
@@ -219,6 +222,7 @@ class CalendarController extends ChangeNotifier {
     try {
       final wear = await _repository.recordActualWear(
         outfitId: outfitId,
+        garmentIds: garmentIds,
         actualWornDate: actualWornDate,
         planId: planId,
         notes: notes,
@@ -233,6 +237,46 @@ class CalendarController extends ChangeNotifier {
     } finally {
       _isLoading = false;
       notifyListeners();
+    }
+  }
+
+  Future<ActualWearRecord?> updateActualWear({
+    required String wearId,
+    DateTime? actualWornDate,
+    String? notes,
+  }) async {
+    _isLoading = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final wear = await _repository.updateActualWear(
+        wearId: wearId,
+        actualWornDate: actualWornDate,
+        notes: notes,
+      );
+      await loadCalendarData();
+      await loadHistory();
+      return wear;
+    } catch (e) {
+      _errorMessage = 'Failed to update wear: $e';
+      return null;
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> deleteActualWear(String wearId) async {
+    try {
+      await _repository.deleteActualWear(wearId);
+      await loadCalendarData();
+      await loadHistory();
+      await loadIntelligence();
+      return true;
+    } catch (e) {
+      _errorMessage = 'Failed to delete wear: $e';
+      notifyListeners();
+      return false;
     }
   }
 

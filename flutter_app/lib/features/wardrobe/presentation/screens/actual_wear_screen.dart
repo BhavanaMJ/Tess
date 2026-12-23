@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
+import '../../data/repositories/wardrobe_repository_impl.dart';
+import '../../domain/entities/garment.dart';
 import '../../domain/entities/outfit_plan.dart';
 import '../controllers/calendar_controller.dart';
 import '../controllers/outfit_controller.dart';
 import '../theme/wardrobe_theme.dart';
+import '../widgets/garment_image_placeholder.dart';
 
 class ActualWearScreen extends StatefulWidget {
   final CalendarController controller;
@@ -28,6 +31,9 @@ class _ActualWearScreenState extends State<ActualWearScreen> {
   String? _selectedOutfitName;
   late TextEditingController _notesController;
   bool _woreDifferentOutfit = false;
+  List<Garment> _garments = [];
+  final Set<String> _selectedGarmentIds = {};
+  bool _loadingGarments = false;
 
   @override
   void initState() {
@@ -39,6 +45,22 @@ class _ActualWearScreenState extends State<ActualWearScreen> {
     _selectedOutfitId = widget.plan?.outfitId;
     _selectedOutfitName = widget.plan?.outfitName;
     _notesController = TextEditingController();
+    _loadGarments();
+  }
+
+  Future<void> _loadGarments() async {
+    setState(() => _loadingGarments = true);
+    try {
+      final list = await WardrobeRepositoryImpl().getGarments();
+      if (mounted) {
+        setState(() {
+          _garments = list;
+          _loadingGarments = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loadingGarments = false);
+    }
   }
 
   @override
@@ -49,9 +71,16 @@ class _ActualWearScreenState extends State<ActualWearScreen> {
 
   Future<void> _confirmWear() async {
     final outfitId = _selectedOutfitId;
-    if (outfitId == null || outfitId.isEmpty) {
+    final notesText = _notesController.text.trim();
+    final hasOutfit = outfitId != null && outfitId.isNotEmpty;
+    final hasGarments = _selectedGarmentIds.isNotEmpty;
+    final hasNotes = notesText.isNotEmpty;
+
+    if (!hasOutfit && !hasGarments && !hasNotes) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please select an outfit to confirm wear')),
+        const SnackBar(
+          content: Text('Please select clothes, an outfit, or enter wear notes.'),
+        ),
       );
       return;
     }
@@ -59,10 +88,11 @@ class _ActualWearScreenState extends State<ActualWearScreen> {
     final planId = !_woreDifferentOutfit ? widget.plan?.id : null;
 
     final wear = await widget.controller.recordActualWear(
-      outfitId: outfitId,
+      outfitId: hasOutfit ? outfitId : null,
+      garmentIds: _selectedGarmentIds.toList(),
       actualWornDate: _wearDate,
       planId: planId,
-      notes: _notesController.text.trim(),
+      notes: notesText.isNotEmpty ? notesText : null,
     );
 
     if (!mounted) return;
@@ -288,13 +318,74 @@ class _ActualWearScreenState extends State<ActualWearScreen> {
                     style: TextStyle(color: WardrobeTheme.textPrimary, fontSize: 14),
                   ),
                 ),
+              const SizedBox(height: 16),
+              Text(
+                'Select Clothes Worn (${_selectedGarmentIds.length} selected)',
+                style: TextStyle(color: WardrobeTheme.textPrimary, fontWeight: FontWeight.w600, fontSize: 14),
+              ),
+              const SizedBox(height: 8),
+              if (_loadingGarments)
+                const Center(child: Padding(padding: EdgeInsets.all(12), child: CircularProgressIndicator(strokeWidth: 2)))
+              else if (_garments.isEmpty)
+                Text(
+                  'No clothes found in wardrobe. Use Wear Notes below to record what you wore.',
+                  style: TextStyle(color: WardrobeTheme.textMuted, fontSize: 12),
+                )
+              else
+                Container(
+                  constraints: const BoxConstraints(maxHeight: 260),
+                  decoration: BoxDecoration(
+                    color: WardrobeTheme.spatialSurface,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: WardrobeTheme.border),
+                  ),
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: _garments.length,
+                    itemBuilder: (_, i) {
+                      final g = _garments[i];
+                      final checked = _selectedGarmentIds.contains(g.id);
+                      return CheckboxListTile(
+                        value: checked,
+                        activeColor: WardrobeTheme.electricCyan,
+                        onChanged: (val) {
+                          setState(() {
+                            if (val == true) {
+                              _selectedGarmentIds.add(g.id);
+                              _selectedOutfitId = null;
+                            } else {
+                              _selectedGarmentIds.remove(g.id);
+                            }
+                          });
+                        },
+                        secondary: GarmentImagePlaceholder(
+                          imageUrl: g.thumbnailRef ?? g.displayImageRef,
+                          category: g.mainCategory,
+                          width: 44,
+                          height: 44,
+                          borderRadius: 8,
+                        ),
+                        title: Text(
+                          g.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: WardrobeTheme.textPrimary, fontSize: 13, fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: Text(
+                          g.mainCategory,
+                          style: TextStyle(color: WardrobeTheme.textMuted, fontSize: 11),
+                        ),
+                      );
+                    },
+                  ),
+                ),
             ],
 
             const SizedBox(height: 20),
 
             // Notes
             Text(
-              'Wear Notes (Optional)',
+              'Wear Notes (Optional — or describe clothes if not in list)',
               style: TextStyle(color: WardrobeTheme.textPrimary, fontWeight: FontWeight.w600, fontSize: 14),
             ),
             const SizedBox(height: 8),

@@ -56,6 +56,17 @@ class CalendarApiService {
     return ActualWearModel.fromJson(response as Map<String, dynamic>);
   }
 
+  /// PUT /api/v1/wardrobe/calendar/wear/{wearId}
+  Future<ActualWearModel> updateActualWear(String wearId, Map<String, dynamic> body) async {
+    final response = await _apiClient.put('/api/v1/wardrobe/calendar/wear/$wearId', body: body);
+    return ActualWearModel.fromJson(response as Map<String, dynamic>);
+  }
+
+  /// DELETE /api/v1/wardrobe/calendar/wear/{wearId}
+  Future<void> deleteActualWear(String wearId) async {
+    await _apiClient.delete('/api/v1/wardrobe/calendar/wear/$wearId');
+  }
+
   /// GET /api/v1/wardrobe/calendar/history?limit={limit}
   Future<List<ActualWearModel>> getOutfitHistory({int limit = 50}) async {
     final response = await _apiClient.get('/api/v1/wardrobe/calendar/history?limit=$limit');

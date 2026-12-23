@@ -16,6 +16,7 @@ abstract class CalendarRepository {
     required DateTime plannedDate,
     required String occasion,
     String? notes,
+    List<String>? itemIds,
   });
 
   Future<OutfitPlan> updatePlan({
@@ -28,12 +29,21 @@ abstract class CalendarRepository {
   Future<void> deletePlan(String planId);
 
   Future<ActualWearRecord> recordActualWear({
-    required String outfitId,
+    String? outfitId,
+    List<String> garmentIds = const [],
     required DateTime actualWornDate,
     String? planId,
     String? notes,
     String? idempotencyKey,
   });
+
+  Future<ActualWearRecord> updateActualWear({
+    required String wearId,
+    DateTime? actualWornDate,
+    String? notes,
+  });
+
+  Future<void> deleteActualWear(String wearId);
 
   Future<List<ActualWearRecord>> getOutfitHistory({int limit = 50});
 

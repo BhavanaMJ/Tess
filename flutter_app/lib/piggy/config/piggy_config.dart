@@ -10,6 +10,7 @@ class PiggyConfig {
   final String currencySymbol;
   final String locale;
   final String apiPrefix;
+  final bool useLocalDatabase;
   final AppConfig coreConfig;
 
   const PiggyConfig({
@@ -20,15 +21,22 @@ class PiggyConfig {
     this.currencySymbol = '₹',
     this.locale = 'en-IN',
     this.apiPrefix = '/api/v1/piggy',
+    this.useLocalDatabase = false,
     required this.coreConfig,
   });
 
-  factory PiggyConfig.development() {
-    return PiggyConfig(coreConfig: AppConfig.development());
+  factory PiggyConfig.development({bool useLocalDatabase = false}) {
+    return PiggyConfig(
+      useLocalDatabase: useLocalDatabase,
+      coreConfig: AppConfig.development(),
+    );
   }
 
-  factory PiggyConfig.production() {
-    return PiggyConfig(coreConfig: AppConfig.production());
+  factory PiggyConfig.production({bool useLocalDatabase = false}) {
+    return PiggyConfig(
+      useLocalDatabase: useLocalDatabase,
+      coreConfig: AppConfig.production(),
+    );
   }
 }
 

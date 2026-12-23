@@ -19,10 +19,11 @@ class WeatherSummary(BaseModel):
     message: Optional[str] = None
 
 class OutfitPlanCreate(BaseModel):
-    outfit_id: str
+    outfit_id: Optional[str] = None
     planned_date: str = Field(..., description="YYYY-MM-DD")
     occasion: str = Field("Casual", max_length=60)
     notes: Optional[str] = None
+    item_ids: Optional[List[str]] = None
 
 class OutfitPlanUpdate(BaseModel):
     planned_date: Optional[str] = Field(None, description="YYYY-MM-DD")
@@ -45,10 +46,16 @@ class OutfitPlanResponse(BaseModel):
     updated_at: datetime
 
 class ActualWearCreate(BaseModel):
-    outfit_id: str
+    outfit_id: Optional[str] = None
+    garment_ids: List[str] = Field(default_factory=list)
     actual_worn_date: str = Field(..., description="YYYY-MM-DD")
     plan_id: Optional[str] = None
     idempotency_key: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class ActualWearUpdate(BaseModel):
+    actual_worn_date: Optional[str] = Field(None, description="YYYY-MM-DD")
     notes: Optional[str] = None
 
 class ActualWearResponse(BaseModel):

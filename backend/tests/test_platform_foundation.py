@@ -130,3 +130,4 @@ def test_module_registry_mount_and_disable():
     client = TestClient(app)
     assert client.get("/api/v1/alpha/ping").status_code == 200
     assert client.get("/api/v1/beta/ping").status_code == 404
+

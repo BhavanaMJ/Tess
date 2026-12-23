@@ -65,20 +65,34 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
       _offset = 0;
     });
     try {
-      final list = await _api.listTransactions(
-        q: _searchCtrl.text,
-        transactionType: _filterType,
-        paymentMethod: _filterMethod,
-        startDate: _startDate,
-        endDate: _endDate,
-        sortBy: _sortBy,
-        limit: _pageSize,
-        offset: 0,
-      );
+      final localRepo = widget.controller.localRepository;
+      final list = localRepo != null
+          ? await localRepo.listTransactions(
+              q: _searchCtrl.text,
+              transactionType: _filterType,
+              paymentMethod: _filterMethod,
+              startDate: _startDate,
+              endDate: _endDate,
+              sortBy: _sortBy,
+              limit: _pageSize,
+              offset: 0,
+            )
+          : await _api.listTransactions(
+              q: _searchCtrl.text,
+              transactionType: _filterType,
+              paymentMethod: _filterMethod,
+              startDate: _startDate,
+              endDate: _endDate,
+              sortBy: _sortBy,
+              limit: _pageSize,
+              offset: 0,
+            );
       List<CategoryModel> cats = _categories;
       if (cats.isEmpty) {
         try {
-          cats = await _api.listCategories();
+          cats = localRepo != null
+              ? await localRepo.listCategories()
+              : await _api.listCategories();
         } catch (_) {}
       }
       if (mounted) {
@@ -100,16 +114,28 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
     setState(() => _loadingMore = true);
     try {
       final nextOffset = _offset + _pageSize;
-      final more = await _api.listTransactions(
-        q: _searchCtrl.text,
-        transactionType: _filterType,
-        paymentMethod: _filterMethod,
-        startDate: _startDate,
-        endDate: _endDate,
-        sortBy: _sortBy,
-        limit: _pageSize,
-        offset: nextOffset,
-      );
+      final localRepo = widget.controller.localRepository;
+      final more = localRepo != null
+          ? await localRepo.listTransactions(
+              q: _searchCtrl.text,
+              transactionType: _filterType,
+              paymentMethod: _filterMethod,
+              startDate: _startDate,
+              endDate: _endDate,
+              sortBy: _sortBy,
+              limit: _pageSize,
+              offset: nextOffset,
+            )
+          : await _api.listTransactions(
+              q: _searchCtrl.text,
+              transactionType: _filterType,
+              paymentMethod: _filterMethod,
+              startDate: _startDate,
+              endDate: _endDate,
+              sortBy: _sortBy,
+              limit: _pageSize,
+              offset: nextOffset,
+            );
       if (mounted) {
         setState(() {
           _offset = nextOffset;
@@ -124,14 +150,36 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
 
   Future<void> _exportCsv() async {
     try {
-      final csvText = await _api.exportTransactionsCsv(
-        q: _searchCtrl.text,
-        transactionType: _filterType,
-        paymentMethod: _filterMethod,
-        startDate: _startDate,
-        endDate: _endDate,
-        sortBy: _sortBy,
-      );
+      final localRepo = widget.controller.localRepository;
+      final String csvText;
+      if (localRepo != null) {
+        final rows = await localRepo.listTransactions(
+          q: _searchCtrl.text,
+          transactionType: _filterType,
+          paymentMethod: _filterMethod,
+          startDate: _startDate,
+          endDate: _endDate,
+          sortBy: _sortBy,
+          limit: 1000,
+          offset: 0,
+        );
+        final buf = StringBuffer('Date,Title,Type,Category,Amount,Payment Method\n');
+        for (final tx in rows) {
+          buf.writeln(
+            '${tx.transactionDate},"${tx.title.replaceAll('"', '""')}",${tx.transactionType},"${tx.category.replaceAll('"', '""')}",${tx.amount},${tx.paymentMethod ?? ''}',
+          );
+        }
+        csvText = buf.toString();
+      } else {
+        csvText = await _api.exportTransactionsCsv(
+          q: _searchCtrl.text,
+          transactionType: _filterType,
+          paymentMethod: _filterMethod,
+          startDate: _startDate,
+          endDate: _endDate,
+          sortBy: _sortBy,
+        );
+      }
       final today = DateTime.now().toIso8601String().split('T').first;
       final filename = 'piggy_transactions_$today.csv';
       final savedPath = await saveCsvFile(filename, csvText);

@@ -191,3 +191,4 @@ def get_storage_backend(
     allowed_extensions: Optional[Set[str]] = None,
 ) -> BaseStorageBackend:
     return LocalDiskStorage(root_dir=root_dir, allowed_extensions=allowed_extensions)
+

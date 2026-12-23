@@ -1,0 +1,9 @@
+appId: ai.tess.companion.flutter
+---
+- launchApp
+- assertVisible: "Welcome to TESS"
+- tapOn: "Create Account"
+- assertVisible: "Create Account"
+- back
+- assertVisible: "Sign In"
+

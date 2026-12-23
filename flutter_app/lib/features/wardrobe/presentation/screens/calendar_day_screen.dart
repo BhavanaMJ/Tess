@@ -244,7 +244,64 @@ class CalendarDayScreen extends StatelessWidget {
               ),
             )
           else
-            ...actuals.map((w) => ActualOutfitCard(wear: w)),
+            ...actuals.map(
+              (w) => ActualOutfitCard(
+                wear: w,
+                onEdit: () async {
+                  final notesCtrl = TextEditingController(text: w.notes ?? '');
+                  final saved = await showDialog<bool>(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      backgroundColor: WardrobeTheme.elevatedSurface,
+                      title: Text('Edit Wear Notes', style: TextStyle(color: WardrobeTheme.textPrimary)),
+                      content: TextField(
+                        controller: notesCtrl,
+                        maxLines: 3,
+                        style: TextStyle(color: WardrobeTheme.textPrimary),
+                        decoration: InputDecoration(
+                          hintText: 'Enter wear notes...',
+                          hintStyle: TextStyle(color: WardrobeTheme.textMuted),
+                        ),
+                      ),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+                        ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+                      ],
+                    ),
+                  );
+                  if (saved == true) {
+                    await controller.updateActualWear(
+                      wearId: w.id,
+                      notes: notesCtrl.text.trim(),
+                    );
+                  }
+                },
+                onDelete: () async {
+                  final confirm = await showDialog<bool>(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      backgroundColor: WardrobeTheme.elevatedSurface,
+                      title: Text('Delete Wear Record?', style: TextStyle(color: WardrobeTheme.textPrimary)),
+                      content: Text(
+                        'Remove "${w.outfitName}" from this date?',
+                        style: TextStyle(color: WardrobeTheme.textSecondary),
+                      ),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+                        ElevatedButton(
+                          style: ElevatedButton.styleFrom(backgroundColor: WardrobeTheme.statusCritical),
+                          onPressed: () => Navigator.pop(ctx, true),
+                          child: const Text('Delete'),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (confirm == true) {
+                    await controller.deleteActualWear(w.id);
+                  }
+                },
+              ),
+            ),
         ],
       ),
     );
