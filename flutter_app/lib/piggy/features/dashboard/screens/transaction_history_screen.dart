@@ -11,6 +11,7 @@ import '../../../widgets/piggy_state_views.dart';
 import '../controllers/piggy_dashboard_controller.dart';
 import '../models/dashboard_models.dart';
 import '../services/piggy_api_service.dart';
+import '../widgets/categories_sheet.dart';
 import '../widgets/quick_add_transaction_sheet.dart';
 import 'recurring_transactions_screen.dart';
 
@@ -25,7 +26,8 @@ class TransactionHistoryScreen extends StatefulWidget {
   });
 
   @override
-  State<TransactionHistoryScreen> createState() => _TransactionHistoryScreenState();
+  State<TransactionHistoryScreen> createState() =>
+      _TransactionHistoryScreenState();
 }
 
 class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
@@ -153,23 +155,14 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
       final localRepo = widget.controller.localRepository;
       final String csvText;
       if (localRepo != null) {
-        final rows = await localRepo.listTransactions(
+        csvText = await localRepo.exportTransactionsCsv(
           q: _searchCtrl.text,
           transactionType: _filterType,
           paymentMethod: _filterMethod,
           startDate: _startDate,
           endDate: _endDate,
           sortBy: _sortBy,
-          limit: 1000,
-          offset: 0,
         );
-        final buf = StringBuffer('Date,Title,Type,Category,Amount,Payment Method\n');
-        for (final tx in rows) {
-          buf.writeln(
-            '${tx.transactionDate},"${tx.title.replaceAll('"', '""')}",${tx.transactionType},"${tx.category.replaceAll('"', '""')}",${tx.amount},${tx.paymentMethod ?? ''}',
-          );
-        }
-        csvText = buf.toString();
       } else {
         csvText = await _api.exportTransactionsCsv(
           q: _searchCtrl.text,
@@ -225,7 +218,23 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
     }
   }
 
-  Future<void> _openQuickAdd(String initialType, {TransactionModel? existing}) async {
+  Future<void> _openCategoriesSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => CategoriesSheet(controller: widget.controller),
+    );
+    try {
+      final cats = await widget.controller.listCategories();
+      if (mounted) {
+        setState(() => _categories = cats);
+      }
+    } catch (_) {}
+    await _loadInitial();
+  }
+
+  Future<void> _openQuickAdd(String initialType,
+      {TransactionModel? existing}) async {
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -294,9 +303,12 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Delete Transaction?'),
-        content: Text('Delete "${tx.title}" (${PiggyFormatter.formatInr(tx.amount)})?'),
+        content: Text(
+            'Delete "${tx.title}" (${PiggyFormatter.formatInr(tx.amount)})?'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Delete'),
@@ -319,7 +331,9 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(tx.title, style: PiggyTypography.heading(PiggyColors.primaryTextOf(ctx), fontSize: 18)),
+            Text(tx.title,
+                style: PiggyTypography.heading(PiggyColors.primaryTextOf(ctx),
+                    fontSize: 18)),
             const SizedBox(height: PiggySpacing.xs),
             Text(
               '${tx.transactionType} · ${tx.category}${tx.subcategory != null ? ' / ${tx.subcategory}' : ''}',
@@ -333,16 +347,20 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
             const SizedBox(height: PiggySpacing.md),
             Text(
               PiggyFormatter.formatInr(tx.amount),
-              style: PiggyTypography.displayAmount(PiggyColors.primaryTextOf(ctx), fontSize: 24),
+              style: PiggyTypography.displayAmount(
+                  PiggyColors.primaryTextOf(ctx),
+                  fontSize: 24),
             ),
             if (tx.notes != null && tx.notes!.isNotEmpty) ...[
               const SizedBox(height: PiggySpacing.sm),
-              Text(tx.notes!, style: PiggyTypography.body(PiggyColors.secondaryTextOf(ctx))),
+              Text(tx.notes!,
+                  style:
+                      PiggyTypography.body(PiggyColors.secondaryTextOf(ctx))),
             ],
             if (tx.attachmentCount > 0) ...[
               const SizedBox(height: PiggySpacing.sm),
               FutureBuilder<List<AttachmentModel>>(
-                future: _api.listAttachments(tx.id),
+                future: widget.controller.listAttachments(tx.id),
                 builder: (context, snap) {
                   if (snap.connectionState == ConnectionState.waiting) {
                     return const LinearProgressIndicator();
@@ -367,20 +385,26 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                           lowerName.endsWith('.gif');
                       return ActionChip(
                         avatar: Icon(
-                          isImage ? Icons.image_outlined : Icons.picture_as_pdf_outlined,
+                          isImage
+                              ? Icons.image_outlined
+                              : Icons.picture_as_pdf_outlined,
                           size: 16,
                           color: PiggyColors.information,
                         ),
-                        label: Text(att.filename, overflow: TextOverflow.ellipsis),
+                        label:
+                            Text(att.filename, overflow: TextOverflow.ellipsis),
                         onPressed: () async {
                           if (!isImage) {
                             ScaffoldMessenger.of(ctx).showSnackBar(
-                              SnackBar(content: Text('Preview not supported for ${att.filename}')),
+                              SnackBar(
+                                  content: Text(
+                                      'Preview not supported for ${att.filename}')),
                             );
                             return;
                           }
                           try {
-                            final bytes = await _api.getAttachmentBytes(att.id);
+                            final bytes = await widget.controller
+                                .getAttachmentBytes(att.id);
                             if (!ctx.mounted) return;
                             showDialog<void>(
                               context: ctx,
@@ -389,8 +413,10 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     ConstrainedBox(
-                                      constraints: const BoxConstraints(maxHeight: 420),
-                                      child: Image.memory(bytes, fit: BoxFit.contain),
+                                      constraints:
+                                          const BoxConstraints(maxHeight: 420),
+                                      child: Image.memory(bytes,
+                                          fit: BoxFit.contain),
                                     ),
                                     TextButton(
                                       onPressed: () => Navigator.pop(dialogCtx),
@@ -403,7 +429,9 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                           } catch (e) {
                             if (!ctx.mounted) return;
                             ScaffoldMessenger.of(ctx).showSnackBar(
-                              SnackBar(content: Text('Could not load attachment: $e')),
+                              SnackBar(
+                                  content:
+                                      Text('Could not load attachment: $e')),
                             );
                           }
                         },
@@ -456,6 +484,11 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
       appBar: AppBar(
         title: const Text('Activity'),
         actions: [
+          IconButton(
+            tooltip: 'Categories',
+            icon: const Icon(Icons.category_outlined),
+            onPressed: _openCategoriesSheet,
+          ),
           IconButton(
             tooltip: 'Recurring',
             icon: const Icon(Icons.autorenew_rounded),
@@ -522,8 +555,10 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                   itemBuilder: (_) => const [
                     PopupMenuItem(value: 'newest', child: Text('Newest first')),
                     PopupMenuItem(value: 'oldest', child: Text('Oldest first')),
-                    PopupMenuItem(value: 'highest_amount', child: Text('Highest amount')),
-                    PopupMenuItem(value: 'lowest_amount', child: Text('Lowest amount')),
+                    PopupMenuItem(
+                        value: 'highest_amount', child: Text('Highest amount')),
+                    PopupMenuItem(
+                        value: 'lowest_amount', child: Text('Lowest amount')),
                   ],
                 ),
               ],
@@ -539,7 +574,9 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
               children: [
                 _FilterChip(
                   label: 'All',
-                  selected: _filterType == null && _filterMethod == null && _startDate == null,
+                  selected: _filterType == null &&
+                      _filterMethod == null &&
+                      _startDate == null,
                   onTap: () {
                     _filterType = null;
                     _filterMethod = null;
@@ -605,7 +642,8 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                             child: PiggyEmptyState(
                               icon: Icons.receipt_long_outlined,
                               title: 'No matching transactions',
-                              message: 'Try changing search/filters or add a new transaction.',
+                              message:
+                                  'Try changing search/filters or add a new transaction.',
                             ),
                           )
                         : RefreshIndicator(
@@ -616,7 +654,8 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                               itemBuilder: (context, index) {
                                 if (index == _items.length) {
                                   return Padding(
-                                    padding: const EdgeInsets.only(top: PiggySpacing.md),
+                                    padding: const EdgeInsets.only(
+                                        top: PiggySpacing.md),
                                     child: PiggyButton(
                                       label: 'Load More',
                                       variant: PiggyButtonVariant.secondary,
@@ -628,7 +667,8 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                                 }
                                 final tx = _items[index];
                                 final showDateHeader = index == 0 ||
-                                    _items[index - 1].transactionDate != tx.transactionDate;
+                                    _items[index - 1].transactionDate !=
+                                        tx.transactionDate;
                                 final color = tx.isIncome
                                     ? PiggyColors.income
                                     : (tx.isExpense
@@ -639,45 +679,64 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     if (showDateHeader) ...[
-                                      if (index > 0) const SizedBox(height: PiggySpacing.md),
+                                      if (index > 0)
+                                        const SizedBox(height: PiggySpacing.md),
                                       Padding(
-                                        padding: const EdgeInsets.only(bottom: PiggySpacing.xs),
+                                        padding: const EdgeInsets.only(
+                                            bottom: PiggySpacing.xs),
                                         child: Text(
-                                          PiggyFormatter.formatIsoDate(tx.transactionDate),
-                                          style: PiggyTypography.caption(secondary, fontSize: 12),
+                                          PiggyFormatter.formatIsoDate(
+                                              tx.transactionDate),
+                                          style: PiggyTypography.caption(
+                                              secondary,
+                                              fontSize: 12),
                                         ),
                                       ),
                                     ],
                                     Padding(
-                                      padding: const EdgeInsets.only(bottom: PiggySpacing.sm),
+                                      padding: const EdgeInsets.only(
+                                          bottom: PiggySpacing.sm),
                                       child: PiggyCard(
                                         onTap: () => _openDetails(tx),
-                                        padding: const EdgeInsets.all(PiggySpacing.md),
+                                        padding: const EdgeInsets.all(
+                                            PiggySpacing.md),
                                         child: Row(
                                           children: [
                                             Expanded(
                                               child: Column(
-                                                crossAxisAlignment: CrossAxisAlignment.start,
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
                                                 children: [
                                                   Text(
                                                     tx.title,
-                                                    style: PiggyTypography.body(primary,
-                                                        fontSize: 14, weight: FontWeight.w600),
+                                                    style: PiggyTypography.body(
+                                                        primary,
+                                                        fontSize: 14,
+                                                        weight:
+                                                            FontWeight.w600),
                                                   ),
                                                   Text(
                                                     [
                                                       tx.category,
-                                                      if (tx.paymentMethod != null) tx.paymentMethod!,
-                                                      if (tx.attachmentCount > 0) '${tx.attachmentCount} file',
+                                                      if (tx.paymentMethod !=
+                                                          null)
+                                                        tx.paymentMethod!,
+                                                      if (tx.attachmentCount >
+                                                          0)
+                                                        '${tx.attachmentCount} file',
                                                     ].join(' · '),
-                                                    style: PiggyTypography.caption(secondary),
+                                                    style:
+                                                        PiggyTypography.caption(
+                                                            secondary),
                                                   ),
                                                 ],
                                               ),
                                             ),
                                             Text(
                                               '${tx.isIncome ? '+' : (tx.isExpense ? '-' : '')}${PiggyFormatter.formatInr(tx.amount)}',
-                                              style: PiggyTypography.monoAmount(color, fontSize: 14),
+                                              style: PiggyTypography.monoAmount(
+                                                  color,
+                                                  fontSize: 14),
                                             ),
                                           ],
                                         ),

@@ -17,10 +17,13 @@ class PiggyDashboardController extends ChangeNotifier {
 
   bool get isLocalMode => _localRepository != null;
   PiggyLocalLedgerRepository? get localRepository => _localRepository;
-  PiggyLocalJarsRepository? get localJarsRepository =>
-      _localRepository == null ? null : PiggyLocalJarsRepository(_localRepository!.dataSource);
+  PiggyLocalJarsRepository? get localJarsRepository => _localRepository == null
+      ? null
+      : PiggyLocalJarsRepository(_localRepository!.dataSource);
   PiggyLocalBudgetRepository? get localBudgetRepository =>
-      _localRepository == null ? null : PiggyLocalBudgetRepository(_localRepository!.dataSource);
+      _localRepository == null
+          ? null
+          : PiggyLocalBudgetRepository(_localRepository!.dataSource);
 
   PiggyDashboardData? _data;
   ReportingPeriod _selectedPeriod = ReportingPeriod.thisMonth;
@@ -98,7 +101,7 @@ class PiggyDashboardController extends ChangeNotifier {
     try {
       final localRepo = _localRepository;
       if (localRepo != null) {
-        await localRepo.createTransaction(
+        final created = await localRepo.createTransaction(
           title: title,
           amount: amount,
           transactionType: transactionType,
@@ -111,6 +114,13 @@ class PiggyDashboardController extends ChangeNotifier {
           paymentMethod: paymentMethod,
           notes: notes,
         );
+        if (attachmentBytes != null && attachmentFilename != null) {
+          await localRepo.saveTransactionAttachment(
+            transactionId: created.id,
+            filename: attachmentFilename,
+            bytes: attachmentBytes,
+          );
+        }
         await loadDashboard(refresh: true);
         return true;
       }
@@ -178,6 +188,13 @@ class PiggyDashboardController extends ChangeNotifier {
           transactionTime: transactionTime,
           notes: notes,
         );
+        if (attachmentBytes != null && attachmentFilename != null) {
+          await localRepo.saveTransactionAttachment(
+            transactionId: id,
+            filename: attachmentFilename,
+            bytes: attachmentBytes,
+          );
+        }
         await loadDashboard(refresh: true);
         return true;
       }
@@ -228,11 +245,116 @@ class PiggyDashboardController extends ChangeNotifier {
     }
   }
 
+  Future<List<CategoryModel>> listCategories({String? transactionType}) async {
+    final localRepo = _localRepository;
+    if (localRepo != null) {
+      return localRepo.listCategories(categoryType: transactionType);
+    }
+    return _apiService.listCategories(transactionType: transactionType);
+  }
+
+  Future<CategoryModel> createCategory({
+    required String name,
+    required String transactionType,
+  }) async {
+    final localRepo = _localRepository;
+    if (localRepo != null) {
+      return localRepo.createCategory(
+        name: name,
+        categoryType: transactionType,
+      );
+    }
+    return _apiService.createCategory(
+      name: name,
+      transactionType: transactionType,
+    );
+  }
+
+  Future<CategoryModel?> updateCategory(
+    String categoryId, {
+    required String name,
+  }) async {
+    final localRepo = _localRepository;
+    if (localRepo != null) {
+      return localRepo.updateCategory(categoryId, name: name);
+    }
+    return null;
+  }
+
+  Future<void> deleteCategory(String categoryId) async {
+    final localRepo = _localRepository;
+    if (localRepo != null) {
+      await localRepo.deleteCategory(categoryId);
+      await loadDashboard(refresh: true);
+      return;
+    }
+    await _apiService.deleteCategory(categoryId);
+  }
+
+  Future<SubcategoryModel?> createSubcategory({
+    required String categoryId,
+    required String name,
+  }) async {
+    final localRepo = _localRepository;
+    if (localRepo != null) {
+      return localRepo.createSubcategory(categoryId: categoryId, name: name);
+    }
+    return null;
+  }
+
+  Future<SubcategoryModel?> updateSubcategory(
+    String subcategoryId, {
+    required String name,
+  }) async {
+    final localRepo = _localRepository;
+    if (localRepo != null) {
+      return localRepo.updateSubcategory(subcategoryId, name: name);
+    }
+    return null;
+  }
+
+  Future<void> deleteSubcategory(String subcategoryId) async {
+    final localRepo = _localRepository;
+    if (localRepo != null) {
+      await localRepo.deleteSubcategory(subcategoryId);
+    }
+  }
+
+  Future<List<AttachmentModel>> listAttachments(String txId) async {
+    final localRepo = _localRepository;
+    if (localRepo != null) {
+      return localRepo.listTransactionAttachments(txId);
+    }
+    return _apiService.listAttachments(txId);
+  }
+
+  Future<Uint8List> getAttachmentBytes(String attId) async {
+    final localRepo = _localRepository;
+    if (localRepo != null) {
+      return localRepo.readAttachmentBytes(attId);
+    }
+    return _apiService.getAttachmentBytes(attId);
+  }
+
+  Future<void> deleteAttachment(String attId) async {
+    final localRepo = _localRepository;
+    if (localRepo != null) {
+      await localRepo.deleteAttachment(attId);
+      await loadDashboard(refresh: true);
+      return;
+    }
+    await _apiService.deleteAttachment(attId);
+  }
+
   Future<void> markBillPaid(String billId) async {
     if (_isSubmitting) return;
     _isSubmitting = true;
     notifyListeners();
     try {
+      if (_localRepository != null) {
+        throw UnsupportedError(
+            'Bill payments are not available in offline mode.');
+      }
       await _apiService.updateBillStatus(billId, 'PAID');
       await loadDashboard(refresh: true);
     } finally {
@@ -338,4 +460,3 @@ class PiggyDashboardController extends ChangeNotifier {
     }
   }
 }
-
