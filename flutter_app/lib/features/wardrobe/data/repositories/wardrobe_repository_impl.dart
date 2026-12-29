@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import '../../../../core/auth/auth_service.dart';
 import '../../domain/entities/category.dart';
@@ -5,28 +6,64 @@ import '../../domain/entities/garment.dart';
 import '../../domain/entities/laundry_status.dart';
 import '../../domain/entities/wardrobe_stats.dart';
 import '../../domain/repositories/wardrobe_repository.dart';
+import '../local/attire_image_storage.dart';
+import '../local/attire_local_data_source.dart';
 import '../models/garment_model.dart';
 import '../services/wardrobe_api_service.dart';
 
 /// Concrete Implementation of WardrobeRepository.
-/// Interacts with FastAPI backend `/api/v1/wardrobe/...` with bearer auth.
-/// Maintains in-memory cache to support seamless offline fallback while
-/// strictly enforcing persistent backend mutations.
+///
+/// Supports persistent local SQLite storage via [AttireLocalDataSource] for
+/// offline-first reliability across restarts, while preserving FastAPI
+/// `/api/v1/wardrobe/...` integration when online.
+/// Falls back to an in-memory map only on platforms/test harnesses where
+/// `sqflite` is unavailable (e.g., Web or uninitialized VM widget tests).
 class WardrobeRepositoryImpl implements WardrobeRepository {
   final WardrobeApiService _apiService;
   final AuthService _authService;
+  final AttireLocalDataSource _localDataSource;
+  final AttireImageStorage _imageStorage;
+  final bool _useLocalOnly;
 
-  // Local cache
+  // Ephemeral fallback cache used only if SQLite cannot be opened (e.g., Web/VM tests without FFI)
   final Map<String, Garment> _localCache = {};
+  final Map<String, WardrobeCategory> _categoryCache = {};
+  bool _sqliteAvailable = true;
 
   WardrobeRepositoryImpl({
     WardrobeApiService? apiService,
     AuthService? authService,
+    AttireLocalDataSource? localDataSource,
+    AttireImageStorage? imageStorage,
+    bool useLocalOnly = false,
   })  : _apiService = apiService ?? WardrobeApiService(),
-        _authService = authService ?? AuthService();
+        _authService = authService ?? AuthService(),
+        _localDataSource = localDataSource ?? AttireLocalDataSource(),
+        _imageStorage = imageStorage ?? const AttireImageStorage(),
+        _useLocalOnly = useLocalOnly;
 
   String get _currentUserId =>
       _authService.currentUser?.id ?? 'tess_default_user';
+
+  Future<bool> _ensureSqlite() async {
+    if (kIsWeb || !_sqliteAvailable) return false;
+    if (_localDataSource.isInitialized) return true;
+    // In Flutter widget tests without an injected/initialized FFI data source,
+    // platform channels like path_provider hang in fake-async zones.
+    if (Platform.environment.containsKey('FLUTTER_TEST')) {
+      _sqliteAvailable = false;
+      return false;
+    }
+    try {
+      await _localDataSource.initialize();
+      return true;
+    } catch (e) {
+      debugPrint(
+          '[WardrobeRepo] SQLite unavailable, using memory fallback: $e');
+      _sqliteAvailable = false;
+      return false;
+    }
+  }
 
   @override
   Future<List<Garment>> getGarments({
@@ -39,10 +76,41 @@ class WardrobeRepositoryImpl implements WardrobeRepository {
     int? page,
     int? limit,
   }) async {
-    try {
-      final models = await _apiService.getItems(
+    final hasSqlite = await _ensureSqlite();
+
+    if (!_useLocalOnly) {
+      try {
+        final models = await _apiService.getItems(
+          category: category,
+          laundryStatus: laundryStatus?.value,
+          favoritesOnly: favoritesOnly,
+          search: search,
+          sortBy: sortBy,
+          sortOrder: sortOrder,
+          page: page,
+          limit: limit,
+        );
+        final remoteGarments = <Garment>[];
+        for (final m in models) {
+          final entity = m.toDomain();
+          _localCache[entity.id] = entity;
+          remoteGarments.add(entity);
+        }
+        if (hasSqlite && remoteGarments.isNotEmpty) {
+          await _localDataSource.upsertGarments(remoteGarments);
+        }
+        return remoteGarments;
+      } catch (e) {
+        debugPrint(
+            '[WardrobeRepo] Remote API unavailable, using local store: $e');
+      }
+    }
+
+    if (hasSqlite) {
+      final localGarments = await _localDataSource.getGarments(
+        userId: _currentUserId,
         category: category,
-        laundryStatus: laundryStatus?.value,
+        laundryStatus: laundryStatus,
         favoritesOnly: favoritesOnly,
         search: search,
         sortBy: sortBy,
@@ -50,61 +118,65 @@ class WardrobeRepositoryImpl implements WardrobeRepository {
         page: page,
         limit: limit,
       );
-      final remoteGarments = <Garment>[];
-      for (final m in models) {
-        final entity = m.toDomain();
-        _localCache[entity.id] = entity;
-        remoteGarments.add(entity);
+      for (final g in localGarments) {
+        _localCache[g.id] = g;
       }
-      return remoteGarments;
-    } catch (e) {
-      debugPrint(
-          '[WardrobeRepo] Remote API unavailable, using local store: $e');
-      // If backend fails, filter local cache so offline testing continues smoothly
-      var list = _localCache.values.toList();
-      if (category != null && category.isNotEmpty) {
-        list = list
-            .where(
-                (g) => g.mainCategory.toLowerCase() == category.toLowerCase())
-            .toList();
-      }
-      if (laundryStatus != null) {
-        list = list.where((g) => g.laundryStatus == laundryStatus).toList();
-      }
-      if (favoritesOnly == true) {
-        list = list.where((g) => g.isFavorite).toList();
-      }
-      if (search != null && search.trim().isNotEmpty) {
-        final q = search.trim().toLowerCase();
-        list = list
-            .where((g) =>
-                g.name.toLowerCase().contains(q) ||
-                g.id.toLowerCase().contains(q) ||
-                g.mainCategory.toLowerCase().contains(q) ||
-                (g.subcategory != null &&
-                    g.subcategory!.toLowerCase().contains(q)) ||
-                g.primaryColor.toLowerCase().contains(q) ||
-                (g.brand != null && g.brand!.toLowerCase().contains(q)))
-            .toList();
-      }
-      list.sort((a, b) => a.id.compareTo(b.id));
-      return list;
+      return localGarments;
     }
+
+    // Memory fallback
+    var list = _localCache.values.toList();
+    if (category != null && category.isNotEmpty) {
+      list = list
+          .where((g) => g.mainCategory.toLowerCase() == category.toLowerCase())
+          .toList();
+    }
+    if (laundryStatus != null) {
+      list = list.where((g) => g.laundryStatus == laundryStatus).toList();
+    }
+    if (favoritesOnly == true) {
+      list = list.where((g) => g.isFavorite).toList();
+    }
+    if (search != null && search.trim().isNotEmpty) {
+      final q = search.trim().toLowerCase();
+      list = list
+          .where((g) =>
+              g.name.toLowerCase().contains(q) ||
+              g.id.toLowerCase().contains(q) ||
+              g.mainCategory.toLowerCase().contains(q) ||
+              (g.subcategory != null &&
+                  g.subcategory!.toLowerCase().contains(q)) ||
+              g.primaryColor.toLowerCase().contains(q) ||
+              (g.brand != null && g.brand!.toLowerCase().contains(q)))
+          .toList();
+    }
+    list.sort((a, b) => a.id.compareTo(b.id));
+    return list;
   }
 
   @override
   Future<Garment?> getGarmentById(String id) async {
-    try {
-      final model = await _apiService.getItemById(id);
-      if (model != null) {
-        final entity = model.toDomain();
-        _localCache[entity.id] = entity;
-        return entity;
+    final hasSqlite = await _ensureSqlite();
+
+    if (!_useLocalOnly) {
+      try {
+        final model = await _apiService.getItemById(id);
+        if (model != null) {
+          final entity = model.toDomain();
+          _localCache[entity.id] = entity;
+          if (hasSqlite) {
+            await _localDataSource.upsertGarment(entity);
+          }
+          return entity;
+        }
+      } catch (e) {
+        debugPrint('[WardrobeRepo] Remote getGarmentById fallback: $e');
       }
-    } catch (e) {
-      debugPrint('[WardrobeRepo] Remote getGarmentById fallback: $e');
     }
 
+    if (hasSqlite) {
+      return _localDataSource.getGarmentById(id, userId: _currentUserId);
+    }
     return _localCache[id];
   }
 
@@ -117,47 +189,92 @@ class WardrobeRepositoryImpl implements WardrobeRepository {
       updatedAt: now,
     );
 
+    final hasSqlite = await _ensureSqlite();
     _localCache[toSave.id] = toSave;
-
-    try {
-      final model = GarmentModel.fromDomain(toSave);
-      final createdModel = await _apiService.createItem(model);
-      final entity = createdModel.toDomain();
-      _localCache[entity.id] = entity;
-      return entity;
-    } catch (e) {
-      debugPrint('[WardrobeRepo] Remote save failed: $e');
-      return toSave;
+    if (hasSqlite) {
+      await _localDataSource.upsertGarment(toSave);
     }
+
+    if (!_useLocalOnly) {
+      try {
+        final model = GarmentModel.fromDomain(toSave);
+        final createdModel = await _apiService.createItem(model);
+        final entity = createdModel.toDomain();
+        _localCache[entity.id] = entity;
+        if (hasSqlite) {
+          await _localDataSource.upsertGarment(entity);
+        }
+        return entity;
+      } catch (e) {
+        debugPrint('[WardrobeRepo] Remote save failed: $e');
+      }
+    }
+    return toSave;
   }
 
   @override
   Future<Garment> updateGarment(Garment garment) async {
-    final now = DateTime.now();
-    final updated = garment.copyWith(updatedAt: now);
-    _localCache[updated.id] = updated;
+    final hasSqlite = await _ensureSqlite();
+    final previous = hasSqlite
+        ? await _localDataSource.getGarmentById(garment.id,
+            userId: _currentUserId)
+        : _localCache[garment.id];
 
-    try {
-      final model = GarmentModel.fromDomain(updated);
-      final resModel = await _apiService.updateItem(updated.id, model);
-      final entity = resModel.toDomain();
-      _localCache[entity.id] = entity;
-      return entity;
-    } catch (e) {
-      debugPrint('[WardrobeRepo] Remote update failed: $e');
-      return updated;
+    final now = DateTime.now();
+    final updated = garment.copyWith(
+      userId: garment.userId.isEmpty ? _currentUserId : garment.userId,
+      updatedAt: now,
+    );
+    _localCache[updated.id] = updated;
+    if (hasSqlite) {
+      await _localDataSource.upsertGarment(updated);
+      await _cleanupReplacedImages(previous, updated);
     }
+
+    if (!_useLocalOnly) {
+      try {
+        final model = GarmentModel.fromDomain(updated);
+        final resModel = await _apiService.updateItem(updated.id, model);
+        final entity = resModel.toDomain();
+        _localCache[entity.id] = entity;
+        if (hasSqlite) {
+          await _localDataSource.upsertGarment(entity);
+        }
+        return entity;
+      } catch (e) {
+        debugPrint('[WardrobeRepo] Remote update failed: $e');
+      }
+    }
+    return updated;
   }
 
   @override
   Future<bool> deleteGarment(String id, {bool hardDelete = false}) async {
+    final hasSqlite = await _ensureSqlite();
+    final existing = hasSqlite
+        ? await _localDataSource.getGarmentById(id, userId: _currentUserId)
+        : _localCache[id];
+
     _localCache.remove(id);
-    try {
-      return await _apiService.deleteItem(id, hardDelete: hardDelete);
-    } catch (e) {
-      debugPrint('[WardrobeRepo] Remote delete failed: $e');
-      return true;
+    if (hasSqlite) {
+      await _localDataSource.deleteGarment(
+        id,
+        userId: _currentUserId,
+        hardDelete: hardDelete,
+      );
+      if (existing != null) {
+        await _cleanupUnreferencedImages(existing, excludeGarmentId: id);
+      }
     }
+
+    if (!_useLocalOnly) {
+      try {
+        return await _apiService.deleteItem(id, hardDelete: hardDelete);
+      } catch (e) {
+        debugPrint('[WardrobeRepo] Remote delete failed: $e');
+      }
+    }
+    return true;
   }
 
   @override
@@ -172,17 +289,26 @@ class WardrobeRepositoryImpl implements WardrobeRepository {
       updatedAt: DateTime.now(),
     );
     _localCache[id] = updated;
-
-    try {
-      final patched =
-          await _apiService.patchItem(id, {'laundry_status': status.value});
-      final entity = patched.toDomain();
-      _localCache[id] = entity;
-      return entity;
-    } catch (e) {
-      debugPrint('[WardrobeRepo] Remote patch laundry status failed: $e');
-      return updated;
+    final hasSqlite = await _ensureSqlite();
+    if (hasSqlite) {
+      await _localDataSource.upsertGarment(updated);
     }
+
+    if (!_useLocalOnly) {
+      try {
+        final patched =
+            await _apiService.patchItem(id, {'laundry_status': status.value});
+        final entity = patched.toDomain();
+        _localCache[id] = entity;
+        if (hasSqlite) {
+          await _localDataSource.upsertGarment(entity);
+        }
+        return entity;
+      } catch (e) {
+        debugPrint('[WardrobeRepo] Remote patch laundry status failed: $e');
+      }
+    }
+    return updated;
   }
 
   @override
@@ -197,65 +323,160 @@ class WardrobeRepositoryImpl implements WardrobeRepository {
       updatedAt: DateTime.now(),
     );
     _localCache[id] = updated;
-
-    try {
-      final patched =
-          await _apiService.patchItem(id, {'is_favorite': updated.isFavorite});
-      final entity = patched.toDomain();
-      _localCache[id] = entity;
-      return entity;
-    } catch (e) {
-      debugPrint('[WardrobeRepo] Remote patch favorite failed: $e');
-      return updated;
+    final hasSqlite = await _ensureSqlite();
+    if (hasSqlite) {
+      await _localDataSource.upsertGarment(updated);
     }
+
+    if (!_useLocalOnly) {
+      try {
+        final patched = await _apiService
+            .patchItem(id, {'is_favorite': updated.isFavorite});
+        final entity = patched.toDomain();
+        _localCache[id] = entity;
+        if (hasSqlite) {
+          await _localDataSource.upsertGarment(entity);
+        }
+        return entity;
+      } catch (e) {
+        debugPrint('[WardrobeRepo] Remote patch favorite failed: $e');
+      }
+    }
+    return updated;
   }
 
   @override
   Future<List<WardrobeCategory>> getCategories() async {
-    try {
-      final models = await _apiService.getCategories();
-      if (models.isNotEmpty) {
-        return models.map((m) => m.toDomain()).toList();
+    final hasSqlite = await _ensureSqlite();
+
+    if (!_useLocalOnly) {
+      try {
+        final models = await _apiService.getCategories();
+        if (models.isNotEmpty) {
+          final list = models.map((m) => m.toDomain()).toList();
+          if (hasSqlite) {
+            await _localDataSource.upsertCategories(list,
+                userId: _currentUserId);
+          }
+          return list;
+        }
+      } catch (e) {
+        debugPrint('[WardrobeRepo] Remote getCategories failed: $e');
       }
-    } catch (e) {
-      debugPrint('[WardrobeRepo] Remote getCategories failed: $e');
     }
 
+    if (hasSqlite) {
+      final local =
+          await _localDataSource.getCategories(userId: _currentUserId);
+      if (local.isNotEmpty) return local;
+    }
+
+    if (_categoryCache.isNotEmpty) {
+      return _categoryCache.values.toList();
+    }
     return WardrobeCategory.defaultCategories;
   }
 
   @override
   Future<WardrobeStats> getStats() async {
-    try {
-      final model = await _apiService.getStats();
-      return model.toDomain();
-    } catch (e) {
-      debugPrint('[WardrobeRepo] Remote getStats fallback to local: $e');
-      return WardrobeStats.fromGarments(_localCache.values.toList());
+    final hasSqlite = await _ensureSqlite();
+
+    if (!_useLocalOnly) {
+      try {
+        final model = await _apiService.getStats();
+        return model.toDomain();
+      } catch (e) {
+        debugPrint('[WardrobeRepo] Remote getStats fallback to local: $e');
+      }
     }
+
+    if (hasSqlite) {
+      return _localDataSource.getStats(userId: _currentUserId);
+    }
+    return WardrobeStats.fromGarments(_localCache.values.toList());
   }
 
   @override
   Future<int> importInitialInventory(List<Garment> garments) async {
-    try {
-      final models = garments.map((g) => GarmentModel.fromDomain(g)).toList();
-      final res = await _apiService.importInitial(models);
-      final importedCount = (res['imported_count'] as num?)?.toInt() ?? 0;
+    final hasSqlite = await _ensureSqlite();
 
-      // Sync local cache
-      for (final g in garments) {
-        _localCache[g.id] = g;
+    if (!_useLocalOnly) {
+      try {
+        final models = garments.map((g) => GarmentModel.fromDomain(g)).toList();
+        final res = await _apiService.importInitial(models);
+        final importedCount = (res['imported_count'] as num?)?.toInt() ?? 0;
+
+        for (final g in garments) {
+          _localCache[g.id] = g;
+        }
+        if (hasSqlite) {
+          await _localDataSource.upsertGarments(garments);
+        }
+        return importedCount;
+      } catch (e) {
+        debugPrint(
+            '[WardrobeRepo] Remote bulk import failed, saving to local: $e');
       }
-      return importedCount;
-    } catch (e) {
-      debugPrint(
-          '[WardrobeRepo] Remote bulk import failed, saving to local: $e');
-      int count = 0;
-      for (final g in garments) {
-        _localCache[g.id] = g;
-        count++;
+    }
+
+    int count = 0;
+    for (final g in garments) {
+      _localCache[g.id] = g;
+      count++;
+    }
+    if (hasSqlite) {
+      await _localDataSource.upsertGarments(garments);
+    }
+    return count;
+  }
+
+  Future<void> _cleanupReplacedImages(
+    Garment? previous,
+    Garment updated,
+  ) async {
+    if (previous == null) return;
+    final oldRefs = {
+      previous.originalImageRef,
+      previous.processedImageRef,
+      previous.thumbnailRef,
+    }.whereType<String>().where((r) => r.trim().isNotEmpty);
+
+    final newRefs = {
+      updated.originalImageRef,
+      updated.processedImageRef,
+      updated.thumbnailRef,
+    }.whereType<String>().where((r) => r.trim().isNotEmpty).toSet();
+
+    for (final ref in oldRefs) {
+      if (newRefs.contains(ref)) continue;
+      final refs = await _localDataSource.countImageReferences(
+        ref,
+        excludeGarmentId: updated.id,
+      );
+      if (refs == 0) {
+        await _imageStorage.deleteManagedImageIfExists(ref);
       }
-      return count;
+    }
+  }
+
+  Future<void> _cleanupUnreferencedImages(
+    Garment garment, {
+    required String excludeGarmentId,
+  }) async {
+    final refs = {
+      garment.originalImageRef,
+      garment.processedImageRef,
+      garment.thumbnailRef,
+    }.whereType<String>().where((r) => r.trim().isNotEmpty);
+
+    for (final ref in refs) {
+      final count = await _localDataSource.countImageReferences(
+        ref,
+        excludeGarmentId: excludeGarmentId,
+      );
+      if (count == 0) {
+        await _imageStorage.deleteManagedImageIfExists(ref);
+      }
     }
   }
 }

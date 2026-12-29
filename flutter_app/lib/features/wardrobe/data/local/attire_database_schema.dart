@@ -1,0 +1,84 @@
+/// Versioned SQLite schema for Attire local database.
+///
+/// Mirrors the Wardrobe core tables (`wardrobe_categories`, `wardrobe_items`)
+/// from backend migrations 001 and 003 without adding speculative sync tables.
+class AttireDatabaseSchema {
+  AttireDatabaseSchema._();
+
+  static const int currentVersion = 1;
+
+  static const Map<int, List<String>> migrations = {
+    1: [
+      '''
+CREATE TABLE IF NOT EXISTS wardrobe_categories (
+    id TEXT PRIMARY KEY,
+    user_id TEXT,
+    name TEXT NOT NULL,
+    icon_name TEXT,
+    parent_category_id TEXT,
+    subcategories_json TEXT NOT NULL DEFAULT '[]',
+    order_index INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+)
+      ''',
+      '''
+CREATE INDEX IF NOT EXISTS idx_wardrobe_categories_order
+    ON wardrobe_categories(order_index, name)
+      ''',
+      '''
+CREATE TABLE IF NOT EXISTS wardrobe_items (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    main_category TEXT NOT NULL,
+    subcategory TEXT,
+    original_image_ref TEXT,
+    processed_image_ref TEXT,
+    thumbnail_ref TEXT,
+    primary_color TEXT NOT NULL,
+    secondary_colors_json TEXT NOT NULL DEFAULT '[]',
+    pattern TEXT,
+    fabric_material TEXT,
+    neckline TEXT,
+    sleeve_length TEXT,
+    fit TEXT,
+    silhouette TEXT,
+    garment_length TEXT,
+    size TEXT,
+    brand TEXT,
+    purchase_date TEXT,
+    purchase_price REAL,
+    occasions_json TEXT NOT NULL DEFAULT '[]',
+    seasons_json TEXT NOT NULL DEFAULT '[]',
+    laundry_status TEXT,
+    is_favorite INTEGER NOT NULL DEFAULT 0,
+    notes TEXT,
+    wear_count INTEGER NOT NULL DEFAULT 0,
+    wash_count INTEGER NOT NULL DEFAULT 0,
+    last_worn_date TEXT,
+    last_washed_date TEXT,
+    active_batch_id TEXT,
+    is_deleted INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+)
+      ''',
+      '''
+CREATE INDEX IF NOT EXISTS idx_wardrobe_items_user_active
+    ON wardrobe_items(user_id, is_deleted)
+      ''',
+      '''
+CREATE INDEX IF NOT EXISTS idx_wardrobe_items_user_category
+    ON wardrobe_items(user_id, is_deleted, main_category)
+      ''',
+      '''
+CREATE INDEX IF NOT EXISTS idx_wardrobe_items_user_laundry
+    ON wardrobe_items(user_id, is_deleted, laundry_status)
+      ''',
+      '''
+CREATE INDEX IF NOT EXISTS idx_wardrobe_items_user_fav
+    ON wardrobe_items(user_id, is_deleted, is_favorite)
+      ''',
+    ],
+  };
+}
