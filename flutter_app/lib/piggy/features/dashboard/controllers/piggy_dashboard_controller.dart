@@ -375,15 +375,12 @@ class PiggyDashboardController extends ChangeNotifier {
     try {
       final localJars = localJarsRepository;
       if (localJars != null) {
-        final jar = await localJars.createJar(
+        await localJars.createJar(
           name: name,
           targetAmount: targetAmount,
           targetDate: targetDate,
+          initialSavedAmount: savedAmount,
         );
-        final initialSaved = double.tryParse(savedAmount.trim()) ?? 0;
-        if (initialSaved > 0) {
-          await localJars.contributeToJar(jar.id, amount: savedAmount.trim());
-        }
       } else {
         await _apiService.createSavingsJar(
           name: name,
@@ -432,14 +429,27 @@ class PiggyDashboardController extends ChangeNotifier {
     _isSubmitting = true;
     notifyListeners();
     try {
-      await _apiService.updateSavingsJar(
-        jarId,
-        name: name,
-        targetAmount: targetAmount,
-        savedAmount: savedAmount,
-        addAmount: addAmount,
-        status: status,
-      );
+      final local = localJarsRepository;
+      if (local != null) {
+        final existing = await local.getJar(jarId);
+        if (existing == null) throw StateError('Savings jar not found.');
+        if (savedAmount != null && savedAmount != existing.savedAmount) {
+          throw ArgumentError('Use contributions or withdrawals to change the saved amount.');
+        }
+        if (addAmount != null) {
+          throw ArgumentError('Use the contribution action to add savings.');
+        }
+        await local.updateJar(jarId, name: name, targetAmount: targetAmount, status: status);
+      } else {
+        await _apiService.updateSavingsJar(
+          jarId,
+          name: name,
+          targetAmount: targetAmount,
+          savedAmount: savedAmount,
+          addAmount: addAmount,
+          status: status,
+        );
+      }
       await loadDashboard(refresh: true);
     } finally {
       _isSubmitting = false;
@@ -452,7 +462,12 @@ class PiggyDashboardController extends ChangeNotifier {
     _isSubmitting = true;
     notifyListeners();
     try {
-      await _apiService.deleteSavingsJar(jarId);
+      final local = localJarsRepository;
+      if (local != null) {
+        await local.deleteJar(jarId);
+      } else {
+        await _apiService.deleteSavingsJar(jarId);
+      }
       await loadDashboard(refresh: true);
     } finally {
       _isSubmitting = false;

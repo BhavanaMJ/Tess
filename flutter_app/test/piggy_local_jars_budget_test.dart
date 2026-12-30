@@ -104,6 +104,16 @@ void main() {
       expect(jars.first.name, 'Emergency Test Jar');
       expect(jars.first.targetAmount, '10000.00');
       expect(jars.first.savedAmount, '500.00');
+      expect((await jarsRepo.listJarActivities(jars.first.id)).length, 1);
+      expect(controller.data!.savingsGoals.totalSaved, '500.00');
+      await controller.updateSavingsJar(jars.first.id, name: 'Renamed');
+      expect((await jarsRepo.getJar(jars.first.id))!.name, 'Renamed');
+      await controller.deleteSavingsJar(jars.first.id);
+      expect((await jarsRepo.getJar(jars.first.id))!.status, 'ARCHIVED');
+      expect(controller.data!.savingsGoals.activeCount, 0);
+      await expectLater(() => jarsRepo.createJar(name: 'Bad', targetAmount: '100', initialSavedAmount: '-1'), throwsArgumentError);
+      expect((await jarsRepo.listJars()).length, 1);
+      controller.dispose();
     });
   });
 
@@ -143,6 +153,12 @@ void main() {
       final p1 = (await budgetRepo.getBudgetPlan(plan.id))!;
       expect(p1.actualSpending, '1500.00');
       expect(p1.remainingAmount, '3500.00');
+      expect(p1.categorySummaries.single.actualSpending, '1500.00');
+      expect(p1.categorySummaries.single.effectiveLimit, '2000.00');
+      final dashboard = await ledgerRepo.fetchDashboardData(referenceDate: DateTime(2026, 12, 15));
+      expect(dashboard.budget.hasBudget, isTrue);
+      expect(dashboard.budget.actualSpending, '1500.00');
+      expect(dashboard.budget.categoryHighlights.single.actualSpending, '1500.00');
 
       // Edit expense to ₹4,500 -> 90% -> WARNING
       await ledgerRepo.updateTransaction(tx.id, amount: '4500.00');

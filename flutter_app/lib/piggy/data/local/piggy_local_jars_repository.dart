@@ -56,6 +56,7 @@ class PiggyLocalJarsRepository {
     String? targetDate,
     String? notes,
     String? colorHex,
+    String initialSavedAmount = '0.00',
   }) async {
     final trimmed = name.trim();
     if (trimmed.isEmpty) throw ArgumentError('Jar name cannot be empty.');
@@ -64,6 +65,10 @@ class PiggyLocalJarsRepository {
       throw ArgumentError('Target amount must be positive.');
     }
 
+    final initial = Decimal.tryParse(initialSavedAmount.trim());
+    if (initial == null || initial < Decimal.zero || initial != initial.round(scale: 2)) {
+      throw ArgumentError('Initial savings must be a non-negative amount with at most two decimal places.');
+    }
     final now = _nowIso();
     final id = _generateId('jar');
     final record = <String, Object?>{
@@ -71,7 +76,7 @@ class PiggyLocalJarsRepository {
       'user_id': defaultUserId,
       'name': trimmed,
       'target_amount': PiggyLocalCalculations.formatDecimal2(target),
-      'saved_amount': '0.00',
+      'saved_amount': PiggyLocalCalculations.formatDecimal2(initial),
       'currency': 'INR',
       'decimal_places': 2,
       'target_date': targetDate,
@@ -80,7 +85,34 @@ class PiggyLocalJarsRepository {
       'created_at': now,
       'updated_at': now,
     };
-    await _db.insert('piggy_savings_jars', record);
+    await _dataSource.runInTransaction((txn) async {
+      await txn.insert('piggy_savings_jars', record);
+      if (initial > Decimal.zero) {
+        final txId = _generateId('tx');
+        final amount = PiggyLocalCalculations.formatDecimal2(initial);
+        await txn.insert('piggy_transactions', {
+          'id': txId,
+          'user_id': defaultUserId,
+          'target_account_id': id,
+          'transaction_type': 'SAVINGS_ALLOCATION',
+          'amount': amount,
+          'title': 'Contribution to $trimmed',
+          'category': 'Savings',
+          'transaction_date': _todayStr(),
+          'created_at': now,
+          'updated_at': now,
+        });
+        await txn.insert('piggy_jar_activities', {
+          'id': _generateId('jact'),
+          'jar_id': id,
+          'user_id': defaultUserId,
+          'activity_type': 'CONTRIBUTION',
+          'amount': amount,
+          'linked_transaction_id': txId,
+          'created_at': now,
+        });
+      }
+    });
     return _mapJar(record);
   }
 

@@ -10,6 +10,8 @@ import '../../features/dashboard/models/dashboard_models.dart';
 import '../datasources/local_piggy_data_source.dart';
 import 'piggy_database.dart';
 import 'piggy_local_calculations.dart';
+import 'piggy_local_jars_repository.dart';
+import 'piggy_local_budget_repository.dart';
 
 /// Local SQLite repository for Piggy's Core Ledger & Dashboard:
 /// Accounts, Categories/Subcategories, Transactions, and Dashboard Aggregation.
@@ -1124,6 +1126,50 @@ class PiggyLocalLedgerRepository {
         e.key: e.value.toStringAsFixed(2),
     };
 
+    final jars = await PiggyLocalJarsRepository(_dataSource).listJars();
+    final visibleJars = jars.where((jar) => jar.status != 'ARCHIVED').toList();
+    var totalTarget = Decimal.zero;
+    var totalSaved = Decimal.zero;
+    for (final jar in visibleJars) {
+      totalTarget += PiggyLocalCalculations.toDecimal(jar.targetAmount);
+      totalSaved += PiggyLocalCalculations.toDecimal(jar.savedAmount);
+    }
+    final progress = totalTarget > Decimal.zero
+        ? ((totalSaved * Decimal.fromInt(100)) / totalTarget)
+            .toDecimal(scaleOnInfinitePrecision: 4).round(scale: 2)
+        : Decimal.zero;
+
+    // Only show a plan matching the selected dashboard period exactly.
+    // Never aggregate overlapping plans: this could count the same limit twice.
+    final plans = await PiggyLocalBudgetRepository(_dataSource).listBudgetPlans();
+    final matching = plans.where((plan) =>
+        plan.status == 'ACTIVE' &&
+        plan.startDate == startStr &&
+        plan.endDate == endStr).toList();
+    final plan = matching.length == 1 ? matching.first : null;
+    final budgetOverview = plan == null
+        ? BudgetOverviewModel.fromJson(const {})
+        : BudgetOverviewModel(
+            hasBudget: true,
+            periodMonth: startStr.substring(0, 7),
+            overallBudget: plan.effectiveLimit,
+            actualSpending: plan.actualSpending,
+            remainingAmount: plan.remainingAmount,
+            utilizationPct: plan.utilizationPct,
+            warningState: (double.tryParse(plan.utilizationPct) ?? 0) >= 100
+                ? 'EXCEEDED'
+                : (double.tryParse(plan.utilizationPct) ?? 0) >= 80
+                    ? 'WARNING' : 'NORMAL',
+            categoryHighlights: plan.categorySummaries.map((category) =>
+                BudgetCategoryHighlight(
+                  category: category.category,
+                  budgetAmount: category.effectiveLimit,
+                  actualSpending: category.actualSpending,
+                  utilizationPct: category.utilizationPct,
+                  status: category.status,
+                )).toList(),
+          );
+
     return PiggyDashboardData(
       currency: 'INR',
       locale: 'en-IN',
@@ -1150,8 +1196,14 @@ class PiggyLocalLedgerRepository {
         previousPeriodExpenses: prevSummary.expenses.toStringAsFixed(2),
       ),
       chartSeries: chartSeries,
-      savingsGoals: SavingsGoalsOverview.fromJson(const {}),
-      budget: BudgetOverviewModel.fromJson(const {}),
+      savingsGoals: SavingsGoalsOverview(
+        activeCount: visibleJars.where((jar) => jar.status == 'ACTIVE').length,
+        totalSaved: totalSaved.toStringAsFixed(2),
+        totalTarget: totalTarget.toStringAsFixed(2),
+        overallProgressPct: progress.toStringAsFixed(2),
+        jars: visibleJars,
+      ),
+      budget: budgetOverview,
       upcomingBills: const [],
       recentTransactions: recentRows,
       insights: const [],
