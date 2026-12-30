@@ -13,6 +13,17 @@ import '../../data/repositories/wardrobe_repository_impl.dart';
 class WardrobeController extends ChangeNotifier {
   final WardrobeRepository _repository;
   bool _disposed = false;
+  bool get supportsCustomCategories {
+    final repository = _repository;
+    return repository is WardrobeRepositoryImpl && repository.supportsCustomCategories;
+  }
+  Future<void> manageCustomCategory({String? id,String? name,bool remove=false}) async {
+    final repository = _repository;
+    if(repository is! WardrobeRepositoryImpl) throw StateError('Local categories unavailable');
+    await repository.manageCustomCategory(id:id,name:name,remove:remove);
+    _selectedCategory = null;
+    await loadInitialData();
+  }
   LaundryRepository? get standaloneLaundryRepository {
     final repository = _repository;
     return repository is WardrobeRepositoryImpl

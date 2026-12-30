@@ -70,6 +70,20 @@ void main() {
     );
   }
 
+  test('custom categories are user scoped and cannot orphan garments', () async {
+    final db=AttireDatabase();await db.open(overridePath:dbPath,factory:ffiFactory);
+    final ds=AttireLocalDataSource(database:db);
+    await ds.manageCustomCategory('user-1',name:'Formal');
+    final cat=(await ds.getCategories(userId:'user-1')).firstWhere((c)=>c.name=='Formal');
+    await ds.upsertGarment(buildGarment(id:'CAT-1',name:'Suit',category:'Formal'));
+    await expectLater(ds.manageCustomCategory('other',id:cat.id,name:'Wrong'),throwsA(isA<AttireDatabaseException>()));
+    await ds.manageCustomCategory('user-1',id:cat.id,name:'Office');
+    expect((await ds.getGarmentById('CAT-1',userId:'user-1'))!.mainCategory,'Office');
+    await expectLater(ds.manageCustomCategory('user-1',id:cat.id,remove:true),throwsA(isA<AttireDatabaseException>()));
+    expect((await ds.getCategories(userId:'other')).where((c)=>c.name=='Office'),isEmpty);
+    await db.close();
+  });
+
   test('local laundry batch persists and completion increments wash count only once', () async {
     final db=AttireDatabase();
     await db.open(overridePath:dbPath,factory:ffiFactory);

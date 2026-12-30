@@ -51,6 +51,14 @@ class WardrobeRepositoryImpl implements WardrobeRepository, AttireWearRepository
   @override
   bool get canLogConfirmedWear => _useLocalOnly;
 
+  bool get supportsCustomCategories => _useLocalOnly;
+  Future<void> manageCustomCategory({String? id,String? name,bool remove=false}) async {
+    if (!_useLocalOnly || !await _ensureSqlite()) throw StateError('Local categories unavailable');
+    await _localDataSource.manageCustomCategory(_currentUserId,id:id,name:name,remove:remove);
+    _categoryCache.clear();
+    _localCache.clear();
+  }
+
   LaundryRepository? get standaloneLaundryRepository => _useLocalOnly
       ? AttireLocalLaundryRepository(_localDataSource, _currentUserId) : null;
 

@@ -120,6 +120,38 @@ class _WardrobeOverviewScreenState extends State<WardrobeOverviewScreen> {
     });
   }
 
+  Future<void> _manageCategories() async {
+    final input = TextEditingController();
+    await showDialog<void>(context:context,builder:(dialog)=>AnimatedBuilder(
+      animation:_controller,builder:(ctx,_)=>AlertDialog(title:const Text('Manage categories'),scrollable:true,
+        content:Column(mainAxisSize:MainAxisSize.min,children:[
+          TextField(controller:input,decoration:const InputDecoration(labelText:'New category')),
+          TextButton(onPressed:() async {
+            try {await _controller.manageCustomCategory(name:input.text);input.clear();}
+            catch(e){if(ctx.mounted) ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content:Text('$e')));}
+          },child:const Text('Add category')),
+          ..._controller.categories.map((cat)=>ListTile(title:Text(cat.name),
+            trailing:cat.id.startsWith('custom-')?PopupMenuButton<String>(
+              itemBuilder:(_)=>const [PopupMenuItem(value:'rename',child:Text('Rename')),PopupMenuItem(value:'delete',child:Text('Delete'))],
+              onSelected:(action) async {
+                try {
+                  if(action=='rename') {
+                    final edit=TextEditingController(text:cat.name);
+                    final name=await showDialog<String>(context:ctx,builder:(d)=>AlertDialog(title:const Text('Rename category'),
+                      content:TextField(controller:edit),actions:[TextButton(onPressed:()=>Navigator.pop(d),child:const Text('Cancel')),
+                        FilledButton(onPressed:()=>Navigator.pop(d,edit.text),child:const Text('Save'))]));
+                    if(name!=null)await _controller.manageCustomCategory(id:cat.id,name:name);
+                  } else {
+                    final yes=await showDialog<bool>(context:ctx,builder:(d)=>AlertDialog(title:Text('Delete ${cat.name}?'),actions:[
+                      TextButton(onPressed:()=>Navigator.pop(d,false),child:const Text('Cancel')),
+                      FilledButton(onPressed:()=>Navigator.pop(d,true),child:const Text('Delete'))]));
+                    if(yes==true)await _controller.manageCustomCategory(id:cat.id,remove:true);
+                  }
+                } catch(e) {if(ctx.mounted)ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content:Text('$e')));}
+              }):null)),
+        ]),actions:[TextButton(onPressed:()=>Navigator.pop(dialog),child:const Text('Close'))])));
+  }
+
   void _navigateToLaundry() {
     Navigator.of(context)
         .push(
@@ -367,6 +399,8 @@ class _WardrobeOverviewScreenState extends State<WardrobeOverviewScreen> {
           ],
         ),
         actions: [
+          if (_controller.supportsCustomCategories)
+            IconButton(icon:const Icon(Icons.category_outlined),tooltip:'Manage categories',onPressed:_manageCategories),
           IconButton(
             icon: Icon(Icons.refresh_rounded,
                 color: WardrobeTheme.textSecondary, size: 20),

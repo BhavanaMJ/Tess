@@ -127,6 +127,37 @@ class AttireLocalDataSource {
     return count > 0;
   }
 
+  Future<void> manageCustomCategory(String userId, {String? id, String? name, bool remove = false}) async {
+    final db = await _ensureDb();
+    await db.transaction((txn) async {
+      final existing = id == null ? <Map<String,Object?>>[] : await txn.query('wardrobe_categories',
+        where:'id = ? AND user_id = ?',whereArgs:[id,userId]);
+      if(id != null && existing.isEmpty) throw const AttireDatabaseException('Custom category not found');
+      final old = existing.isEmpty ? null : existing.single['name'] as String;
+      if(remove) {
+        if(id==null) throw const AttireDatabaseException('Select a custom category');
+        final usage = await txn.query('wardrobe_items',columns:['id'],
+          where:'user_id = ? AND LOWER(main_category) = LOWER(?)',whereArgs:[userId,old],limit:1);
+        if(usage.isNotEmpty) throw const AttireDatabaseException('Move garments to another category before deleting.');
+        await txn.delete('wardrobe_categories',where:'id = ? AND user_id = ?',whereArgs:[id,userId]);
+        return;
+      }
+      final trimmed = name?.trim() ?? '';
+      if(trimmed.isEmpty) throw const AttireDatabaseException('Enter a category name');
+      final duplicates=await txn.query('wardrobe_categories',where:'(user_id IS NULL OR user_id = ?) AND LOWER(name) = LOWER(?) AND id != ?',
+        whereArgs:[userId,trimmed,id??''],limit:1);
+      if(duplicates.isNotEmpty) throw const AttireDatabaseException('Category already exists');
+      if(id==null) {
+        await txn.insert('wardrobe_categories',{'id':'custom-${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(1<<30)}',
+          'user_id':userId,'name':trimmed,'order_index':100,'created_at':DateTime.now().toUtc().toIso8601String()});
+      } else {
+        await txn.update('wardrobe_categories',{'name':trimmed},where:'id = ? AND user_id = ?',whereArgs:[id,userId]);
+        await txn.update('wardrobe_items',{'main_category':trimmed,'updated_at':DateTime.now().toUtc().toIso8601String()},
+          where:'user_id = ? AND LOWER(main_category) = LOWER(?)',whereArgs:[userId,old]);
+      }
+    });
+  }
+
   // ---------------------------------------------------------------------------
   // Garments (WRD-01, WRD-03, WRD-04, WRD-05, WRD-06, WRD-08)
   // ---------------------------------------------------------------------------

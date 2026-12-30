@@ -115,6 +115,11 @@ class _GarmentFormScreenState extends State<GarmentFormScreen> {
   @override
   void initState() {
     super.initState();
+    for(final category in widget.controller.categories) {
+      if(!_commonCategories.any((c)=>c.toLowerCase()==category.name.toLowerCase())) {
+        _commonCategories.add(category.name);
+      }
+    }
     final g = widget.garment;
 
     _nameController = TextEditingController(text: g?.name ?? '');
