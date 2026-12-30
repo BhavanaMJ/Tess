@@ -1,0 +1,61 @@
+name: Standalone Android candidate
+on:
+  push:
+    branches:
+      - review/attire-core-2026-12-30
+      - review/piggy-core-2026-12-30
+      - review/orna-core-2026-12-30
+    paths:
+      - 'flutter_app/**'
+      - '.github/workflows/standalone-apk.yml'
+      - '.maestro/standalone/**'
+permissions:
+  contents: read
+jobs:
+  standalone-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: flutter_app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Select standalone module
+        id: app
+        shell: bash
+        run: |
+          case "$GITHUB_REF_NAME" in
+            review/attire-core-2026-12-30) app=attire ;;
+            review/piggy-core-2026-12-30) app=piggy ;;
+            review/orna-core-2026-12-30) app=orna ;;
+            *) exit 1 ;;
+          esac
+          echo "module=$app" >> "$GITHUB_OUTPUT"
+      - run: flutter pub get
+      - name: Build independent debug package
+        env:
+          ORG_GRADLE_PROJECT_tessStandaloneApp: ${{ steps.app.outputs.module }}
+          MODULE: ${{ steps.app.outputs.module }}
+        run: |
+          set -euo pipefail
+          flutter build apk --debug --target "lib/main_${MODULE}.dart"
+          mkdir -p standalone_artifacts
+          cp build/app/outputs/flutter-apk/app-debug.apk "standalone_artifacts/${MODULE}-debug.apk"
+          aapt=$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)
+          test -x "$aapt"
+          "$aapt" dump badging "standalone_artifacts/${MODULE}-debug.apk" > standalone_artifacts/badging.txt
+          grep -F "package: name='ai.tess.companion.flutter.${MODULE}'" standalone_artifacts/badging.txt
+          sha256sum "standalone_artifacts/${MODULE}-debug.apk" > standalone_artifacts/sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.app.outputs.module }}-debug-apk
+          path: flutter_app/standalone_artifacts/
+          retention-days: 14
