@@ -17,11 +17,18 @@ class OrnaController extends ChangeNotifier {
   List<OrnaItem> _items = const [];
   List<OrnaCategory> _categories = const [];
   String? _selectedCategoryId;
+  String _searchQuery = '';
 
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
   OrnaDashboardSummary get summary => _summary;
-  List<OrnaItem> get items => _items;
+  List<OrnaItem> get items => _items.where((item) => item.matchesSearch(_searchQuery)).toList();
+  String get searchQuery => _searchQuery;
+
+  void setSearchQuery(String query) {
+    _searchQuery = query;
+    notifyListeners();
+  }
   List<OrnaCategory> get categories => _categories;
   String? get selectedCategoryId => _selectedCategoryId;
 
@@ -54,6 +61,11 @@ class OrnaController extends ChangeNotifier {
     }
     notifyListeners();
   }
+
+  Future<void> recordWear(List<String> itemIds) => repository.recordWear(itemIds);
+
+  Future<List<Map<String, Object?>>> listWearHistory({String? itemId}) =>
+      repository.listWearHistory(itemId: itemId);
 
   Future<OrnaItem?> loadItem(String itemId) async {
     return repository.getItemById(itemId);

@@ -69,6 +69,19 @@ class OrnaItem {
     );
   }
 
+  /// Case-insensitive token search across the hydrated catalogue attributes.
+  /// Every token must match at least one field.
+  bool matchesSearch(String query) {
+    final tokens = query.trim().toLowerCase().split(RegExp(r'\s+'))
+        .where((token) => token.isNotEmpty);
+    final fields = <String?>[
+      name, categoryName, notes, metalDetails?.metalType,
+      metalDetails?.purity, metalDetails?.finish,
+      ...gemstoneDetails.expand((gem) => [gem.stoneType, gem.color, gem.cut, gem.setting]),
+    ].whereType<String>().map((field) => field.toLowerCase()).toList();
+    return tokens.every((token) => fields.any((field) => field.contains(token)));
+  }
+
   Map<String, Object?> toMap() => {
         'id': id,
         'user_id': userId,

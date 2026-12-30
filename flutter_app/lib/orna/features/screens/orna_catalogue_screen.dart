@@ -12,6 +12,93 @@ class OrnaCatalogueScreen extends StatelessWidget {
 
   const OrnaCatalogueScreen({super.key, required this.controller});
 
+  Future<void> _logWear(BuildContext context) async {
+    final available = controller.items;
+    final selected = <String>{};
+    bool saving = false;
+    if (available.isEmpty) return;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Log confirmed wear'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: ListView(
+              shrinkWrap: true,
+              children: available.map((item) => CheckboxListTile(
+                title: Text(item.name),
+                value: selected.contains(item.id),
+                onChanged: saving ? null : (checked) => setDialogState(() {
+                  if (checked == true) {
+                    selected.add(item.id);
+                  } else {
+                    selected.remove(item.id);
+                  }
+                }),
+              )).toList(),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: saving ? null : () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: saving || selected.isEmpty ? null : () async {
+                setDialogState(() => saving = true);
+                try {
+                  await controller.recordWear(selected.toList());
+                  if (ctx.mounted) Navigator.pop(ctx);
+                } catch (error) {
+                  if (ctx.mounted) {
+                    setDialogState(() => saving = false);
+                    ScaffoldMessenger.of(ctx).showSnackBar(
+                        SnackBar(content: Text('Could not record wear: $error')));
+                  }
+                }
+              },
+              child: Text(saving ? 'Saving…' : 'Save wear'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showHistory(BuildContext context) async {
+    try {
+      final history = await controller.listWearHistory();
+      if (!context.mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Jewellery wear history'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: history.isEmpty
+                ? const Text('No confirmed wears yet.')
+                : ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: history.length,
+                    itemBuilder: (context, index) {
+                      final row = history[index];
+                      return ListTile(
+                        title: Text(row['item_name'] as String),
+                        subtitle: Text(DateTime.parse(row['worn_at'] as String)
+                            .toLocal().toString().split('.').first),
+                      );
+                    },
+                  ),
+          ),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
+        ),
+      );
+    } catch (error) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
@@ -24,9 +111,23 @@ class OrnaCatalogueScreen extends StatelessWidget {
         return Scaffold(
           appBar: AppBar(
             title: const Text('Jewellery Catalogue'),
+            actions: [
+              IconButton(tooltip: 'Log wear', onPressed: items.isEmpty ? null : () => _logWear(context), icon: const Icon(Icons.checkroom)),
+              IconButton(tooltip: 'Wear history', onPressed: () => _showHistory(context), icon: const Icon(Icons.history)),
+            ],
           ),
           body: Column(
             children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: TextField(
+                  onChanged: controller.setSearchQuery,
+                  decoration: const InputDecoration(
+                    prefixIcon: Icon(Icons.search),
+                    labelText: 'Search jewellery, metal, gemstone',
+                  ),
+                ),
+              ),
               SizedBox(
                 height: 52,
                 child: ListView(
@@ -70,9 +171,11 @@ class OrnaCatalogueScreen extends StatelessWidget {
                                   size: 52, color: OrnaColors.warmGold),
                               const SizedBox(height: 12),
                               Text(
-                                selectedCat == null
-                                    ? 'No jewellery items yet'
-                                    : 'No items in this category',
+                                controller.searchQuery.trim().isNotEmpty
+                                    ? 'No matching jewellery'
+                                    : selectedCat == null
+                                        ? 'No jewellery items yet'
+                                        : 'No items in this category',
                                 style: Theme.of(context).textTheme.titleMedium,
                               ),
                               const SizedBox(height: 8),

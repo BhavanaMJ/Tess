@@ -34,6 +34,30 @@ void main() {
     }
   });
 
+  test('wear history is atomic, supports multi-item and same-day wear, isolates users and survives deletion', () async {
+    final ring = await repo.createItem(name: 'Silver Ring');
+    final pendant = await repo.createItem(name: 'Emerald Pendant',
+      metalDetails: const OrnaMetalInput(metalType: 'Gold'));
+    expect(pendant.matchesSearch('emerald gold'), isTrue);
+    expect(pendant.matchesSearch('silver'), isFalse);
+    final date = DateTime.now().toUtc().subtract(const Duration(days: 2));
+    await repo.recordWear([ring.id, pendant.id, ring.id], wornAt: date);
+    await repo.recordWear([ring.id], wornAt: date.add(const Duration(hours: 1)));
+    expect(await repo.listWearHistory(itemId: ring.id), hasLength(2));
+    expect(await repo.listWearHistory(), hasLength(3));
+    await expectLater(() => repo.recordWear([ring.id, 'missing']), throwsA(isA<OrnaValidationException>()));
+    expect(await repo.listWearHistory(), hasLength(3));
+    final other = OrnaLocalRepository(database: db, userId: 'other');
+    expect(await other.listWearHistory(), isEmpty);
+    await repo.deleteItem(ring.id);
+    await db.close();
+    final reopened = OrnaDatabase();
+    await reopened.open(overridePath: p.join(tempDir.path, 'orna_test.db'), factory: databaseFactoryFfi);
+    final persisted = OrnaLocalRepository(database: reopened);
+    expect(await persisted.listWearHistory(itemId: ring.id), hasLength(2));
+    await reopened.close();
+  });
+
   test('seeds default categories idempotently without duplicates', () async {
     await repo.seedDefaultCategories();
     await repo.seedDefaultCategories();

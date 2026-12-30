@@ -683,6 +683,45 @@ class OrnaLocalRepository {
 
   /// Soft-deletes a jewellery item and marks its photos deleted, removing
   /// local photo files only if no other active photo record references them.
+  /// One atomic wear event can contain multiple pieces. Item names are
+  /// snapshots so the history survives edits and soft deletion.
+  Future<void> recordWear(List<String> itemIds, {DateTime? wornAt}) async {
+    final ids = itemIds.toSet();
+    if (ids.isEmpty) throw const OrnaValidationException('Select at least one piece.');
+    final now = DateTime.now().toUtc();
+    final worn = (wornAt ?? now).toUtc();
+    if (worn.isAfter(now)) {
+      throw const OrnaValidationException('A confirmed wear cannot be in the future.');
+    }
+    final eventId = _nextId('wear');
+    await _db.runInTransaction((txn) async {
+      for (final id in ids) {
+        final rows = await txn.query('orna_items',
+            columns: ['name'],
+            where: 'id = ? AND user_id = ? AND is_deleted = 0',
+            whereArgs: [id, userId], limit: 1);
+        if (rows.isEmpty) {
+          throw const OrnaValidationException('An item no longer exists in your collection.');
+        }
+        await txn.insert('orna_wear_events', {
+          'event_id': eventId,
+          'user_id': userId,
+          'item_id': id,
+          'item_name': rows.single['name'],
+          'worn_at': worn.toIso8601String(),
+          'created_at': now.toIso8601String(),
+        });
+      }
+    });
+  }
+
+  Future<List<Map<String, Object?>>> listWearHistory({String? itemId}) async {
+    return _db.database.query('orna_wear_events',
+      where: itemId == null ? 'user_id = ?' : 'user_id = ? AND item_id = ?',
+      whereArgs: itemId == null ? [userId] : [userId, itemId],
+      orderBy: 'worn_at DESC, created_at DESC, item_name ASC');
+  }
+
   Future<void> deleteItem(String itemId) async {
     final now = _nowIso();
     final candidatePaths = <String>[];
