@@ -1,0 +1,6 @@
+appId: ai.tess.companion.flutter.orna
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Orna"
+    timeout: 30000
