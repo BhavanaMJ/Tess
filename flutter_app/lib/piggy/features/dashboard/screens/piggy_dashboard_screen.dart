@@ -292,7 +292,7 @@ class _PiggyDashboardScreenState extends State<PiggyDashboardScreen> {
         padding: const EdgeInsets.all(PiggySpacing.lg),
         child: FutureBuilder<List<Map<String, dynamic>>>(
           future: _controller.isLocalMode
-              ? Future.value(const <Map<String, dynamic>>[])
+              ? _controller.localRepository!.listLocalNotifications()
               : api.listNotifications(),
           builder: (context, snapshot) {
             return Column(
@@ -321,7 +321,7 @@ class _PiggyDashboardScreenState extends State<PiggyDashboardScreen> {
                     icon: Icons.notifications_none_rounded,
                     title: 'All caught up',
                     message:
-                        'Finance alerts from TESS platform notifications will appear here.',
+                        'Upcoming bills and pending reminders appear here.',
                   )
                 else
                   ConstrainedBox(
@@ -498,3 +498,4 @@ class _PiggyDashboardScreenState extends State<PiggyDashboardScreen> {
     );
   }
 }
+

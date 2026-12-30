@@ -858,6 +858,24 @@ class PiggyLocalLedgerRepository {
     }
   }
 
+  /// Current actionable alerts derived from local records. No OS-push scheduler.
+  Future<List<Map<String,dynamic>>> listLocalNotifications({DateTime? referenceDate}) async {
+    final now=referenceDate??DateTime.now();
+    final cutoff=_fmtDate(now.add(const Duration(days:7)));
+    final reminders=await _db.query('piggy_reminders',
+      where:"user_id=? AND status='PENDING' AND reminder_date<=?",
+      whereArgs:[defaultUserId,cutoff],orderBy:'reminder_date ASC');
+    final bills=await _db.query('piggy_bills',
+      where:"user_id=? AND status IN ('SCHEDULED','CONFIRMED','OVERDUE') AND due_date<=?",
+      whereArgs:[defaultUserId,cutoff],orderBy:'due_date ASC');
+    return [
+      ...reminders.map((r)=><String,dynamic>{'id':r['id'],'title':r['title'],
+        'message':'Reminder: ${r['reminder_date']}${r['reminder_time']==null?'':' · ${r['reminder_time']}'}'}),
+      ...bills.map((r)=><String,dynamic>{'id':r['id'],'title':r['name'],
+        'message':'Bill: ₹${r['amount']} due ${r['due_date']}'}),
+    ];
+  }
+
   Future<TransactionModel> createTransaction({
     required String title,
     required String amount,
@@ -1207,7 +1225,7 @@ class PiggyLocalLedgerRepository {
       upcomingBills: const [],
       recentTransactions: recentRows,
       insights: const [],
-      notificationsUnreadCount: 0,
+      notificationsUnreadCount: (await listLocalNotifications(referenceDate: now)).length,
       categoryBreakdown: categoryBreakdown,
     );
   }

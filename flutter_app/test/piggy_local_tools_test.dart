@@ -54,6 +54,14 @@ void main(){
       final date=DateTime.now().toIso8601String().split('T').first;
       expect((await tools.getHealthScore()).band,'Insufficient Data');
       expect((await tools.getIntelligenceOverview()).hasSufficientData,isFalse);
+      final user=PiggyLocalLedgerRepository.defaultUserId;
+      await source.db.insert('piggy_reminders',{'id':'r','user_id':user,'title':'Pay rent','reminder_date':date,
+        'created_at':DateTime.now().toIso8601String(),'updated_at':DateTime.now().toIso8601String()});
+      final alertLedger=PiggyLocalLedgerRepository(source);
+      expect((await alertLedger.listLocalNotifications()).single['title'],'Pay rent');
+      expect((await alertLedger.fetchDashboardData()).notificationsUnreadCount,1);
+      await source.db.update('piggy_reminders',{'status':'COMPLETED'},where:'id=?',whereArgs:['r']);
+      expect(await alertLedger.listLocalNotifications(),isEmpty);
       final item=await tools.createWishlistItem(name:'Book',estimatedPrice:'250',desiredPurchaseDate:date);
       expect((await tools.listPurchasePlans()).single.wishlistItemId,item.id);
       final bought=await tools.completeWishlistPurchase(item.id,actualPrice:'240.25');

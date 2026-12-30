@@ -328,13 +328,13 @@ class PiggyLocalToolsService extends PiggyApiService {
     final start=_parseDay(row['start_date'] as String);
     final today=_parseDay(_date());
     final frozen=row['status']=='PAUSED'?row['paused_at']:row['status']=='ENDED'?row['ended_at']:null;
-    final ref=frozen==null?today:_parseDay((frozen as String).substring(0,10));
+    final ref=frozen==null?today:_parseDay(_day(DateTime.parse(frozen as String).toLocal()));
     final jar=row['linked_jar_id'];
     final activities=await _db.query('piggy_jar_activities',where:"user_id=? AND activity_type='CONTRIBUTION' AND is_reversed=0"+(jar==null?'':' AND jar_id=?'),
       whereArgs:[_user,if(jar!=null)jar]);
     final byDate=<String,Decimal>{};
     for(final a in activities) {
-      final date=(a['created_at'] as String).substring(0,10);
+      final date=_day(DateTime.parse(a['created_at'] as String).toLocal());
       byDate.update(date,(v)=>v+_d(a['amount']),ifAbsent:()=>_d(a['amount']));
     }
     final minimum=_d(row['min_amount']);
