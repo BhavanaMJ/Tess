@@ -1,3 +1,4 @@
+import '../../../data/local/piggy_local_tools_service.dart';
 import 'package:flutter/material.dart';
 import 'package:tess/piggy/features/dashboard/controllers/piggy_dashboard_controller.dart';
 import 'package:tess/piggy/features/dashboard/models/dashboard_models.dart';
@@ -28,7 +29,9 @@ class _WhatIfSimulatorScreenState extends State<WhatIfSimulatorScreen> {
   @override
   void initState() {
     super.initState();
-    _api = widget.apiService ?? PiggyApiService();
+    _api = widget.controller.localRepository != null
+        ? PiggyLocalToolsService(widget.controller.localRepository!)
+        : widget.apiService ?? PiggyApiService();
     _load();
   }
 
@@ -236,4 +239,5 @@ class _WhatIfSimulatorScreenState extends State<WhatIfSimulatorScreen> {
     );
   }
 }
+
 

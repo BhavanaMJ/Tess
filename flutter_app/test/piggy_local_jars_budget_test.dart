@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:decimal/decimal.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -9,6 +10,8 @@ import 'package:tess/piggy/data/local/piggy_local_budget_repository.dart';
 import 'package:tess/piggy/data/local/piggy_local_jars_repository.dart';
 import 'package:tess/piggy/data/local/piggy_local_ledger_repository.dart';
 import 'package:tess/piggy/features/dashboard/controllers/piggy_dashboard_controller.dart';
+
+import 'package:tess/piggy/features/dashboard/screens/savings_goals_screen.dart';
 
 void main() {
   sqfliteFfiInit();
@@ -92,6 +95,43 @@ void main() {
       await ds2.close();
     });
 
+    testWidgets('Create savings jar dialog validates and saves to local DB',
+        (tester) async {
+      final controller = PiggyDashboardController(localRepository: ledgerRepo);
+      Future<void> waitFor(Finder finder) async {
+        for (var i = 0; i < 100; i++) {
+          await tester.runAsync(() => Future<void>.delayed(
+              const Duration(milliseconds: 50)));
+          await tester.pump(const Duration(milliseconds: 50));
+          if (finder.evaluate().isNotEmpty) return;
+        }
+        fail('Timed out waiting for $finder');
+      }
+
+      await tester.pumpWidget(MaterialApp(
+          home: SavingsGoalsScreen(controller: controller)));
+      await waitFor(find.text('No savings jars yet'));
+      await tester.tap(find.byTooltip('Create Goal'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Create'));
+      await tester.pumpAndSettle();
+      expect(find.text('Enter a name'), findsOneWidget);
+      await tester.enterText(
+          find.widgetWithText(TextFormField, 'Goal Name'), 'Phone Test Jar');
+      await tester.enterText(
+          find.widgetWithText(TextFormField, 'Target Amount (₹)'), '1000');
+      await tester.enterText(
+          find.widgetWithText(TextFormField, 'Initial Saved Amount (₹)'), '25');
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Create'));
+      await waitFor(find.text('Phone Test Jar'));
+      final saved = await tester.runAsync(() => jarsRepo.listJars());
+      expect(saved, hasLength(1));
+      expect(saved!.single.savedAmount, '25.00');
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      controller.dispose();
+    });
+
     test('PiggyDashboardController.createSavingsJar works locally with zero HTTP calls', () async {
       final controller = PiggyDashboardController(localRepository: ledgerRepo);
       await controller.createSavingsJar(
@@ -104,6 +144,16 @@ void main() {
       expect(jars.first.name, 'Emergency Test Jar');
       expect(jars.first.targetAmount, '10000.00');
       expect(jars.first.savedAmount, '500.00');
+      expect((await jarsRepo.listJarActivities(jars.first.id)).length, 1);
+      expect(controller.data!.savingsGoals.totalSaved, '500.00');
+      await controller.updateSavingsJar(jars.first.id, name: 'Renamed');
+      expect((await jarsRepo.getJar(jars.first.id))!.name, 'Renamed');
+      await controller.deleteSavingsJar(jars.first.id);
+      expect((await jarsRepo.getJar(jars.first.id))!.status, 'ARCHIVED');
+      expect(controller.data!.savingsGoals.activeCount, 0);
+      await expectLater(() => jarsRepo.createJar(name: 'Bad', targetAmount: '100', initialSavedAmount: '-1'), throwsArgumentError);
+      expect((await jarsRepo.listJars()).length, 1);
+      controller.dispose();
     });
   });
 
@@ -143,6 +193,12 @@ void main() {
       final p1 = (await budgetRepo.getBudgetPlan(plan.id))!;
       expect(p1.actualSpending, '1500.00');
       expect(p1.remainingAmount, '3500.00');
+      expect(p1.categorySummaries.single.actualSpending, '1500.00');
+      expect(p1.categorySummaries.single.effectiveLimit, '2000.00');
+      final dashboard = await ledgerRepo.fetchDashboardData(referenceDate: DateTime(2026, 12, 15));
+      expect(dashboard.budget.hasBudget, isTrue);
+      expect(dashboard.budget.actualSpending, '1500.00');
+      expect(dashboard.budget.categoryHighlights.single.actualSpending, '1500.00');
 
       // Edit expense to ₹4,500 -> 90% -> WARNING
       await ledgerRepo.updateTransaction(tx.id, amount: '4500.00');

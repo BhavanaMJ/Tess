@@ -1,0 +1,6 @@
+appId: ai.tess.companion.flutter.piggy
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Dashboard"
+    timeout: 30000
