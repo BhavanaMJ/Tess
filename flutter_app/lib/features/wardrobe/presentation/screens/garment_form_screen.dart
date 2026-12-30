@@ -115,6 +115,11 @@ class _GarmentFormScreenState extends State<GarmentFormScreen> {
   @override
   void initState() {
     super.initState();
+    for(final category in widget.controller.categories) {
+      if(!_commonCategories.any((c)=>c.toLowerCase()==category.name.toLowerCase())) {
+        _commonCategories.add(category.name);
+      }
+    }
     final g = widget.garment;
 
     _nameController = TextEditingController(text: g?.name ?? '');
@@ -251,8 +256,6 @@ class _GarmentFormScreenState extends State<GarmentFormScreen> {
       }
 
       final garmentToSave = Garment(
-        id: widget.garment?.id ??
-            'CLO-${DateTime.now().millisecondsSinceEpoch % 100000}',
         id: garmentId,
         userId: widget.garment?.userId ?? widget.userId,
         name: _nameController.text.trim(),
@@ -260,9 +263,6 @@ class _GarmentFormScreenState extends State<GarmentFormScreen> {
         subcategory: _subcategoryController.text.trim().isEmpty
             ? null
             : _subcategoryController.text.trim(),
-        originalImageRef: widget.garment?.originalImageRef,
-        processedImageRef: widget.garment?.processedImageRef,
-        thumbnailRef: widget.garment?.thumbnailRef,
         originalImageRef: originalRef,
         processedImageRef: processedRef,
         thumbnailRef: thumbnailRef,

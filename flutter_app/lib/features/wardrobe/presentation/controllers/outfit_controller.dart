@@ -1,3 +1,6 @@
+import '../../data/local/attire_local_outfit_repository.dart';
+import '../../data/repositories/wardrobe_repository_impl.dart';
+import '../../domain/entities/garment.dart';
 import 'package:flutter/foundation.dart';
 import '../../domain/entities/outfit.dart';
 import '../../domain/entities/outfit_recommendation.dart';
@@ -5,6 +8,13 @@ import '../../domain/repositories/outfit_repository.dart';
 
 class OutfitController extends ChangeNotifier {
   final OutfitRepository _repository;
+  bool _disposed = false;
+
+  @override
+  void notifyListeners() { if (!_disposed) super.notifyListeners(); }
+
+  @override
+  void dispose() { _disposed = true; super.dispose(); }
 
   bool _isLoading = false;
   String? _errorMessage;
@@ -25,6 +35,10 @@ class OutfitController extends ChangeNotifier {
 
   OutfitController({required OutfitRepository repository})
       : _repository = repository;
+
+  Future<List<Garment>> loadGarments() => _repository is AttireLocalOutfitRepository
+      ? (_repository as AttireLocalOutfitRepository).garments()
+      : WardrobeRepositoryImpl().getGarments();
 
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
@@ -287,3 +301,4 @@ class OutfitController extends ChangeNotifier {
     }
   }
 }
+

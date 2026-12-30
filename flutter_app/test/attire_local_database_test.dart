@@ -1,3 +1,5 @@
+import 'package:tess/features/wardrobe/data/local/attire_local_outfit_repository.dart';
+import 'package:tess/features/wardrobe/data/local/attire_local_laundry_repository.dart';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -68,6 +70,132 @@ void main() {
       updatedAt: now,
     );
   }
+
+  test('styling includes dresses and ethnic separates but excludes dirty garments', () async {
+    final db = AttireDatabase();
+    await db.open(overridePath: dbPath, factory: ffiFactory);
+    final ds = AttireLocalDataSource(database: db);
+    await ds.upsertGarment(buildGarment(id:'kurta',name:'Kurta',category:'Ethnic wear',subcategory:'Kurtas',color:'Red'));
+    await ds.upsertGarment(buildGarment(id:'pants',name:'Pants',category:'Bottoms',color:'White'));
+    await ds.upsertGarment(buildGarment(id:'dress',name:'Dress',category:'Dresses',color:'Blue'));
+    await ds.upsertGarment(buildGarment(id:'dirty',name:'Dirty',category:'Bottoms',laundryStatus:null));
+    final repo = AttireLocalOutfitRepository(ds,'user-1');
+    final recs = await repo.generateRecommendations();
+    expect(recs.map((r)=>r.garmentIds.toSet()), containsAll([{'kurta','pants'},{'dress'}]));
+    expect(recs.expand((r)=>r.garmentIds), isNot(contains('dirty')));
+    expect((await repo.generateRecommendations(colorPalette:'Blue')).single.garmentIds, ['dress']);
+    expect((await repo.generateGuidedStyling('kurta')).single.garmentIds, ['kurta','pants']);
+    await db.close();
+  });
+
+  test('outfit calendar persists, confirms once, corrects and undoes atomically', () async {
+    final db=AttireDatabase();
+    await db.open(overridePath:dbPath,factory:ffiFactory,targetVersion:3);
+    var ds=AttireLocalDataSource(database:db);
+    await ds.upsertGarment(buildGarment(id:'outfit-top',name:'Top'));
+    await ds.upsertGarment(buildGarment(id:'outfit-bottom',name:'Bottom',category:'Bottoms'));
+    await db.close();
+    final upgraded=AttireDatabase();
+    await upgraded.open(overridePath:dbPath,factory:ffiFactory);
+    ds=AttireLocalDataSource(database:upgraded);
+    var repo=AttireLocalOutfitRepository(ds,'user-1');
+    final date=DateTime.now().subtract(const Duration(days:1));
+    final outfit=await repo.createOutfit(name:'Work look',occasion:'Work',garmentIds:['outfit-top','outfit-bottom']);
+    expect(outfit.items.map((item)=>item.name),['Top','Bottom']);
+    expect((await repo.generateGuidedStyling('outfit-top')).single.garmentIds,contains('outfit-bottom'));
+    expect(await AttireLocalOutfitRepository(ds,'other').getOutfits(),isEmpty);
+    final plan=await repo.createPlan(outfitId:outfit.id,plannedDate:date,occasion:'Work');
+    expect((await ds.getGarmentById('outfit-top',userId:'user-1'))!.wearCount,0);
+    final wear=await repo.recordActualWear(planId:plan.id,actualWornDate:date,idempotencyKey:'same');
+    expect((await repo.recordActualWear(planId:plan.id,actualWornDate:date,idempotencyKey:'same')).id,wear.id);
+    expect((await repo.getDayDetail(date)).plans.single.isWorn,isTrue);
+    expect((await ds.getGarmentById('outfit-top',userId:'user-1'))!.wearCount,1);
+    expect((await ds.getGarmentById('outfit-top',userId:'user-1'))!.laundryStatus,LaundryStatus.clean);
+    await upgraded.close();
+    final reopened=AttireDatabase();
+    await reopened.open(overridePath:dbPath,factory:ffiFactory);
+    ds=AttireLocalDataSource(database:reopened);
+    repo=AttireLocalOutfitRepository(ds,'user-1');
+    expect((await repo.getOutfit(outfit.id)).wearCount,1);
+    expect((await repo.getOutfitHistory()).single.id,wear.id);
+    final corrected=date.subtract(const Duration(days:2));
+    await repo.updateActualWear(wearId:wear.id,actualWornDate:corrected);
+    expect((await repo.getDayDetail(date)).actualWears,isEmpty);
+    expect((await repo.getDayDetail(corrected)).actualWears.single.id,wear.id);
+    expect((await ds.listConfirmedWears('outfit-top',userId:'user-1')).length,1);
+    await repo.deleteActualWear(wear.id);
+    expect((await repo.getOutfit(outfit.id)).wearCount,0);
+    expect((await ds.getGarmentById('outfit-top',userId:'user-1'))!.wearCount,0);
+    expect((await ds.getGarmentById('outfit-bottom',userId:'user-1'))!.lastWornDate,isNull);
+    expect((await repo.getDayDetail(date)).plans.single.isWorn,isFalse);
+    expect((await repo.getWeather(date)).isForecastAvailable,isFalse);
+    await reopened.close();
+  });
+
+  test('custom categories are user scoped and cannot orphan garments', () async {
+    final db=AttireDatabase();await db.open(overridePath:dbPath,factory:ffiFactory);
+    final ds=AttireLocalDataSource(database:db);
+    await ds.manageCustomCategory('user-1',name:'Formal');
+    final cat=(await ds.getCategories(userId:'user-1')).firstWhere((c)=>c.name=='Formal');
+    await ds.upsertGarment(buildGarment(id:'CAT-1',name:'Suit',category:'Formal'));
+    await expectLater(ds.manageCustomCategory('other',id:cat.id,name:'Wrong'),throwsA(isA<AttireDatabaseException>()));
+    await ds.manageCustomCategory('user-1',id:cat.id,name:'Office');
+    expect((await ds.getGarmentById('CAT-1',userId:'user-1'))!.mainCategory,'Office');
+    await expectLater(ds.manageCustomCategory('user-1',id:cat.id,remove:true),throwsA(isA<AttireDatabaseException>()));
+    expect((await ds.getCategories(userId:'other')).where((c)=>c.name=='Office'),isEmpty);
+    await db.close();
+  });
+
+  test('local laundry batch persists and completion increments wash count only once', () async {
+    final db=AttireDatabase();
+    await db.open(overridePath:dbPath,factory:ffiFactory);
+    final ds=AttireLocalDataSource(database:db);
+    await ds.upsertGarment(buildGarment(id:'LAUNDRY-1',name:'Top'));
+    final repo=AttireLocalLaundryRepository(ds,'user-1');
+    final batch=await repo.createBatch(['LAUNDRY-1']);
+    expect((await repo.getLaundryStats()).washingCount,1);
+    await repo.advanceBatchStatus(batch.id,'DRYING');
+    await db.close();
+    final reopened=AttireDatabase();
+    await reopened.open(overridePath:dbPath,factory:ffiFactory);
+    final persisted=AttireLocalLaundryRepository(AttireLocalDataSource(database:reopened),'user-1');
+    expect((await persisted.getBatch(batch.id))!.status,'DRYING');
+    await persisted.advanceBatchStatus(batch.id,'COMPLETED');
+    await persisted.advanceBatchStatus(batch.id,'COMPLETED');
+    final items=await persisted.getLaundryItems();
+    expect(items.single.washCount,1);
+    expect(items.single.laundryStatus,LaundryStatus.clean);
+    expect(items.single.activeBatchId,isNull);
+    expect(await persisted.getGarmentLaundryHistory('LAUNDRY-1'),hasLength(3));
+    expect(await AttireLocalLaundryRepository(AttireLocalDataSource(database:reopened),'other').getBatches(),isEmpty);
+    await reopened.close();
+  });
+
+  test('confirmed wears count separately, persist, preserve laundry and isolate users', () async {
+    final db = AttireDatabase();
+    await db.open(overridePath: dbPath, factory: ffiFactory);
+    final ds = AttireLocalDataSource(database: db);
+    await ds.upsertGarment(buildGarment(id: 'WEAR-1', name: 'Shirt', price: 300));
+    final time = DateTime.now().toUtc().subtract(const Duration(days: 2));
+    await ds.recordConfirmedWear('WEAR-1', userId: 'user-1', wornAt: time);
+    final updated = await ds.recordConfirmedWear('WEAR-1', userId: 'user-1',
+        wornAt: time.add(const Duration(hours: 1)));
+    expect(updated.wearCount, 2);
+    expect(updated.laundryStatus, LaundryStatus.clean);
+    expect(updated.washCount, 0);
+    expect(await ds.listConfirmedWears('WEAR-1', userId: 'other'), isEmpty);
+    await expectLater(() => ds.recordConfirmedWear('WEAR-1', userId: 'other'),
+        throwsA(isA<AttireDatabaseException>()));
+    await db.close();
+    final reopened = AttireDatabase();
+    await reopened.open(overridePath: dbPath, factory: ffiFactory);
+    final persisted = AttireLocalDataSource(database: reopened);
+    expect((await persisted.getGarmentById('WEAR-1', userId: 'user-1'))!.wearCount, 2);
+    expect(await persisted.listConfirmedWears('WEAR-1', userId: 'user-1'), hasLength(2));
+    await persisted.deleteGarment('WEAR-1', userId: 'user-1');
+    expect(await persisted.listConfirmedWears('WEAR-1', userId: 'user-1'), hasLength(2));
+    await reopened.close();
+  });
 
   group('Attire Local SQLite & Night 1 WRD-01..WRD-09', () {
     test(
@@ -373,11 +501,21 @@ void main() {
           repository: repo,
         ),
       );
-      await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 50)));
-      await tester.pump();
-
+      // The real SQLite queries run on FFI isolates. Wait for the
+      // loaded dashboard, not just for the first widget frame.
+      for (var i = 0; i < 100; i++) {
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump(const Duration(milliseconds: 50));
+        if (find.byType(RefreshIndicator).evaluate().isNotEmpty &&
+            find.byType(CircularProgressIndicator).evaluate().isEmpty) {
+          break;
+        }
+      }
       expect(find.byType(WardrobeOverviewScreen), findsOneWidget);
+      expect(find.byType(RefreshIndicator), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
       await tester.runAsync(() => db.close());
     });
   });

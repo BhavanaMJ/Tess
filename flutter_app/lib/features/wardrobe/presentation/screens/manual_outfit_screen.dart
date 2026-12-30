@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import '../../data/repositories/wardrobe_repository_impl.dart';
 import '../../domain/entities/garment.dart';
 import '../../domain/entities/outfit.dart';
 import '../controllers/outfit_controller.dart';
@@ -45,8 +44,7 @@ class _ManualOutfitScreenState extends State<ManualOutfitScreen> {
   Future<void> _loadGarments() async {
     setState(() => _isLoading = true);
     try {
-      final repo = WardrobeRepositoryImpl();
-      final items = await repo.getGarments();
+      final items = await widget.controller.loadGarments();
       if (mounted) {
         setState(() {
           _allGarments = items;
@@ -332,3 +330,4 @@ class _ManualOutfitScreenState extends State<ManualOutfitScreen> {
     );
   }
 }
+
