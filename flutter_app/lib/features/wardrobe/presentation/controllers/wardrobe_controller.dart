@@ -225,14 +225,16 @@ class WardrobeController extends ChangeNotifier {
     }
   }
 
-  bool get canLogConfirmedWear {
+  AttireWearRepository? get _wearRepository {
     final repo = _repository;
-    return repo is AttireWearRepository && repo.canLogConfirmedWear;
+    return repo is AttireWearRepository ? repo as AttireWearRepository : null;
   }
 
+  bool get canLogConfirmedWear => _wearRepository?.canLogConfirmedWear ?? false;
+
   Future<Garment> recordConfirmedWear(String garmentId) async {
-    final repo = _repository;
-    if (repo is! AttireWearRepository || !repo.canLogConfirmedWear) {
+    final repo = _wearRepository;
+    if (repo == null || !repo.canLogConfirmedWear) {
       throw StateError('Confirmed wear logging is unavailable.');
     }
     final updated = await repo.recordConfirmedWear(garmentId);
@@ -243,8 +245,8 @@ class WardrobeController extends ChangeNotifier {
   }
 
   Future<List<DateTime>> listConfirmedWears(String garmentId) async {
-    final repo = _repository;
-    if (repo is! AttireWearRepository || !repo.canLogConfirmedWear) {
+    final repo = _wearRepository;
+    if (repo == null || !repo.canLogConfirmedWear) {
       throw StateError('Persistent wear history is unavailable.');
     }
     return repo.listConfirmedWears(garmentId);
