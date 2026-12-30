@@ -399,11 +399,21 @@ void main() {
           repository: repo,
         ),
       );
-      await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 50)));
-      await tester.pump();
-
+      // The real SQLite queries run on FFI isolates. Wait for the
+      // loaded dashboard, not just for the first widget frame.
+      for (var i = 0; i < 100; i++) {
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump(const Duration(milliseconds: 50));
+        if (find.byType(RefreshIndicator).evaluate().isNotEmpty &&
+            find.byType(CircularProgressIndicator).evaluate().isEmpty) {
+          break;
+        }
+      }
       expect(find.byType(WardrobeOverviewScreen), findsOneWidget);
+      expect(find.byType(RefreshIndicator), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
       await tester.runAsync(() => db.close());
     });
   });

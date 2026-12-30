@@ -10,6 +10,18 @@ import '../../domain/repositories/wardrobe_repository.dart';
 /// Coordinates reactive inventory, multi-factor filtering, search, sorting, and telemetry.
 class WardrobeController extends ChangeNotifier {
   final WardrobeRepository _repository;
+  bool _disposed = false;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
 
   bool _isLoading = false;
   String? _errorMessage;
