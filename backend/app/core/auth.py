@@ -1,3 +1,4 @@
+import os
 from collections import namedtuple
 from typing import Any, Optional
 from fastapi import Depends, HTTPException, status
@@ -13,6 +14,10 @@ _DEV_STATIC_TOKENS = ("dev-token", "mock-token", "mock_jwt_token", "mock_jwt_tok
 
 def _resolve_dev_user(token: str) -> Optional[Any]:
     """Resolves local development/test tokens without calling Supabase."""
+    # Never accept synthetic identities in a hosted deployment. Local testing
+    # must explicitly opt in; this does not alter real Supabase JWT validation.
+    if os.environ.get("TESS_ALLOW_DEV_TOKENS") != "1":
+        return None
     if token in _DEV_STATIC_TOKENS or token.startswith("dev_") or token.startswith("dev-"):
         uid = "d6dd3895-95c9-414b-8f08-863ba3985492" if token == "dev-token" else f"user-{token}"
         return _DevUser(id=uid, email=f"{token}@tess.local")
@@ -89,3 +94,4 @@ def get_optional_user_id(
     except Exception:
         pass
     return None
+
