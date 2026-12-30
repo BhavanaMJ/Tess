@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:tess/orna/data/local/orna_database.dart';
 import 'package:tess/orna/data/local/orna_local_repository.dart';
+import 'package:tess/orna/features/controller/orna_controller.dart';
 import 'package:tess/orna/data/local/orna_photo_storage.dart';
 
 import 'database/sqflite_test_helper.dart';
@@ -56,6 +57,22 @@ void main() {
     final persisted = OrnaLocalRepository(database: reopened);
     expect(await persisted.listWearHistory(itemId: ring.id), hasLength(2));
     await reopened.close();
+  });
+
+  test('structured catalogue filters combine with text search', () async {
+    await repo.createItem(name:'Gold Emerald Ring',metalDetails:const OrnaMetalInput(metalType:'Gold'),
+      gemstoneDetails:[const OrnaGemstoneInput(stoneType:'Emerald')]);
+    await repo.createItem(name:'Silver Ring',metalDetails:const OrnaMetalInput(metalType:'Silver'));
+    final controller=OrnaController(repository:repo);
+    await controller.loadAll();
+    controller.setSearchQuery('ring');
+    controller.setStructuredFilters(metal:'Gold',gemstone:'Emerald');
+    expect(controller.items.single.name,'Gold Emerald Ring');
+    controller.setStructuredFilters(withPhotos:true);
+    expect(controller.items,isEmpty);
+    controller.setStructuredFilters();
+    expect(controller.items,hasLength(2));
+    controller.dispose();
   });
 
   test('correct and undo multi-piece wear without changing the jewellery', () async {
