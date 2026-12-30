@@ -1,3 +1,4 @@
+import 'package:tess/piggy/data/local/piggy_local_tools_service.dart';
 import 'package:flutter/material.dart';
 import 'package:tess/piggy/theme/piggy_colors.dart';
 import 'package:tess/piggy/theme/piggy_spacing.dart';
@@ -30,7 +31,9 @@ class _FinancialIntelligenceScreenState
   @override
   void initState() {
     super.initState();
-    _api = widget.apiService ?? PiggyApiService();
+    _api = widget.controller.localRepository != null
+        ? PiggyLocalToolsService(widget.controller.localRepository!)
+        : widget.apiService ?? PiggyApiService();
     _load();
   }
 
@@ -245,3 +248,4 @@ class _FinancialIntelligenceScreenState
     );
   }
 }
+

@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import '../../data/local/attire_image_storage.dart';
 import '../../domain/entities/garment.dart';
 import '../../domain/entities/laundry_status.dart';
 import '../controllers/wardrobe_controller.dart';
 import '../theme/wardrobe_theme.dart';
+import '../widgets/garment_image_placeholder.dart';
 
 /// Screen for adding or editing a garment in the digital wardrobe.
 /// Features category-sensitive attributes, validation, and dark spatial styling.
@@ -45,6 +48,12 @@ class _GarmentFormScreenState extends State<GarmentFormScreen> {
   bool _isFavorite = false;
   bool _isSubmitting = false;
   String? _errorMessage;
+
+  // Optional Garment Image State (WRD-02)
+  final ImagePicker _imagePicker = ImagePicker();
+  final AttireImageStorage _imageStorage = const AttireImageStorage();
+  String? _pendingPickedImagePath;
+  bool _imageRemoved = false;
 
   final List<String> _commonCategories = [
     'Tops',
@@ -106,6 +115,11 @@ class _GarmentFormScreenState extends State<GarmentFormScreen> {
   @override
   void initState() {
     super.initState();
+    for(final category in widget.controller.categories) {
+      if(!_commonCategories.any((c)=>c.toLowerCase()==category.name.toLowerCase())) {
+        _commonCategories.add(category.name);
+      }
+    }
     final g = widget.garment;
 
     _nameController = TextEditingController(text: g?.name ?? '');
@@ -130,6 +144,14 @@ class _GarmentFormScreenState extends State<GarmentFormScreen> {
 
     if (g != null) {
       _selectedCategory = g.mainCategory;
+      final matched = _commonCategories.firstWhere(
+        (c) => c.toLowerCase() == g.mainCategory.toLowerCase(),
+        orElse: () {
+          _commonCategories.add(g.mainCategory);
+          return g.mainCategory;
+        },
+      );
+      _selectedCategory = matched;
       _selectedLaundryStatus = g.laundryStatus;
       _isFavorite = g.isFavorite;
     }
@@ -154,6 +176,47 @@ class _GarmentFormScreenState extends State<GarmentFormScreen> {
     super.dispose();
   }
 
+  String? get _previewImageRef {
+    if (_imageRemoved) return null;
+    if (_pendingPickedImagePath != null) return _pendingPickedImagePath;
+    return widget.garment?.displayImageRef;
+  }
+
+  Future<void> _pickImage(ImageSource source) async {
+    try {
+      final picked = await _imagePicker.pickImage(
+        source: source,
+        maxWidth: 1600,
+        maxHeight: 1600,
+        imageQuality: 88,
+      );
+      if (picked == null) return;
+      if (!mounted) return;
+      setState(() {
+        _pendingPickedImagePath = picked.path;
+        _imageRemoved = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: WardrobeTheme.elevatedSurface,
+          content: Text(
+            'Could not select image: $e',
+            style: TextStyle(color: WardrobeTheme.textPrimary),
+          ),
+        ),
+      );
+    }
+  }
+
+  void _removeImage() {
+    setState(() {
+      _pendingPickedImagePath = null;
+      _imageRemoved = true;
+    });
+  }
+
   Future<void> _handleSave() async {
     if (!_formKey.currentState!.validate()) return;
     if (_isSubmitting) return;
@@ -165,6 +228,8 @@ class _GarmentFormScreenState extends State<GarmentFormScreen> {
 
     try {
       final now = DateTime.now();
+      final garmentId = widget.garment?.id ??
+          'CLO-${DateTime.now().millisecondsSinceEpoch % 100000}';
       final secColors = _secondaryColorsController.text
           .split(',')
           .map((s) => s.trim())
@@ -173,18 +238,34 @@ class _GarmentFormScreenState extends State<GarmentFormScreen> {
 
       final price = double.tryParse(_priceController.text.trim());
 
+      String? originalRef =
+          _imageRemoved ? null : widget.garment?.originalImageRef;
+      String? processedRef =
+          _imageRemoved ? null : widget.garment?.processedImageRef;
+      String? thumbnailRef =
+          _imageRemoved ? null : widget.garment?.thumbnailRef;
+
+      if (_pendingPickedImagePath != null) {
+        final persistedPath = await _imageStorage.persistPickedImage(
+          _pendingPickedImagePath!,
+          garmentId: garmentId,
+        );
+        originalRef = persistedPath;
+        processedRef = persistedPath;
+        thumbnailRef = persistedPath;
+      }
+
       final garmentToSave = Garment(
-        id: widget.garment?.id ??
-            'CLO-${DateTime.now().millisecondsSinceEpoch % 100000}',
+        id: garmentId,
         userId: widget.garment?.userId ?? widget.userId,
         name: _nameController.text.trim(),
         mainCategory: _selectedCategory,
         subcategory: _subcategoryController.text.trim().isEmpty
             ? null
             : _subcategoryController.text.trim(),
-        originalImageRef: widget.garment?.originalImageRef,
-        processedImageRef: widget.garment?.processedImageRef,
-        thumbnailRef: widget.garment?.thumbnailRef,
+        originalImageRef: originalRef,
+        processedImageRef: processedRef,
+        thumbnailRef: thumbnailRef,
         primaryColor: _primaryColorController.text.trim().isEmpty
             ? 'Navy Blue'
             : _primaryColorController.text.trim(),
@@ -209,18 +290,27 @@ class _GarmentFormScreenState extends State<GarmentFormScreen> {
         silhouette: _silhouetteController.text.trim().isEmpty
             ? null
             : _silhouetteController.text.trim(),
+        garmentLength: widget.garment?.garmentLength,
         size: _sizeController.text.trim().isEmpty
             ? null
             : _sizeController.text.trim(),
         brand: _brandController.text.trim().isEmpty
             ? null
             : _brandController.text.trim(),
+        purchaseDate: widget.garment?.purchaseDate,
         purchasePrice: price,
+        occasions: widget.garment?.occasions ?? const [],
+        seasons: widget.garment?.seasons ?? const [],
         laundryStatus: _selectedLaundryStatus,
         isFavorite: _isFavorite,
         notes: _notesController.text.trim().isEmpty
             ? null
             : _notesController.text.trim(),
+        wearCount: widget.garment?.wearCount ?? 0,
+        washCount: widget.garment?.washCount ?? 0,
+        lastWornDate: widget.garment?.lastWornDate,
+        lastWashedDate: widget.garment?.lastWashedDate,
+        activeBatchId: widget.garment?.activeBatchId,
         createdAt: widget.garment?.createdAt ?? now,
         updatedAt: now,
       );
@@ -349,6 +439,8 @@ class _GarmentFormScreenState extends State<GarmentFormScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              _buildImageSection(),
+              const SizedBox(height: 16),
               if (_errorMessage != null) ...[
                 Container(
                   padding: const EdgeInsets.all(12),
@@ -713,6 +805,91 @@ class _GarmentFormScreenState extends State<GarmentFormScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildImageSection() {
+    final previewRef = _previewImageRef;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: WardrobeTheme.spatialSurface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: WardrobeTheme.border),
+      ),
+      child: Row(
+        children: [
+          GarmentImagePlaceholder(
+            imageUrl: previewRef,
+            category: _selectedCategory,
+            width: 84,
+            height: 84,
+            borderRadius: 10,
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'GARMENT PHOTO (OPTIONAL)',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.0,
+                    color: WardrobeTheme.textMuted,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () => _pickImage(ImageSource.gallery),
+                      icon: const Icon(Icons.photo_library_outlined, size: 16),
+                      label: const Text('Gallery',
+                          style: TextStyle(fontSize: 12)),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: WardrobeTheme.electricCyan,
+                        side: BorderSide(color: WardrobeTheme.border),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 6),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => _pickImage(ImageSource.camera),
+                      icon: const Icon(Icons.camera_alt_outlined, size: 16),
+                      label:
+                          const Text('Camera', style: TextStyle(fontSize: 12)),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: WardrobeTheme.textPrimary,
+                        side: BorderSide(color: WardrobeTheme.border),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 6),
+                      ),
+                    ),
+                    if (previewRef != null)
+                      TextButton.icon(
+                        onPressed: _removeImage,
+                        icon: Icon(Icons.delete_outline,
+                            size: 16, color: WardrobeTheme.statusCritical),
+                        label: Text('Remove',
+                            style: TextStyle(
+                                fontSize: 12,
+                                color: WardrobeTheme.statusCritical)),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 6),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -1,3 +1,6 @@
+import '../../../piggy/app/piggy_shell_screen.dart';
+import '../../../piggy/theme/piggy_theme.dart';
+import '../../../orna/app/orna_module_screen.dart';
 import 'package:flutter/material.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../shared/widgets/tess_button.dart';
@@ -296,6 +299,36 @@ class _HomeScreenState extends State<HomeScreen> {
                   ],
                 ),
               ),
+              const SizedBox(height: 16),
+              TessCard(
+                onTap: () => Navigator.push(context,MaterialPageRoute(builder: (ctx) => Theme(
+                  data: Theme.of(ctx).brightness == Brightness.dark ? PiggyTheme.darkTheme : PiggyTheme.lightTheme,
+                  child: const PiggyShellScreen(),
+                ))),
+                child: const Row(children: [
+                  Icon(Icons.savings_outlined, color: Color(0xFFD77C91), size:28),
+                  SizedBox(width:14),
+                  Expanded(child: Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+                    Text('Piggy',style:TextStyle(fontWeight:FontWeight.w700)),
+                    Text('Finance dashboard · Shared backend'),
+                  ])),
+                  Icon(Icons.chevron_right_rounded),
+                ]),
+              ),
+              const SizedBox(height:16),
+              TessCard(
+                onTap: () => Navigator.push(context,
+                    MaterialPageRoute(builder: (_) => const OrnaModuleScreen())),
+                child: const Row(children: [
+                  Icon(Icons.diamond_outlined, color: Color(0xFFB88665), size: 28),
+                  SizedBox(width: 14),
+                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('Orna', style: TextStyle(fontWeight: FontWeight.w700)),
+                    Text(bool.fromEnvironment('TESS_HOSTED_ORNA') ? 'Jewellery catalogue · Shared backend' : 'Jewellery catalogue · Local storage'),
+                  ])),
+                  Icon(Icons.chevron_right_rounded),
+                ]),
+              ),
             ],
           ),
         ),
@@ -303,3 +336,4 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 }
+

@@ -45,3 +45,11 @@ abstract class WardrobeRepository {
   /// Bulk imports an initial inventory batch (e.g. initial 18 garments) idempotently
   Future<int> importInitialInventory(List<Garment> garments);
 }
+
+/// Optional capability for persistent local wear logging. Existing remote
+/// repositories and test doubles do not need to implement it.
+abstract class AttireWearRepository {
+  bool get canLogConfirmedWear;
+  Future<Garment> recordConfirmedWear(String garmentId);
+  Future<List<DateTime>> listConfirmedWears(String garmentId);
+}

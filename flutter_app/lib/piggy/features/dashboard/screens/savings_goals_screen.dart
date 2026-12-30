@@ -73,6 +73,7 @@ class _SavingsGoalsScreenState extends State<SavingsGoalsScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Add Savings to ${jar.name}'),
+        scrollable: true,
         content: Form(
           key: formKey,
           child: TextFormField(
@@ -124,6 +125,7 @@ class _SavingsGoalsScreenState extends State<SavingsGoalsScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Edit Savings Jar'),
+        scrollable: true,
         content: Form(
           key: formKey,
           child: Column(
@@ -140,13 +142,17 @@ class _SavingsGoalsScreenState extends State<SavingsGoalsScreen> {
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 decoration: const InputDecoration(labelText: 'Target Amount (₹)'),
                 validator: (v) {
-                  final val = double.tryParse((v ?? '').trim());
-                  return (val == null || val <= 0) ? 'Enter amount > 0' : null;
+                  final raw = (v ?? '').trim();
+                  final val = double.tryParse(raw);
+                  return !RegExp(r'^\d+(\.\d{1,2})?$').hasMatch(raw) ||
+                          val == null || !val.isFinite || val <= 0
+                      ? 'Enter a positive amount (up to 2 decimals)' : null;
                 },
               ),
               const SizedBox(height: PiggySpacing.md),
               TextFormField(
                 controller: savedCtrl,
+                readOnly: widget.controller.isLocalMode,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 decoration: const InputDecoration(labelText: 'Saved Amount (₹)'),
                 validator: (v) {
@@ -166,7 +172,7 @@ class _SavingsGoalsScreenState extends State<SavingsGoalsScreen> {
                 jar.id,
                 name: nameCtrl.text.trim(),
                 targetAmount: targetCtrl.text.trim(),
-                savedAmount: savedCtrl.text.trim(),
+                savedAmount: widget.controller.isLocalMode ? null : savedCtrl.text.trim(),
               );
               if (ctx.mounted) Navigator.pop(ctx);
               await _loadJars();
@@ -209,6 +215,7 @@ class _SavingsGoalsScreenState extends State<SavingsGoalsScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Create Savings Jar'),
+        scrollable: true,
         content: Form(
           key: formKey,
           child: Column(
@@ -225,8 +232,11 @@ class _SavingsGoalsScreenState extends State<SavingsGoalsScreen> {
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 decoration: const InputDecoration(labelText: 'Target Amount (₹)'),
                 validator: (v) {
-                  final val = double.tryParse((v ?? '').trim());
-                  return (val == null || val <= 0) ? 'Enter amount > 0' : null;
+                  final raw = (v ?? '').trim();
+                  final val = double.tryParse(raw);
+                  return !RegExp(r'^\d+(\.\d{1,2})?$').hasMatch(raw) ||
+                          val == null || !val.isFinite || val <= 0
+                      ? 'Enter a positive amount (up to 2 decimals)' : null;
                 },
               ),
               const SizedBox(height: PiggySpacing.md),
@@ -234,6 +244,12 @@ class _SavingsGoalsScreenState extends State<SavingsGoalsScreen> {
                 controller: savedCtrl,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 decoration: const InputDecoration(labelText: 'Initial Saved Amount (₹)'),
+                validator: (value) {
+                  final raw = (value ?? '').trim();
+                  if (raw.isEmpty) return null;
+                  return RegExp(r'^\d+(\.\d{1,2})?$').hasMatch(raw)
+                      ? null : 'Enter a non-negative amount (up to 2 decimals)';
+                },
               ),
             ],
           ),
@@ -243,13 +259,22 @@ class _SavingsGoalsScreenState extends State<SavingsGoalsScreen> {
           ElevatedButton(
             onPressed: () async {
               if (!(formKey.currentState?.validate() ?? false)) return;
-              await widget.controller.createSavingsJar(
-                name: nameCtrl.text.trim(),
-                targetAmount: targetCtrl.text.trim(),
-                savedAmount: savedCtrl.text.trim().isEmpty ? '0' : savedCtrl.text.trim(),
-              );
-              if (ctx.mounted) Navigator.pop(ctx);
-              await _loadJars();
+              if (widget.controller.isSubmitting) return;
+              try {
+                await widget.controller.createSavingsJar(
+                  name: nameCtrl.text.trim(),
+                  targetAmount: targetCtrl.text.trim(),
+                  savedAmount: savedCtrl.text.trim().isEmpty ? '0' : savedCtrl.text.trim(),
+                );
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (mounted) await _loadJars();
+              } catch (error) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Could not create savings jar: $error')),
+                  );
+                }
+              }
             },
             child: const Text('Create'),
           ),

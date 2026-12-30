@@ -64,13 +64,20 @@ class _PiggyDashboardScreenState extends State<PiggyDashboardScreen> {
     super.dispose();
   }
 
-  Future<void> _openQuickAdd(String initialType, {TransactionModel? existing}) async {
+  Future<void> _openQuickAdd(String initialType,
+      {TransactionModel? existing}) async {
+    List<CategoryModel> categories = const [];
+    try {
+      categories = await _controller.listCategories();
+    } catch (_) {}
+    if (!mounted) return;
     await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       builder: (_) => QuickAddTransactionSheet(
         initialType: initialType,
         existing: existing,
+        availableCategories: categories,
         onSubmit: ({
           required title,
           required amount,
@@ -133,7 +140,9 @@ class _PiggyDashboardScreenState extends State<PiggyDashboardScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(tx.title, style: PiggyTypography.heading(PiggyColors.primaryTextOf(ctx), fontSize: 18)),
+            Text(tx.title,
+                style: PiggyTypography.heading(PiggyColors.primaryTextOf(ctx),
+                    fontSize: 18)),
             const SizedBox(height: PiggySpacing.xs),
             Text(
               '${tx.transactionType} · ${tx.category} · ${PiggyFormatter.formatIsoDate(tx.transactionDate)}',
@@ -142,11 +151,15 @@ class _PiggyDashboardScreenState extends State<PiggyDashboardScreen> {
             const SizedBox(height: PiggySpacing.md),
             Text(
               PiggyFormatter.formatInr(tx.amount),
-              style: PiggyTypography.displayAmount(PiggyColors.primaryTextOf(ctx), fontSize: 24),
+              style: PiggyTypography.displayAmount(
+                  PiggyColors.primaryTextOf(ctx),
+                  fontSize: 24),
             ),
             if (tx.notes != null && tx.notes!.isNotEmpty) ...[
               const SizedBox(height: PiggySpacing.sm),
-              Text(tx.notes!, style: PiggyTypography.body(PiggyColors.secondaryTextOf(ctx))),
+              Text(tx.notes!,
+                  style:
+                      PiggyTypography.body(PiggyColors.secondaryTextOf(ctx))),
             ],
             const SizedBox(height: PiggySpacing.lg),
             Row(
@@ -191,7 +204,9 @@ class _PiggyDashboardScreenState extends State<PiggyDashboardScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(bill.name, style: PiggyTypography.heading(PiggyColors.primaryTextOf(ctx), fontSize: 18)),
+            Text(bill.name,
+                style: PiggyTypography.heading(PiggyColors.primaryTextOf(ctx),
+                    fontSize: 18)),
             const SizedBox(height: PiggySpacing.xs),
             Text(
               'Status: ${bill.effectiveStatus} · Due ${PiggyFormatter.formatIsoDate(bill.dueDate)}',
@@ -200,7 +215,9 @@ class _PiggyDashboardScreenState extends State<PiggyDashboardScreen> {
             const SizedBox(height: PiggySpacing.md),
             Text(
               PiggyFormatter.formatInr(bill.amount),
-              style: PiggyTypography.displayAmount(PiggyColors.primaryTextOf(ctx), fontSize: 24),
+              style: PiggyTypography.displayAmount(
+                  PiggyColors.primaryTextOf(ctx),
+                  fontSize: 24),
             ),
             const SizedBox(height: PiggySpacing.lg),
             if (bill.effectiveStatus != 'PAID')
@@ -229,7 +246,9 @@ class _PiggyDashboardScreenState extends State<PiggyDashboardScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(jar.name, style: PiggyTypography.heading(PiggyColors.primaryTextOf(ctx), fontSize: 18)),
+            Text(jar.name,
+                style: PiggyTypography.heading(PiggyColors.primaryTextOf(ctx),
+                    fontSize: 18)),
             const SizedBox(height: PiggySpacing.sm),
             Text(
               '${PiggyFormatter.formatInr(jar.savedAmount)} saved of ${PiggyFormatter.formatInr(jar.targetAmount)} (${PiggyFormatter.formatPercentage(jar.progressPct)})',
@@ -272,7 +291,9 @@ class _PiggyDashboardScreenState extends State<PiggyDashboardScreen> {
       builder: (ctx) => Padding(
         padding: const EdgeInsets.all(PiggySpacing.lg),
         child: FutureBuilder<List<Map<String, dynamic>>>(
-          future: api.listNotifications(),
+          future: _controller.isLocalMode
+              ? _controller.localRepository!.listLocalNotifications()
+              : api.listNotifications(),
           builder: (context, snapshot) {
             return Column(
               mainAxisSize: MainAxisSize.min,
@@ -280,7 +301,8 @@ class _PiggyDashboardScreenState extends State<PiggyDashboardScreen> {
               children: [
                 Text(
                   'Notifications',
-                  style: PiggyTypography.heading(PiggyColors.primaryTextOf(ctx), fontSize: 18),
+                  style: PiggyTypography.heading(PiggyColors.primaryTextOf(ctx),
+                      fontSize: 18),
                 ),
                 const SizedBox(height: PiggySpacing.md),
                 if (snapshot.connectionState == ConnectionState.waiting)
@@ -298,7 +320,8 @@ class _PiggyDashboardScreenState extends State<PiggyDashboardScreen> {
                   const PiggyEmptyState(
                     icon: Icons.notifications_none_rounded,
                     title: 'All caught up',
-                    message: 'Finance alerts from TESS platform notifications will appear here.',
+                    message:
+                        'Upcoming bills and pending reminders appear here.',
                   )
                 else
                   ConstrainedBox(
@@ -306,21 +329,26 @@ class _PiggyDashboardScreenState extends State<PiggyDashboardScreen> {
                     child: ListView.separated(
                       shrinkWrap: true,
                       itemCount: snapshot.data!.length,
-                      separatorBuilder: (_, __) => const Divider(height: PiggySpacing.md),
+                      separatorBuilder: (_, __) =>
+                          const Divider(height: PiggySpacing.md),
                       itemBuilder: (_, i) {
                         final n = snapshot.data![i];
                         return ListTile(
                           contentPadding: EdgeInsets.zero,
-                          leading: const Icon(Icons.notifications_active_outlined,
+                          leading: const Icon(
+                              Icons.notifications_active_outlined,
                               color: PiggyColors.coralPink),
                           title: Text(
                             n['title']?.toString() ?? 'Alert',
-                            style: PiggyTypography.body(PiggyColors.primaryTextOf(ctx),
-                                fontSize: 14, weight: FontWeight.w600),
+                            style: PiggyTypography.body(
+                                PiggyColors.primaryTextOf(ctx),
+                                fontSize: 14,
+                                weight: FontWeight.w600),
                           ),
                           subtitle: Text(
                             n['message']?.toString() ?? '',
-                            style: PiggyTypography.caption(PiggyColors.secondaryTextOf(ctx),
+                            style: PiggyTypography.caption(
+                                PiggyColors.secondaryTextOf(ctx),
                                 fontSize: 12),
                           ),
                         );
@@ -369,7 +397,10 @@ class _PiggyDashboardScreenState extends State<PiggyDashboardScreen> {
                     onNotificationsTap: _openNotificationsSheet,
                     onSettingsTap: () => Navigator.of(context).push(
                       MaterialPageRoute(
-                        builder: (_) => PiggySettingsScreen(authService: widget.authService),
+                        builder: (_) => PiggySettingsScreen(
+                          authService: widget.authService,
+                          isLocalMode: _controller.isLocalMode,
+                        ),
                       ),
                     ),
                   ),
@@ -428,7 +459,8 @@ class _PiggyDashboardScreenState extends State<PiggyDashboardScreen> {
                     hideBalance: _controller.hideBalance,
                     onOpenBudgetPlanner: () => Navigator.of(context).push(
                       MaterialPageRoute(
-                        builder: (_) => BudgetOverviewScreen(controller: _controller),
+                        builder: (_) =>
+                            BudgetOverviewScreen(controller: _controller),
                       ),
                     ),
                   ),

@@ -7,6 +7,7 @@ import '../../../widgets/piggy_button.dart';
 import '../../../widgets/piggy_card.dart';
 import '../../../widgets/piggy_state_views.dart';
 import '../controllers/piggy_dashboard_controller.dart';
+import '../../../data/local/piggy_local_recurring_repository.dart';
 import '../models/dashboard_models.dart';
 import '../services/piggy_api_service.dart';
 
@@ -26,6 +27,10 @@ class RecurringTransactionsScreen extends StatefulWidget {
 
 class _RecurringTransactionsScreenState extends State<RecurringTransactionsScreen> {
   late final PiggyApiService _api;
+  PiggyLocalRecurringRepository? get _local {
+    final ledger=widget.controller.localRepository;
+    return ledger==null?null:PiggyLocalRecurringRepository(ledger.dataSource);
+  }
   List<RecurringScheduleModel> _schedules = [];
   List<RecurringOccurrenceModel> _pending = [];
   bool _loading = true;
@@ -45,8 +50,8 @@ class _RecurringTransactionsScreenState extends State<RecurringTransactionsScree
       _error = null;
     });
     try {
-      final scheds = await _api.listRecurringSchedules();
-      final pend = await _api.listRecurringOccurrences(status: 'PENDING_APPROVAL');
+      final scheds = await (_local?.listRecurringSchedules() ?? _api.listRecurringSchedules());
+      final pend = await (_local?.listRecurringOccurrences(status: 'PENDING_APPROVAL') ?? _api.listRecurringOccurrences(status: 'PENDING_APPROVAL'));
       if (mounted) {
         setState(() {
           _schedules = scheds;
@@ -198,7 +203,7 @@ class _RecurringTransactionsScreenState extends State<RecurringTransactionsScree
               onPressed: () async {
                 if (!(formKey.currentState?.validate() ?? false)) return;
                 final startStr = startDate.toIso8601String().split('T').first;
-                await _api.createRecurringSchedule(
+                await (_local?.createRecurringSchedule(title:titleCtrl.text.trim(),transactionType:txType,amount:amtCtrl.text.trim(),category:category,frequency:frequency,startDate:startStr,postingMode:postingMode) ?? _api.createRecurringSchedule(
                   title: titleCtrl.text.trim(),
                   transactionType: txType,
                   amount: amtCtrl.text.trim(),
@@ -206,7 +211,7 @@ class _RecurringTransactionsScreenState extends State<RecurringTransactionsScree
                   frequency: frequency,
                   startDate: startStr,
                   postingMode: postingMode,
-                );
+                ));
                 if (ctx.mounted) Navigator.pop(ctx);
                 await _load();
               },
@@ -235,7 +240,7 @@ class _RecurringTransactionsScreenState extends State<RecurringTransactionsScree
                 : () async {
                     setState(() => _submitting = true);
                     try {
-                      await _api.processDueOccurrences();
+                      await (_local?.processDueOccurrences() ?? _api.processDueOccurrences());
                       await widget.controller.loadDashboard(refresh: true);
                       await _load();
                     } finally {
@@ -305,7 +310,7 @@ class _RecurringTransactionsScreenState extends State<RecurringTransactionsScree
                                             onPressed: () async {
                                               setState(() => _submitting = true);
                                               try {
-                                                await _api.approveOccurrence(occ.id);
+                                                await (_local?.approveOccurrence(occ.id) ?? _api.approveOccurrence(occ.id));
                                                 await widget.controller.loadDashboard(refresh: true);
                                                 await _load();
                                               } finally {
@@ -322,7 +327,7 @@ class _RecurringTransactionsScreenState extends State<RecurringTransactionsScree
                                           onPressed: () async {
                                             setState(() => _submitting = true);
                                             try {
-                                              await _api.skipOccurrence(occ.id);
+                                              await (_local?.skipOccurrence(occ.id) ?? _api.skipOccurrence(occ.id));
                                               await _load();
                                             } finally {
                                               if (mounted) setState(() => _submitting = false);
@@ -376,9 +381,9 @@ class _RecurringTransactionsScreenState extends State<RecurringTransactionsScree
                                   ),
                                   PopupMenuButton<String>(
                                     onSelected: (v) async {
-                                      if (v == 'pause') await _api.pauseRecurringSchedule(s.id);
-                                      if (v == 'resume') await _api.resumeRecurringSchedule(s.id);
-                                      if (v == 'cancel') await _api.cancelRecurringSchedule(s.id);
+                                      if (v == 'pause') await (_local?.pauseRecurringSchedule(s.id) ?? _api.pauseRecurringSchedule(s.id));
+                                      if (v == 'resume') await (_local?.resumeRecurringSchedule(s.id) ?? _api.resumeRecurringSchedule(s.id));
+                                      if (v == 'cancel') await (_local?.cancelRecurringSchedule(s.id) ?? _api.cancelRecurringSchedule(s.id));
                                       await _load();
                                     },
                                     itemBuilder: (_) => [

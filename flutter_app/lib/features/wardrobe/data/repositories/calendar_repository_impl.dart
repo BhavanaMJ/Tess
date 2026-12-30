@@ -37,6 +37,7 @@ class CalendarRepositoryImpl implements CalendarRepository {
       }
       return remote;
     } catch (_) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       // Local fallback
       final plans = _localPlans.values.where((p) => p.plannedDate == dateStr).toList();
       final actuals = _localActualWears.values.where((w) => w.actualWornDate == dateStr).toList();
@@ -58,6 +59,7 @@ class CalendarRepositoryImpl implements CalendarRepository {
     try {
       return await _apiService.getWeekView(startStr);
     } catch (_) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       final days = <CalendarDayDetail>[];
       for (int i = 0; i < 7; i++) {
         final d = startDate.add(Duration(days: i));
@@ -72,6 +74,7 @@ class CalendarRepositoryImpl implements CalendarRepository {
     try {
       return await _apiService.getMonthView(year, month);
     } catch (_) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       final days = <CalendarDayDetail>[];
       final firstDay = DateTime(year, month, 1);
       final nextMonth = month == 12 ? DateTime(year + 1, 1, 1) : DateTime(year, month + 1, 1);
@@ -186,6 +189,7 @@ class CalendarRepositoryImpl implements CalendarRepository {
       }
       return history;
     } catch (_) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       final list = _localActualWears.values.toList();
       list.sort((a, b) => b.actualWornDate.compareTo(a.actualWornDate));
       return list.take(limit).toList();
@@ -201,6 +205,7 @@ class CalendarRepositoryImpl implements CalendarRepository {
       }
       return plans;
     } catch (_) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       final todayStr = _formatDate(DateTime.now());
       final upcoming = _localPlans.values.where((p) => p.plannedDate.compareTo(todayStr) >= 0).toList();
       upcoming.sort((a, b) => a.plannedDate.compareTo(b.plannedDate));
@@ -222,6 +227,7 @@ class CalendarRepositoryImpl implements CalendarRepository {
         windowDays: windowDays,
       );
     } catch (_) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       final recent = _localActualWears.values.where((w) {
         if (w.outfitId != outfitId) return false;
         final wDate = DateTime.tryParse(w.actualWornDate);
@@ -248,6 +254,7 @@ class CalendarRepositoryImpl implements CalendarRepository {
     try {
       return await _apiService.getRecentlyWorn(limit: limit);
     } catch (_) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       return const [];
     }
   }
@@ -257,6 +264,7 @@ class CalendarRepositoryImpl implements CalendarRepository {
     try {
       return await _apiService.getUnusedGarments(daysThreshold: daysThreshold);
     } catch (_) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       return const [];
     }
   }
@@ -293,6 +301,7 @@ class CalendarRepositoryImpl implements CalendarRepository {
         lon: longitude,
       );
     } catch (_) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       final doy = date.difference(DateTime(date.year, 1, 1)).inDays;
       final temp = 18.0 + (doy % 10);
       return WeatherContext(

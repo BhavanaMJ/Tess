@@ -213,9 +213,14 @@ class PiggyLocalBudgetRepository {
           : Decimal.zero;
       return {
         'id': c['id'],
+        'category_id': c['category_id'],
         'category': catName,
-        'limit_amount': catLimit.toStringAsFixed(2),
-        'spent_amount': catSpent.toStringAsFixed(2),
+        'original_limit': catLimit.toStringAsFixed(2),
+        'effective_limit': catLimit.toStringAsFixed(2),
+        'actual_spending': catSpent.toStringAsFixed(2),
+        'status': catPct >= Decimal.fromInt(100)
+            ? 'EXCEEDED'
+            : catPct >= Decimal.fromInt(threshold) ? 'WARNING' : 'NORMAL',
         'remaining_amount': catRem.toStringAsFixed(2),
         'utilization_pct': catPct.toStringAsFixed(2),
       };
@@ -237,7 +242,7 @@ class PiggyLocalBudgetRepository {
       'warning_threshold_pct': threshold,
       'health_status': healthStatus,
       'status': row['status'],
-      'category_limits': catJsonList,
+      'category_summaries': catJsonList,
     });
   }
 }

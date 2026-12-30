@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import '../../data/repositories/wardrobe_repository_impl.dart';
 import '../../domain/entities/garment.dart';
+import '../../domain/entities/outfit.dart';
 import '../../domain/entities/outfit_plan.dart';
 import '../controllers/calendar_controller.dart';
 import '../controllers/outfit_controller.dart';
@@ -32,6 +32,7 @@ class _ActualWearScreenState extends State<ActualWearScreen> {
   late TextEditingController _notesController;
   bool _woreDifferentOutfit = false;
   List<Garment> _garments = [];
+  List<Outfit> _availableOutfits = [];
   final Set<String> _selectedGarmentIds = {};
   bool _loadingGarments = false;
 
@@ -51,10 +52,12 @@ class _ActualWearScreenState extends State<ActualWearScreen> {
   Future<void> _loadGarments() async {
     setState(() => _loadingGarments = true);
     try {
-      final list = await WardrobeRepositoryImpl().getGarments();
+      final list = await widget.controller.loadGarments();
+      final outfits = widget.outfitController?.savedOutfits ?? await widget.controller.loadAvailableOutfits();
       if (mounted) {
         setState(() {
           _garments = list;
+          _availableOutfits = outfits;
           _loadingGarments = false;
         });
       }
@@ -269,7 +272,7 @@ class _ActualWearScreenState extends State<ActualWearScreen> {
                 ],
               ),
               const SizedBox(height: 8),
-              if (widget.outfitController?.savedOutfits.isNotEmpty ?? false)
+              if (_availableOutfits.isNotEmpty)
                 Container(
                   decoration: BoxDecoration(
                     color: WardrobeTheme.spatialSurface,
@@ -277,7 +280,7 @@ class _ActualWearScreenState extends State<ActualWearScreen> {
                     border: Border.all(color: WardrobeTheme.border),
                   ),
                   child: Column(
-                    children: widget.outfitController!.savedOutfits.map((outfit) {
+                    children: _availableOutfits.map((outfit) {
                       final isSelected = _selectedOutfitId == outfit.id;
                       return ListTile(
                         title: Text(
