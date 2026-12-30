@@ -1,3 +1,4 @@
+import '../local/attire_local_outfit_repository.dart';
 import '../local/attire_local_laundry_repository.dart';
 import '../../domain/repositories/laundry_repository.dart';
 import 'dart:io';
@@ -58,6 +59,9 @@ class WardrobeRepositoryImpl implements WardrobeRepository, AttireWearRepository
     _categoryCache.clear();
     _localCache.clear();
   }
+
+  AttireLocalOutfitRepository? get standaloneOutfitRepository => _useLocalOnly
+      ? AttireLocalOutfitRepository(_localDataSource, _currentUserId) : null;
 
   LaundryRepository? get standaloneLaundryRepository => _useLocalOnly
       ? AttireLocalLaundryRepository(_localDataSource, _currentUserId) : null;

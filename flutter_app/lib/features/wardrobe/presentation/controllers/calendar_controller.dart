@@ -1,3 +1,7 @@
+import '../../data/local/attire_local_outfit_repository.dart';
+import '../../data/repositories/wardrobe_repository_impl.dart';
+import '../../domain/entities/garment.dart';
+import '../../domain/entities/outfit.dart';
 import 'package:flutter/foundation.dart';
 import '../../domain/entities/actual_wear_record.dart';
 import '../../domain/entities/calendar_intelligence.dart';
@@ -25,11 +29,26 @@ enum CalendarViewMode {
 
 class CalendarController extends ChangeNotifier {
   final CalendarRepository _repository;
+  bool _disposed = false;
+
+  @override
+  void notifyListeners() { if (!_disposed) super.notifyListeners(); }
+
+  @override
+  void dispose() { _disposed = true; super.dispose(); }
 
   CalendarController({required CalendarRepository repository})
       : _repository = repository {
     _init();
   }
+
+  Future<List<Garment>> loadGarments() => _repository is AttireLocalOutfitRepository
+      ? (_repository as AttireLocalOutfitRepository).garments()
+      : WardrobeRepositoryImpl().getGarments();
+
+  Future<List<Outfit>> loadAvailableOutfits() async => _repository is AttireLocalOutfitRepository
+      ? (_repository as AttireLocalOutfitRepository).getOutfits()
+      : [];
 
   DateTime _selectedDate = DateTime.now();
   CalendarViewMode _viewMode = CalendarViewMode.month;

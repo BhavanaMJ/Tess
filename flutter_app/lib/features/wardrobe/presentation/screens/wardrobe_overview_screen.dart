@@ -176,7 +176,9 @@ class _WardrobeOverviewScreenState extends State<WardrobeOverviewScreen> {
       MaterialPageRoute(
         builder: (_) => OutfitStudioScreen(
           controller: OutfitController(
-            repository: OutfitRepositoryImpl(),
+            repository: (_repository is WardrobeRepositoryImpl
+                ? (_repository as WardrobeRepositoryImpl).standaloneOutfitRepository
+                : null) ?? OutfitRepositoryImpl(),
           ),
         ),
       ),
@@ -192,7 +194,9 @@ class _WardrobeOverviewScreenState extends State<WardrobeOverviewScreen> {
       MaterialPageRoute(
         builder: (_) => OutfitCalendarScreen(
           controller: CalendarController(
-            repository: CalendarRepositoryImpl(),
+            repository: (_repository is WardrobeRepositoryImpl
+                ? (_repository as WardrobeRepositoryImpl).standaloneOutfitRepository
+                : null) ?? CalendarRepositoryImpl(),
           ),
         ),
       ),

@@ -1,3 +1,4 @@
+import 'package:tess/features/wardrobe/data/local/attire_local_outfit_repository.dart';
 import 'package:tess/features/wardrobe/data/local/attire_local_laundry_repository.dart';
 import 'dart:io';
 
@@ -69,6 +70,50 @@ void main() {
       updatedAt: now,
     );
   }
+
+  test('outfit calendar persists, confirms once, corrects and undoes atomically', () async {
+    final db=AttireDatabase();
+    await db.open(overridePath:dbPath,factory:ffiFactory,targetVersion:3);
+    var ds=AttireLocalDataSource(database:db);
+    await ds.upsertGarment(buildGarment(id:'outfit-top',name:'Top'));
+    await ds.upsertGarment(buildGarment(id:'outfit-bottom',name:'Bottom',category:'Bottoms'));
+    await db.close();
+    final upgraded=AttireDatabase();
+    await upgraded.open(overridePath:dbPath,factory:ffiFactory);
+    ds=AttireLocalDataSource(database:upgraded);
+    var repo=AttireLocalOutfitRepository(ds,'user-1');
+    final date=DateTime.now().subtract(const Duration(days:1));
+    final outfit=await repo.createOutfit(name:'Work look',occasion:'Work',garmentIds:['outfit-top','outfit-bottom']);
+    expect(outfit.items.map((item)=>item.name),['Top','Bottom']);
+    expect((await repo.generateGuidedStyling('outfit-top')).single.garmentIds,contains('outfit-bottom'));
+    expect(await AttireLocalOutfitRepository(ds,'other').getOutfits(),isEmpty);
+    final plan=await repo.createPlan(outfitId:outfit.id,plannedDate:date,occasion:'Work');
+    expect((await ds.getGarmentById('outfit-top',userId:'user-1'))!.wearCount,0);
+    final wear=await repo.recordActualWear(planId:plan.id,actualWornDate:date,idempotencyKey:'same');
+    expect((await repo.recordActualWear(planId:plan.id,actualWornDate:date,idempotencyKey:'same')).id,wear.id);
+    expect((await repo.getDayDetail(date)).plans.single.isWorn,isTrue);
+    expect((await ds.getGarmentById('outfit-top',userId:'user-1'))!.wearCount,1);
+    expect((await ds.getGarmentById('outfit-top',userId:'user-1'))!.laundryStatus,LaundryStatus.clean);
+    await upgraded.close();
+    final reopened=AttireDatabase();
+    await reopened.open(overridePath:dbPath,factory:ffiFactory);
+    ds=AttireLocalDataSource(database:reopened);
+    repo=AttireLocalOutfitRepository(ds,'user-1');
+    expect((await repo.getOutfit(outfit.id)).wearCount,1);
+    expect((await repo.getOutfitHistory()).single.id,wear.id);
+    final corrected=date.subtract(const Duration(days:2));
+    await repo.updateActualWear(wearId:wear.id,actualWornDate:corrected);
+    expect((await repo.getDayDetail(date)).actualWears,isEmpty);
+    expect((await repo.getDayDetail(corrected)).actualWears.single.id,wear.id);
+    expect((await ds.listConfirmedWears('outfit-top',userId:'user-1')).length,1);
+    await repo.deleteActualWear(wear.id);
+    expect((await repo.getOutfit(outfit.id)).wearCount,0);
+    expect((await ds.getGarmentById('outfit-top',userId:'user-1'))!.wearCount,0);
+    expect((await ds.getGarmentById('outfit-bottom',userId:'user-1'))!.lastWornDate,isNull);
+    expect((await repo.getDayDetail(date)).plans.single.isWorn,isFalse);
+    expect((await repo.getWeather(date)).isForecastAvailable,isFalse);
+    await reopened.close();
+  });
 
   test('custom categories are user scoped and cannot orphan garments', () async {
     final db=AttireDatabase();await db.open(overridePath:dbPath,factory:ffiFactory);

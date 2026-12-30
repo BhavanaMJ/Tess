@@ -5,7 +5,7 @@
 class AttireDatabaseSchema {
   AttireDatabaseSchema._();
 
-  static const int currentVersion = 3;
+  static const int currentVersion = 4;
 
   static const Map<int, List<String>> migrations = {
     1: [
@@ -113,6 +113,25 @@ CREATE INDEX IF NOT EXISTS idx_attire_wear_events_garment
       "CREATE INDEX IF NOT EXISTS idx_attire_laundry_batch ON attire_laundry_batches(user_id,status)",
       "CREATE INDEX IF NOT EXISTS idx_attire_laundry_member ON attire_laundry_members(user_id,batch_id)",
       "CREATE INDEX IF NOT EXISTS idx_attire_laundry_history ON attire_laundry_history(user_id,garment_id,created_at)",
+    ],
+    4: [
+      """CREATE TABLE attire_outfits (
+        id TEXT PRIMARY KEY, user_id TEXT NOT NULL, payload TEXT NOT NULL,
+        is_deleted INTEGER NOT NULL DEFAULT 0)""",
+      """CREATE TABLE attire_outfit_plans (
+        id TEXT PRIMARY KEY, user_id TEXT NOT NULL, planned_date TEXT NOT NULL,
+        payload TEXT NOT NULL)""",
+      """CREATE TABLE attire_outfit_wears (
+        id TEXT PRIMARY KEY, user_id TEXT NOT NULL, actual_date TEXT NOT NULL,
+        plan_id TEXT, outfit_id TEXT, idempotency_key TEXT, payload TEXT NOT NULL,
+        UNIQUE(user_id,idempotency_key))""",
+      "ALTER TABLE attire_wear_events ADD COLUMN outfit_wear_id TEXT",
+      "CREATE INDEX idx_attire_group_wear ON attire_wear_events(user_id,outfit_wear_id)",
+      """CREATE TABLE attire_wear_baseline (
+        user_id TEXT NOT NULL, garment_id TEXT NOT NULL, last_worn_date TEXT,
+        PRIMARY KEY(user_id,garment_id))""",
+      "CREATE INDEX idx_attire_plan_date ON attire_outfit_plans(user_id,planned_date)",
+      "CREATE INDEX idx_attire_wear_date ON attire_outfit_wears(user_id,actual_date)",
     ],
   };
 }

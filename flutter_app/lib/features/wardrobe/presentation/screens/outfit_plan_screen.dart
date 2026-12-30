@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import '../../data/repositories/wardrobe_repository_impl.dart';
 import '../../domain/entities/calendar_intelligence.dart';
 import '../../domain/entities/outfit.dart';
 import '../../domain/entities/outfit_plan.dart';
@@ -72,7 +71,7 @@ class _OutfitPlanScreenState extends State<OutfitPlanScreen> {
 
   Future<void> _loadWardrobeItems() async {
     try {
-      final list = await WardrobeRepositoryImpl().getGarments();
+      final list = await widget.controller.loadGarments();
       if (!mounted) return;
       setState(() {
         _wardrobeItems = list;
@@ -91,10 +90,11 @@ class _OutfitPlanScreenState extends State<OutfitPlanScreen> {
     super.dispose();
   }
 
-  void _loadAvailableOutfits() {
-    if (widget.outfitController != null) {
-      _availableOutfits = widget.outfitController!.savedOutfits;
-    }
+  Future<void> _loadAvailableOutfits() async {
+    try {
+      final list = widget.outfitController?.savedOutfits ?? await widget.controller.loadAvailableOutfits();
+      if (mounted) setState(() => _availableOutfits = list);
+    } catch (_) {}
   }
 
   Future<void> _checkRepetition(String outfitId) async {
@@ -147,15 +147,16 @@ class _OutfitPlanScreenState extends State<OutfitPlanScreen> {
       return;
     }
 
+    OutfitPlan? result;
     if (widget.existingPlan != null) {
-      await widget.controller.updatePlan(
+      result = await widget.controller.updatePlan(
         planId: widget.existingPlan!.id,
         plannedDate: _selectedDate,
         occasion: _occasionController.text.trim(),
         notes: notesText,
       );
     } else {
-      await widget.controller.createPlan(
+      result = await widget.controller.createPlan(
         outfitId: hasOutfit ? outfitId : 'custom_clothes',
         plannedDate: _selectedDate,
         occasion: _occasionController.text.trim(),
@@ -165,7 +166,11 @@ class _OutfitPlanScreenState extends State<OutfitPlanScreen> {
     }
 
     if (!mounted) return;
-    Navigator.pop(context);
+    if (result != null) {
+      Navigator.pop(context);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.controller.errorMessage ?? 'Could not save plan')));
+    }
   }
 
   @override

@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import '../../data/repositories/wardrobe_repository_impl.dart';
 import '../../domain/entities/garment.dart';
 import '../../domain/entities/outfit.dart';
 import '../../domain/entities/outfit_recommendation.dart';
@@ -34,8 +33,7 @@ class _GuidedStylingScreenState extends State<GuidedStylingScreen> {
   Future<void> _loadUserGarments() async {
     setState(() => _isLoadingGarments = true);
     try {
-      final repo = WardrobeRepositoryImpl();
-      final items = await repo.getGarments();
+      final items = await widget.controller.loadGarments();
       if (mounted) {
         setState(() {
           _wardrobeGarments = items;
@@ -280,3 +278,4 @@ class _GuidedStylingScreenState extends State<GuidedStylingScreen> {
     );
   }
 }
+
