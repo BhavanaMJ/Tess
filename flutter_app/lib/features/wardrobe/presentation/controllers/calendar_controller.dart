@@ -47,8 +47,8 @@ class CalendarController extends ChangeNotifier {
       : WardrobeRepositoryImpl().getGarments();
 
   Future<List<Outfit>> loadAvailableOutfits() async => _repository is AttireLocalOutfitRepository
-      ? (_repository as AttireLocalOutfitRepository).getOutfits()
-      : [];
+      ? await (_repository as AttireLocalOutfitRepository).getOutfits()
+      : <Outfit>[];
 
   DateTime _selectedDate = DateTime.now();
   CalendarViewMode _viewMode = CalendarViewMode.month;
