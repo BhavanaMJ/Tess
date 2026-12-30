@@ -35,7 +35,9 @@ class PiggyLocalRecurringRepository {
     if(title.trim().isEmpty||value==null||value<=Decimal.zero||value!=value.round(scale:2)||category.trim().isEmpty||
       date==null||_iso(date)!=startDate||!['INCOME','EXPENSE'].contains(transactionType)||
       !['DAILY','WEEKLY','BIWEEKLY','MONTHLY','QUARTERLY','YEARLY'].contains(frequency)||
-      !['REQUIRE_CONFIRMATION','AUTOMATIC'].contains(postingMode)) throw ArgumentError('Check recurring schedule fields');
+      !['REQUIRE_CONFIRMATION','AUTOMATIC'].contains(postingMode)) {
+      throw ArgumentError('Check recurring schedule fields');
+    }
     final now=_now();
     final row=<String,Object?>{'id':_id(),'user_id':user,'title':title.trim(),'transaction_type':transactionType,
       'amount':value.toStringAsFixed(2),'category':category,'frequency':frequency,'start_date':startDate,
