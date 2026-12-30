@@ -71,6 +71,23 @@ void main() {
     );
   }
 
+  test('styling includes dresses and ethnic separates but excludes dirty garments', () async {
+    final db = AttireDatabase();
+    await db.open(overridePath: dbPath, factory: ffiFactory);
+    final ds = AttireLocalDataSource(database: db);
+    await ds.upsertGarment(buildGarment(id:'kurta',name:'Kurta',category:'Ethnic wear',subcategory:'Kurtas',color:'Red'));
+    await ds.upsertGarment(buildGarment(id:'pants',name:'Pants',category:'Bottoms',color:'White'));
+    await ds.upsertGarment(buildGarment(id:'dress',name:'Dress',category:'Dresses',color:'Blue'));
+    await ds.upsertGarment(buildGarment(id:'dirty',name:'Dirty',category:'Bottoms',laundryStatus:null));
+    final repo = AttireLocalOutfitRepository(ds,'user-1');
+    final recs = await repo.generateRecommendations();
+    expect(recs.map((r)=>r.garmentIds.toSet()), containsAll([{'kurta','pants'},{'dress'}]));
+    expect(recs.expand((r)=>r.garmentIds), isNot(contains('dirty')));
+    expect((await repo.generateRecommendations(colorPalette:'Blue')).single.garmentIds, ['dress']);
+    expect((await repo.generateGuidedStyling('kurta')).single.garmentIds, ['kurta','pants']);
+    await db.close();
+  });
+
   test('outfit calendar persists, confirms once, corrects and undoes atomically', () async {
     final db=AttireDatabase();
     await db.open(overridePath:dbPath,factory:ffiFactory,targetVersion:3);

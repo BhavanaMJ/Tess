@@ -28,6 +28,7 @@ import 'outfit_calendar_screen.dart';
 import '../../data/repositories/insights_repository_impl.dart';
 import '../controllers/insights_controller.dart';
 import 'wardrobe_insights_screen.dart';
+import 'attire_local_insights_screen.dart';
 import '../../data/repositories/wishlist_repository_impl.dart';
 import '../controllers/wishlist_controller.dart';
 import 'wishlist_screen.dart';
@@ -207,6 +208,13 @@ class _WardrobeOverviewScreenState extends State<WardrobeOverviewScreen> {
   }
 
   void _navigateToInsights() {
+    final local = _repository is WardrobeRepositoryImpl
+        ? (_repository as WardrobeRepositoryImpl).standaloneOutfitRepository : null;
+    if (local != null) {
+      Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => AttireLocalInsightsScreen(repository: local)));
+      return;
+    }
     Navigator.of(context)
         .push(
       MaterialPageRoute(

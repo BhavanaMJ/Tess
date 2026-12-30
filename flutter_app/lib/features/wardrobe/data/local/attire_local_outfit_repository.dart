@@ -141,26 +141,70 @@ class AttireLocalOutfitRepository implements OutfitRepository, CalendarRepositor
       processedImageRef:g.processedImageRef,thumbnailRef:g.thumbnailRef,laundryStatus:g.laundryStatus,
       isEligible:g.laundryStatus==LaundryStatus.clean);
   Future<List<OutfitRecommendation>> _recommend({String? seed,String? occasion,bool excludeWorn=true,bool favoritesOnly=false,int limit=5,String? colorPalette,String? comfortPreference}) async {
-    final all=await garments();
-    final pool=all.where((g)=>g.laundryStatus==LaundryStatus.clean&&(!favoritesOnly||g.isFavorite)&&
-      (colorPalette==null||colorPalette.isEmpty||colorPalette=='Any'||g.primaryColor.toLowerCase().contains(colorPalette.toLowerCase()))).toList();
-    final result=<OutfitRecommendation>[];final seen=<String>{};
-    bool top(Garment g)=>g.mainCategory.toLowerCase().contains('top');
-    bool bottom(Garment g)=>g.mainCategory.toLowerCase().contains('bottom');
-    for(final a in pool) {
-      if(seed!=null&&a.id!=seed) continue;
-      for(final b in pool) {
-        if(a.id==b.id||!((top(a)&&bottom(b))||(bottom(a)&&top(b)))) continue;
-        final key=([a.id,b.id]..sort()).join(':');
-        if(!seen.add(key)) continue;
-        result.add(OutfitRecommendation(id:key,name:'${a.name} + ${b.name}',occasion:occasion??'Casual',
-          garments:[_summary(a),_summary(b)],garmentIds:[a.id,b.id],explanation:'Local styling suggestion from clean garments in your catalogue.',
-          combinationFingerprint:key));
-        if(result.length>=limit) return result;
+    if (limit <= 0) return [];
+    final all = await garments();
+    final requested = (occasion ?? 'Casual').trim();
+    final pool = all.where((g) => g.laundryStatus == LaundryStatus.clean &&
+        (!favoritesOnly || g.isFavorite)).toList()
+      ..sort((a,b) => a.id.compareTo(b.id));
+    String category(Garment g) => g.mainCategory.toLowerCase();
+    String sub(Garment g) => (g.subcategory ?? '').toLowerCase();
+    bool top(Garment g) => category(g).contains('top') ||
+        (category(g).contains('ethnic') && sub(g) == 'kurtas');
+    bool bottom(Garment g) => category(g).contains('bottom');
+    bool single(Garment g) => category(g).contains('dress') ||
+        (category(g).contains('ethnic') &&
+            ['kurta sets','sarees','lehengas','anarkalis'].contains(sub(g)));
+    const neutrals = {'black','white','grey','gray','beige','cream','navy','brown'};
+    bool neutral(Garment g) => neutrals.contains(g.primaryColor.toLowerCase());
+    final ranked = <({int score, OutfitRecommendation rec})>[];
+    final seen = <String>{};
+    void add(List<Garment> items) {
+      if (seed != null && !items.any((g) => g.id == seed)) return;
+      final palette = (colorPalette ?? '').trim().toLowerCase();
+      if (palette.isNotEmpty && palette != 'any' &&
+          !items.any((g) => g.primaryColor.toLowerCase().contains(palette) ||
+              g.secondaryColors.any((c) => c.toLowerCase().contains(palette)))) return;
+      if (requested.toLowerCase() != 'all' && items.any((g) =>
+          g.occasions.isNotEmpty && !g.occasions.any((o) =>
+              o.toLowerCase() == requested.toLowerCase()))) return;
+      final ids = items.map((g) => g.id).toList();
+      final key = (ids.toList()..sort()).join(':');
+      if (!seen.add(key)) return;
+      var score = 0;
+      for (final g in items) {
+        if (g.occasions.any((o) => o.toLowerCase() == requested.toLowerCase())) score += 4;
+        if (g.isFavorite) score++;
+        final comfort = (comfortPreference ?? '').trim().toLowerCase();
+        if (comfort.isNotEmpty && comfort != 'any' &&
+            (g.fit ?? '').toLowerCase().contains(comfort)) score += 2;
+      }
+      final balanced = items.length == 1 || items.any(neutral) ||
+          items.map((g) => g.primaryColor.toLowerCase()).toSet().length == 1;
+      if (balanced) score += 3;
+      ranked.add((score:score,rec:OutfitRecommendation(id:key,
+          name:items.map((g)=>g.name).join(' + '),occasion:requested,
+          garments:items.map(_summary).toList(),garmentIds:ids,
+          explanation: balanced
+              ? 'Clean garments; neutral or matching colours. Occasion tags are respected where recorded.'
+              : 'Clean garments with contrasting colours. Review the combination before wearing.',
+          combinationFingerprint:key)));
+    }
+    for (final g in pool) {
+      if (single(g)) add([g]);
+      if (top(g)) {
+        for (final b in pool.where(bottom)) {
+          if (g.id != b.id) add([g,b]);
+        }
       }
     }
-    return result;
+    ranked.sort((a,b) {
+      final byScore=b.score.compareTo(a.score);
+      return byScore != 0 ? byScore : a.rec.id.compareTo(b.rec.id);
+    });
+    return ranked.take(limit).map((r)=>r.rec).toList();
   }
+
   @override
   Future<List<OutfitRecommendation>> generateRecommendations({String? occasion,bool excludeWorn=true,String? colorPalette,String? comfortPreference,bool favoritesOnly=false,int limit=5}) =>
       _recommend(occasion:occasion,excludeWorn:excludeWorn,colorPalette:colorPalette,comfortPreference:comfortPreference,favoritesOnly:favoritesOnly,limit:limit);
