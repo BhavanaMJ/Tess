@@ -73,6 +73,7 @@ class _SavingsGoalsScreenState extends State<SavingsGoalsScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Add Savings to ${jar.name}'),
+        scrollable: true,
         content: Form(
           key: formKey,
           child: TextFormField(
@@ -124,6 +125,7 @@ class _SavingsGoalsScreenState extends State<SavingsGoalsScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Edit Savings Jar'),
+        scrollable: true,
         content: Form(
           key: formKey,
           child: Column(
@@ -140,8 +142,11 @@ class _SavingsGoalsScreenState extends State<SavingsGoalsScreen> {
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 decoration: const InputDecoration(labelText: 'Target Amount (₹)'),
                 validator: (v) {
-                  final val = double.tryParse((v ?? '').trim());
-                  return (val == null || val <= 0) ? 'Enter amount > 0' : null;
+                  final raw = (v ?? '').trim();
+                  final val = double.tryParse(raw);
+                  return !RegExp(r'^\d+(\.\d{1,2})?$').hasMatch(raw) ||
+                          val == null || !val.isFinite || val <= 0
+                      ? 'Enter a positive amount (up to 2 decimals)' : null;
                 },
               ),
               const SizedBox(height: PiggySpacing.md),
@@ -210,6 +215,7 @@ class _SavingsGoalsScreenState extends State<SavingsGoalsScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Create Savings Jar'),
+        scrollable: true,
         content: Form(
           key: formKey,
           child: Column(
@@ -226,8 +232,11 @@ class _SavingsGoalsScreenState extends State<SavingsGoalsScreen> {
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 decoration: const InputDecoration(labelText: 'Target Amount (₹)'),
                 validator: (v) {
-                  final val = double.tryParse((v ?? '').trim());
-                  return (val == null || val <= 0) ? 'Enter amount > 0' : null;
+                  final raw = (v ?? '').trim();
+                  final val = double.tryParse(raw);
+                  return !RegExp(r'^\d+(\.\d{1,2})?$').hasMatch(raw) ||
+                          val == null || !val.isFinite || val <= 0
+                      ? 'Enter a positive amount (up to 2 decimals)' : null;
                 },
               ),
               const SizedBox(height: PiggySpacing.md),

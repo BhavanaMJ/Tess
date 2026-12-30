@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:decimal/decimal.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -9,6 +10,8 @@ import 'package:tess/piggy/data/local/piggy_local_budget_repository.dart';
 import 'package:tess/piggy/data/local/piggy_local_jars_repository.dart';
 import 'package:tess/piggy/data/local/piggy_local_ledger_repository.dart';
 import 'package:tess/piggy/features/dashboard/controllers/piggy_dashboard_controller.dart';
+
+import 'package:tess/piggy/features/dashboard/screens/savings_goals_screen.dart';
 
 void main() {
   sqfliteFfiInit();
@@ -90,6 +93,43 @@ void main() {
       final persisted = await jars2.getJar(jar.id);
       expect(persisted!.savedAmount, '1500.00');
       await ds2.close();
+    });
+
+    testWidgets('Create savings jar dialog validates and saves to local DB',
+        (tester) async {
+      final controller = PiggyDashboardController(localRepository: ledgerRepo);
+      Future<void> waitFor(Finder finder) async {
+        for (var i = 0; i < 100; i++) {
+          await tester.runAsync(() => Future<void>.delayed(
+              const Duration(milliseconds: 50)));
+          await tester.pump(const Duration(milliseconds: 50));
+          if (finder.evaluate().isNotEmpty) return;
+        }
+        fail('Timed out waiting for $finder');
+      }
+
+      await tester.pumpWidget(MaterialApp(
+          home: SavingsGoalsScreen(controller: controller)));
+      await waitFor(find.text('No savings jars yet'));
+      await tester.tap(find.byTooltip('Create Goal'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Create'));
+      await tester.pumpAndSettle();
+      expect(find.text('Enter a name'), findsOneWidget);
+      await tester.enterText(
+          find.widgetWithText(TextFormField, 'Goal Name'), 'Phone Test Jar');
+      await tester.enterText(
+          find.widgetWithText(TextFormField, 'Target Amount (₹)'), '1000');
+      await tester.enterText(
+          find.widgetWithText(TextFormField, 'Initial Saved Amount (₹)'), '25');
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Create'));
+      await waitFor(find.text('Phone Test Jar'));
+      final saved = await tester.runAsync(() => jarsRepo.listJars());
+      expect(saved, hasLength(1));
+      expect(saved!.single.savedAmount, '25.00');
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      controller.dispose();
     });
 
     test('PiggyDashboardController.createSavingsJar works locally with zero HTTP calls', () async {
