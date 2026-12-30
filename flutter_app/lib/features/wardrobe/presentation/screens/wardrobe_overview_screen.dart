@@ -126,7 +126,9 @@ class _WardrobeOverviewScreenState extends State<WardrobeOverviewScreen> {
       MaterialPageRoute(
         builder: (_) => LaundryDashboardScreen(
           controller: LaundryController(
-            repository: LaundryRepositoryImpl(),
+            repository: (_repository is WardrobeRepositoryImpl
+                ? (_repository as WardrobeRepositoryImpl).standaloneLaundryRepository
+                : null) ?? LaundryRepositoryImpl(),
           ),
         ),
       ),

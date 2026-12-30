@@ -5,7 +5,7 @@
 class AttireDatabaseSchema {
   AttireDatabaseSchema._();
 
-  static const int currentVersion = 2;
+  static const int currentVersion = 3;
 
   static const Map<int, List<String>> migrations = {
     1: [
@@ -95,6 +95,24 @@ CREATE TABLE IF NOT EXISTS attire_wear_events (
 CREATE INDEX IF NOT EXISTS idx_attire_wear_events_garment
     ON attire_wear_events(user_id, garment_id, worn_at DESC)
       ''',
+    ],
+    3: [
+      """CREATE TABLE IF NOT EXISTS attire_laundry_batches (
+        id TEXT PRIMARY KEY, user_id TEXT NOT NULL, name TEXT NOT NULL,
+        status TEXT NOT NULL, notes TEXT, created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL, completed_at TEXT)""",
+      """CREATE TABLE IF NOT EXISTS attire_laundry_members (
+        id TEXT PRIMARY KEY, user_id TEXT NOT NULL, batch_id TEXT NOT NULL,
+        garment_id TEXT NOT NULL, garment_name TEXT NOT NULL,
+        garment_category TEXT, thumbnail_ref TEXT, status TEXT NOT NULL,
+        current_status TEXT, added_at TEXT NOT NULL)""",
+      """CREATE TABLE IF NOT EXISTS attire_laundry_history (
+        id TEXT PRIMARY KEY, user_id TEXT NOT NULL, garment_id TEXT NOT NULL,
+        batch_id TEXT, event_type TEXT NOT NULL, previous_status TEXT,
+        new_status TEXT, source TEXT NOT NULL, notes TEXT, created_at TEXT NOT NULL)""",
+      "CREATE INDEX IF NOT EXISTS idx_attire_laundry_batch ON attire_laundry_batches(user_id,status)",
+      "CREATE INDEX IF NOT EXISTS idx_attire_laundry_member ON attire_laundry_members(user_id,batch_id)",
+      "CREATE INDEX IF NOT EXISTS idx_attire_laundry_history ON attire_laundry_history(user_id,garment_id,created_at)",
     ],
   };
 }

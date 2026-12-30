@@ -1,3 +1,5 @@
+import '../local/attire_local_laundry_repository.dart';
+import '../../domain/repositories/laundry_repository.dart';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import '../../../../core/auth/auth_service.dart';
@@ -48,6 +50,9 @@ class WardrobeRepositoryImpl implements WardrobeRepository, AttireWearRepository
 
   @override
   bool get canLogConfirmedWear => _useLocalOnly;
+
+  LaundryRepository? get standaloneLaundryRepository => _useLocalOnly
+      ? AttireLocalLaundryRepository(_localDataSource, _currentUserId) : null;
 
   @override
   Future<Garment> recordConfirmedWear(String garmentId) async {

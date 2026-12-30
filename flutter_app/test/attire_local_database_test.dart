@@ -1,3 +1,4 @@
+import 'package:tess/features/wardrobe/data/local/attire_local_laundry_repository.dart';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -68,6 +69,31 @@ void main() {
       updatedAt: now,
     );
   }
+
+  test('local laundry batch persists and completion increments wash count only once', () async {
+    final db=AttireDatabase();
+    await db.open(overridePath:dbPath,factory:ffiFactory);
+    final ds=AttireLocalDataSource(database:db);
+    await ds.upsertGarment(buildGarment(id:'LAUNDRY-1',name:'Top'));
+    final repo=AttireLocalLaundryRepository(ds,'user-1');
+    final batch=await repo.createBatch(['LAUNDRY-1']);
+    expect((await repo.getLaundryStats()).washingCount,1);
+    await repo.advanceBatchStatus(batch.id,'DRYING');
+    await db.close();
+    final reopened=AttireDatabase();
+    await reopened.open(overridePath:dbPath,factory:ffiFactory);
+    final persisted=AttireLocalLaundryRepository(AttireLocalDataSource(database:reopened),'user-1');
+    expect((await persisted.getBatch(batch.id))!.status,'DRYING');
+    await persisted.advanceBatchStatus(batch.id,'COMPLETED');
+    await persisted.advanceBatchStatus(batch.id,'COMPLETED');
+    final items=await persisted.getLaundryItems();
+    expect(items.single.washCount,1);
+    expect(items.single.laundryStatus,LaundryStatus.clean);
+    expect(items.single.activeBatchId,isNull);
+    expect(await persisted.getGarmentLaundryHistory('LAUNDRY-1'),hasLength(3));
+    expect(await AttireLocalLaundryRepository(AttireLocalDataSource(database:reopened),'other').getBatches(),isEmpty);
+    await reopened.close();
+  });
 
   test('confirmed wears count separately, persist, preserve laundry and isolate users', () async {
     final db = AttireDatabase();
