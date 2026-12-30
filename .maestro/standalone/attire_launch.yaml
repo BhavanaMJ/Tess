@@ -1,0 +1,6 @@
+appId: ai.tess.companion.flutter.attire
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "My Wardrobe"
+    timeout: 30000
