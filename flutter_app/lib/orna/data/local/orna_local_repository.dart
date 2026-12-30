@@ -722,6 +722,23 @@ class OrnaLocalRepository {
       orderBy: 'worn_at DESC, created_at DESC, item_name ASC');
   }
 
+  /// Correct a logged occasion as a group (including all pieces worn together).
+  Future<void> updateWearDate(String eventId, DateTime date) async {
+    if (date.isAfter(DateTime.now())) {
+      throw const OrnaValidationException('A confirmed wear cannot be in the future.');
+    }
+    final updated = await _db.database.update('orna_wear_events',
+      {'worn_at': date.toUtc().toIso8601String()},
+      where: 'event_id = ? AND user_id = ?', whereArgs: [eventId, userId]);
+    if (updated == 0) throw const OrnaValidationException('Wear event not found.');
+  }
+
+  Future<void> undoWear(String eventId) async {
+    final deleted = await _db.database.delete('orna_wear_events',
+      where: 'event_id = ? AND user_id = ?', whereArgs: [eventId, userId]);
+    if (deleted == 0) throw const OrnaValidationException('Wear event not found.');
+  }
+
   Future<void> deleteItem(String itemId) async {
     final now = _nowIso();
     final candidatePaths = <String>[];

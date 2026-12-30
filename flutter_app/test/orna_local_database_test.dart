@@ -58,6 +58,21 @@ void main() {
     await reopened.close();
   });
 
+  test('correct and undo multi-piece wear without changing the jewellery', () async {
+    final ring = await repo.createItem(name:'Ring');
+    final chain = await repo.createItem(name:'Chain');
+    await repo.recordWear([ring.id,chain.id]);
+    final event = (await repo.listWearHistory()).first['event_id'] as String;
+    final other = OrnaLocalRepository(database:db,userId:'other');
+    await expectLater(other.undoWear(event),throwsA(isA<OrnaValidationException>()));
+    final day = DateTime.now().subtract(const Duration(days:3));
+    await repo.updateWearDate(event,day);
+    expect((await repo.listWearHistory()).every((r)=>r['worn_at']==day.toUtc().toIso8601String()),isTrue);
+    await repo.undoWear(event);
+    expect(await repo.listWearHistory(),isEmpty);
+    expect(await repo.listItems(),hasLength(2));
+  });
+
   test('seeds default categories idempotently without duplicates', () async {
     await repo.seedDefaultCategories();
     await repo.seedDefaultCategories();

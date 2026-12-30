@@ -18,11 +18,27 @@ class OrnaController extends ChangeNotifier {
   List<OrnaCategory> _categories = const [];
   String? _selectedCategoryId;
   String _searchQuery = '';
+  String? metalFilter;
+  String? gemstoneFilter;
+  bool photosOnly = false;
+  List<String> get metals => (_items.map((i) => i.metalDetails?.metalType)
+    .whereType<String>().toSet().toList()..sort());
+  List<String> get gemstones => (_items.expand((i) => i.gemstoneDetails)
+    .map((g) => g.stoneType).toSet().toList()..sort());
+  void setStructuredFilters({String? metal, String? gemstone, bool withPhotos = false}) {
+    metalFilter = metal;
+    gemstoneFilter = gemstone;
+    photosOnly = withPhotos;
+    notifyListeners();
+  }
 
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
   OrnaDashboardSummary get summary => _summary;
-  List<OrnaItem> get items => _items.where((item) => item.matchesSearch(_searchQuery)).toList();
+  List<OrnaItem> get items => _items.where((item) => item.matchesSearch(_searchQuery) &&
+      (metalFilter == null || item.metalDetails?.metalType == metalFilter) &&
+      (gemstoneFilter == null || item.gemstoneDetails.any((g) => g.stoneType == gemstoneFilter)) &&
+      (!photosOnly || item.photos.isNotEmpty)).toList();
   String get searchQuery => _searchQuery;
 
   void setSearchQuery(String query) {
@@ -53,6 +69,9 @@ class OrnaController extends ChangeNotifier {
 
   Future<void> selectCategoryFilter(String? categoryId) async {
     _selectedCategoryId = categoryId;
+    metalFilter = null;
+    gemstoneFilter = null;
+    photosOnly = false;
     try {
       _items = await repository.listItems(categoryId: _selectedCategoryId);
       _errorMessage = null;
@@ -66,6 +85,9 @@ class OrnaController extends ChangeNotifier {
 
   Future<List<Map<String, Object?>>> listWearHistory({String? itemId}) =>
       repository.listWearHistory(itemId: itemId);
+
+  Future<void> updateWearDate(String eventId, DateTime date) => repository.updateWearDate(eventId,date);
+  Future<void> undoWear(String eventId) => repository.undoWear(eventId);
 
   Future<OrnaItem?> loadItem(String itemId) async {
     return repository.getItemById(itemId);
