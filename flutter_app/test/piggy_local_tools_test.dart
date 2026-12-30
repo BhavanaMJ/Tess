@@ -6,6 +6,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:tess/piggy/data/datasources/local_piggy_data_source.dart';
 import 'package:tess/piggy/data/local/piggy_local_ledger_repository.dart';
 import 'package:tess/piggy/data/local/piggy_local_tools_service.dart';
+import 'package:tess/piggy/data/local/piggy_local_jars_repository.dart';
 
 void main(){
   sqfliteFfiInit();
@@ -43,5 +44,48 @@ void main(){
       await tools.deleteSimulation(sim.id!);
       expect(await tools.listSimulations(),isEmpty);
     }finally{await source.close();await dir.delete(recursive:true);}
+  });
+  test('local wishlist purchase is atomic and idempotent; tools use recorded inputs', () async {
+    final dir=await Directory.systemTemp.createTemp('piggy-more-tools');
+    final source=LocalPiggyDataSource(overridePath:p.join(dir.path,'test.db'),factory:databaseFactoryFfi);
+    await source.initialize();
+    try {
+      final tools=PiggyLocalToolsService(PiggyLocalLedgerRepository(source));
+      final date=DateTime.now().toIso8601String().split('T').first;
+      expect((await tools.getHealthScore()).band,'Insufficient Data');
+      expect((await tools.getIntelligenceOverview()).hasSufficientData,isFalse);
+      final item=await tools.createWishlistItem(name:'Book',estimatedPrice:'250',desiredPurchaseDate:date);
+      expect((await tools.listPurchasePlans()).single.wishlistItemId,item.id);
+      final bought=await tools.completeWishlistPurchase(item.id,actualPrice:'240.25');
+      expect((await tools.completeWishlistPurchase(item.id,actualPrice:'240.25')).linkedTransactionId,bought.linkedTransactionId);
+      expect(await source.db.query('piggy_transactions'),hasLength(1));
+      expect((await tools.listPurchasePlans()).single.status,'COMPLETED');
+      await expectLater(tools.deleteWishlistItem(item.id),throwsStateError);
+      final challenge=await tools.createChallenge(title:'Save',challengeType:'SAVINGS_TARGET',targetAmount:'100',startDate:date,endDate:date);
+      final streak=await tools.createStreak(name:'Daily',cadence:'DAILY',minAmount:'100',startDate:date);
+      final jars=PiggyLocalJarsRepository(source);
+      final jar=await jars.createJar(name:'Goal',targetAmount:'1000');
+      await jars.contributeToJar(jar.id,amount:'100');
+      expect((await tools.listChallenges()).single.id,challenge.id);
+      expect((await tools.listChallenges()).single.status,'COMPLETED');
+      expect((await tools.listStreaks()).single.currentStreak,1);
+      await tools.pauseStreak(streak.id);
+      expect((await tools.listStreaks()).single.status,'PAUSED');
+      await tools.resumeStreak(streak.id);
+      final score=await tools.getHealthScore();
+      expect(score.dataCoveragePct,greaterThan(0));
+      final insights=await tools.getIntelligenceOverview();
+      expect(insights.hasSufficientData,isTrue);
+      final insight=insights.insights.single;
+      expect((await tools.explainIntelligenceInsight(insight.id)).isAiGenerated,isFalse);
+      await tools.markIntelligenceInsightRead(insight.id);
+      expect((await tools.getIntelligenceOverview()).insights.single.isRead,isTrue);
+      await tools.dismissIntelligenceInsight(insight.id);
+      expect((await tools.refreshIntelligenceInsights()).insights,isEmpty);
+      expect(await source.db.query('piggy_transactions'),hasLength(2));
+      await source.close();await source.initialize();
+      expect((await tools.listWishlistItems()).single.status,'PURCHASED');
+      expect((await tools.listStreaks()).single.status,'ACTIVE');
+    } finally {await source.close();await dir.delete(recursive:true);}
   });
 }

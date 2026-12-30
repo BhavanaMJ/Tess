@@ -1,3 +1,4 @@
+import 'package:tess/piggy/data/local/piggy_local_tools_service.dart';
 import 'package:flutter/material.dart';
 import 'package:tess/piggy/features/dashboard/screens/affordability_checker_screen.dart';
 import 'package:tess/piggy/features/dashboard/controllers/piggy_dashboard_controller.dart';
@@ -29,7 +30,9 @@ class _WishlistPlannerScreenState extends State<WishlistPlannerScreen> {
   @override
   void initState() {
     super.initState();
-    _api = widget.apiService ?? PiggyApiService();
+    _api = widget.controller.localRepository != null
+        ? PiggyLocalToolsService(widget.controller.localRepository!)
+        : widget.apiService ?? PiggyApiService();
     _load();
   }
 
@@ -308,4 +311,5 @@ class _WishlistPlannerScreenState extends State<WishlistPlannerScreen> {
     );
   }
 }
+
 
