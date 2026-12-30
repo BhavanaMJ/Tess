@@ -27,7 +27,7 @@ class AttireLocalLaundryRepository implements LaundryRepository {
     return rows.single;
   }
   Future<void> _status(DatabaseExecutor db,Map<String,Object?> g,String? status,
-      {String? batch,String? notes,bool manual=false,bool completed=false}) async {
+      {String? batch,String? notes,bool manual=false}) async {
     final id=g['id'] as String;
     final prev=g['laundry_status'] as String?;
     if(prev==status && g['active_batch_id']==batch) return;
@@ -143,7 +143,9 @@ class AttireLocalLaundryRepository implements LaundryRepository {
       final updated=<String>[],skipped=<String>[];
       if(old!=newStatus) {
         if(!((old=='WASHING'&&['DRYING','COMPLETED','CANCELLED'].contains(newStatus))||
-            (old=='DRYING'&&['COMPLETED','CANCELLED'].contains(newStatus)))) throw StateError('Invalid batch transition');
+            (old=='DRYING'&&['COMPLETED','CANCELLED'].contains(newStatus)))) {
+          throw StateError('Invalid batch transition');
+        }
         final members=await txn.query('attire_laundry_members',where:"user_id = ? AND batch_id = ? AND status = 'ACTIVE'",whereArgs:[userId,batchId]);
         for(final m in members) {
           final id=m['garment_id'] as String;
