@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:tess/piggy/data/datasources/local_piggy_data_source.dart';
 import 'package:tess/piggy/data/local/piggy_local_calendar_repository.dart';
+import 'package:tess/piggy/data/local/piggy_local_analytics_repository.dart';
 
 void main() {
   sqfliteFfiInit();
@@ -31,6 +32,12 @@ void main() {
       expect(summary.actualIncome,'1000.00');
       expect(summary.actualExpenses,'125.75');
       expect(summary.netCashFlow,'874.25');
+      final analytics=PiggyLocalAnalyticsRepository(source);
+      final overview=await analytics.getAnalyticsOverview(period:'custom',startDate:date,endDate:date);
+      expect(overview.summary.netSavings,'874.25');
+      expect(overview.categories.single.amount,'125.75');
+      expect(overview.topExpenses.single.id,'b');
+      expect(await analytics.exportAnalyticsCsv(period:'custom',startDate:date,endDate:date),contains('125.75'));
       final reminders = await repo.listCalendarEvents(startDate:date,endDate:date,eventTypes:['REMINDER']);
       expect(reminders.single.title,'Rent');
       await repo.completeReminder(reminders.single.sourceEntityId);
