@@ -87,3 +87,20 @@ def test_invalid_jwt_rejected():
         )
         assert resp_media.status_code == 401
 
+
+
+def test_dev_tokens_disabled_without_explicit_opt_in(monkeypatch):
+    from app.core.auth import _resolve_dev_user, get_optional_user_id
+    monkeypatch.delenv("TESS_ALLOW_DEV_TOKENS", raising=False)
+    assert _resolve_dev_user("dev-token") is None
+    assert _resolve_dev_user("dev-other") is None
+    mock_supabase = MagicMock()
+    mock_supabase.auth.get_user.side_effect = Exception("Invalid JWT")
+    with patch("app.core.auth.get_supabase_client", return_value=mock_supabase):
+        assert get_optional_user_id(token="dev-token") is None
+    app.dependency_overrides[get_supabase_client] = lambda: mock_supabase
+    try:
+        response = client.get("/api/v1/wardrobe/items", headers={"Authorization": "Bearer dev-token"})
+        assert response.status_code == 401
+    finally:
+        app.dependency_overrides.pop(get_supabase_client, None)
