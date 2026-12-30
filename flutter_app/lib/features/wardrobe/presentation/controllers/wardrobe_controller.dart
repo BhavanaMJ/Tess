@@ -5,12 +5,19 @@ import '../../domain/entities/garment.dart';
 import '../../domain/entities/laundry_status.dart';
 import '../../domain/entities/wardrobe_stats.dart';
 import '../../domain/repositories/wardrobe_repository.dart';
+import '../../domain/repositories/laundry_repository.dart';
+import '../../data/repositories/wardrobe_repository_impl.dart';
 
 /// Presentation Controller for Digital Wardrobe state.
 /// Coordinates reactive inventory, multi-factor filtering, search, sorting, and telemetry.
 class WardrobeController extends ChangeNotifier {
   final WardrobeRepository _repository;
   bool _disposed = false;
+  LaundryRepository? get standaloneLaundryRepository {
+    final repository = _repository;
+    return repository is WardrobeRepositoryImpl
+      ? repository.standaloneLaundryRepository : null;
+  }
 
   @override
   void dispose() {
@@ -314,6 +321,7 @@ class WardrobeController extends ChangeNotifier {
 
   Future<void> updateLaundryStatus(
       String garmentId, LaundryStatus status) async {
+    _errorMessage = null;
     try {
       final updated = await _repository.updateLaundryStatus(garmentId, status);
       final index = _garments.indexWhere((g) => g.id == garmentId);

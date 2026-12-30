@@ -155,8 +155,15 @@ class _WardrobeDetailScreenState extends State<WardrobeDetailScreen> {
                       Navigator.pop(ctx);
                       await widget.controller
                           .updateLaundryStatus(_garment.id, status);
+                      if (!mounted) return;
+                      if (widget.controller.errorMessage != null) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content:Text(widget.controller.errorMessage!)));
+                        return;
+                      }
+                      final matching = widget.controller.garments.where((g)=>g.id==_garment.id);
                       setState(() {
-                        _garment = _garment.copyWith(laundryStatus: status);
+                        _garment = matching.isNotEmpty ? matching.first : _garment.copyWith(laundryStatus: status);
                       });
                     },
                   );
@@ -597,7 +604,7 @@ class _WardrobeDetailScreenState extends State<WardrobeDetailScreen> {
                                     builder: (_) => GarmentLaundryHistoryScreen(
                                       garment: _garment,
                                       controller: LaundryController(
-                                        repository: LaundryRepositoryImpl(),
+                                        repository: widget.controller.standaloneLaundryRepository ?? LaundryRepositoryImpl(),
                                       ),
                                     ),
                                   ),

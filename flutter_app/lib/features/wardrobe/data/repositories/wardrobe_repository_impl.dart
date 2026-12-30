@@ -327,6 +327,12 @@ class WardrobeRepositoryImpl implements WardrobeRepository, AttireWearRepository
 
   @override
   Future<Garment> updateLaundryStatus(String id, LaundryStatus status) async {
+    if (_useLocalOnly) {
+      if (!await _ensureSqlite()) throw StateError('Local database unavailable');
+      final updated = await standaloneLaundryRepository!.updateGarmentLaundryStatus(id,status);
+      _localCache[id] = updated;
+      return updated;
+    }
     final existing = await getGarmentById(id);
     if (existing == null) {
       throw Exception('Garment $id not found');
