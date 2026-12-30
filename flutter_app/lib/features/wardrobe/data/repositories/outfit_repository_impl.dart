@@ -36,6 +36,7 @@ class OutfitRepositoryImpl implements OutfitRepository {
       }
       return list;
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint('[OutfitRepositoryImpl] Remote getOutfits fallback: $e');
       var list = _outfitsCache.values.toList();
       if (favouriteOnly) {
@@ -66,6 +67,7 @@ class OutfitRepositoryImpl implements OutfitRepository {
       _outfitsCache[domain.id] = domain;
       return domain;
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint('[OutfitRepositoryImpl] Remote getOutfit fallback: $e');
       final cached = _outfitsCache[id];
       if (cached != null) return cached;
@@ -101,6 +103,7 @@ class OutfitRepositoryImpl implements OutfitRepository {
       _outfitsCache[domain.id] = domain;
       return domain;
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint('[OutfitRepositoryImpl] Remote createOutfit fallback: $e');
       final outfitId = 'local_outfit_${DateTime.now().millisecondsSinceEpoch}';
       final now = DateTime.now();
@@ -165,6 +168,7 @@ class OutfitRepositoryImpl implements OutfitRepository {
       _outfitsCache[domain.id] = domain;
       return domain;
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint('[OutfitRepositoryImpl] Remote updateOutfit fallback: $e');
       final existing = _outfitsCache[id];
       if (existing == null) throw Exception('Outfit $id not found');
@@ -190,6 +194,7 @@ class OutfitRepositoryImpl implements OutfitRepository {
       await _apiService.deleteOutfit(id);
       _outfitsCache.remove(id);
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint('[OutfitRepositoryImpl] Remote deleteOutfit fallback: $e');
       _outfitsCache.remove(id);
     }
@@ -221,6 +226,7 @@ class OutfitRepositoryImpl implements OutfitRepository {
         ..addAll(list);
       return list;
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint(
           '[OutfitRepositoryImpl] Remote generateRecommendations fallback: $e');
       if (_recommendationsCache.isNotEmpty) return _recommendationsCache;
@@ -274,6 +280,7 @@ class OutfitRepositoryImpl implements OutfitRepository {
       final models = await _apiService.generateGuidedStyling(body);
       return models.map((m) => m.toDomain()).toList();
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint(
           '[OutfitRepositoryImpl] Remote generateGuidedStyling fallback: $e');
       return [
@@ -311,6 +318,7 @@ class OutfitRepositoryImpl implements OutfitRepository {
     try {
       return await _apiService.validateOutfit(garmentIds);
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint('[OutfitRepositoryImpl] Remote validateOutfit fallback: $e');
       return {
         'is_valid': garmentIds.isNotEmpty,
@@ -341,6 +349,7 @@ class OutfitRepositoryImpl implements OutfitRepository {
       }
       return res;
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint('[OutfitRepositoryImpl] Remote wearOutfit fallback: $e');
       final existing = _outfitsCache[id];
       if (existing != null) {

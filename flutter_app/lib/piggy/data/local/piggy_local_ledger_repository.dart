@@ -1,12 +1,17 @@
+import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:decimal/decimal.dart';
+import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import '../../features/dashboard/models/dashboard_models.dart';
 import '../datasources/local_piggy_data_source.dart';
 import 'piggy_database.dart';
 import 'piggy_local_calculations.dart';
+import 'piggy_local_jars_repository.dart';
+import 'piggy_local_budget_repository.dart';
 
 /// Local SQLite repository for Piggy's Core Ledger & Dashboard:
 /// Accounts, Categories/Subcategories, Transactions, and Dashboard Aggregation.
@@ -34,7 +39,8 @@ class PiggyLocalLedgerRepository {
   // ACCOUNTS
   // ---------------------------------------------------------------------------
 
-  Future<List<Map<String, Object?>>> listAccounts({bool activeOnly = true}) async {
+  Future<List<Map<String, Object?>>> listAccounts(
+      {bool activeOnly = true}) async {
     final where = activeOnly ? 'user_id = ? AND is_active = 1' : 'user_id = ?';
     return _db.query(
       'piggy_accounts',
@@ -77,10 +83,12 @@ class PiggyLocalLedgerRepository {
       'user_id': defaultUserId,
       'name': trimmedName,
       'account_type': normalizedType,
-      'opening_balance': PiggyLocalCalculations.formatDecimal2(openingBalance ?? Decimal.zero),
+      'opening_balance':
+          PiggyLocalCalculations.formatDecimal2(openingBalance ?? Decimal.zero),
       'currency': 'INR',
       'decimal_places': 2,
-      'is_emergency_fund': (isEmergencyFund || normalizedType == 'EMERGENCY_FUND') ? 1 : 0,
+      'is_emergency_fund':
+          (isEmergencyFund || normalizedType == 'EMERGENCY_FUND') ? 1 : 0,
       'is_active': 1,
       'created_at': now,
       'updated_at': now,
@@ -111,7 +119,8 @@ class PiggyLocalLedgerRepository {
       updates['account_type'] = accountType.trim().toUpperCase();
     }
     if (openingBalance != null) {
-      updates['opening_balance'] = PiggyLocalCalculations.formatDecimal2(openingBalance);
+      updates['opening_balance'] =
+          PiggyLocalCalculations.formatDecimal2(openingBalance);
     }
     if (isEmergencyFund != null) {
       updates['is_emergency_fund'] = isEmergencyFund ? 1 : 0;
@@ -159,18 +168,78 @@ class PiggyLocalLedgerRepository {
 
   static const List<Map<String, String>> _defaultCategories = [
     {'name': 'Salary', 'type': 'INCOME', 'color': '#4CAF50', 'icon': 'work'},
-    {'name': 'Freelance', 'type': 'INCOME', 'color': '#26A69A', 'icon': 'laptop'},
-    {'name': 'Investment', 'type': 'INCOME', 'color': '#42A5F5', 'icon': 'trending_up'},
-    {'name': 'Other Income', 'type': 'INCOME', 'color': '#66BB6A', 'icon': 'attach_money'},
-    {'name': 'Food', 'type': 'EXPENSE', 'color': '#FF7043', 'icon': 'restaurant'},
-    {'name': 'Transport', 'type': 'EXPENSE', 'color': '#5C6BC0', 'icon': 'directions_car'},
-    {'name': 'Shopping', 'type': 'EXPENSE', 'color': '#EC407A', 'icon': 'shopping_bag'},
-    {'name': 'Bills', 'type': 'EXPENSE', 'color': '#FFA726', 'icon': 'receipt_long'},
-    {'name': 'Entertainment', 'type': 'EXPENSE', 'color': '#AB47BC', 'icon': 'movie'},
-    {'name': 'Health', 'type': 'EXPENSE', 'color': '#EF5350', 'icon': 'favorite'},
-    {'name': 'Education', 'type': 'EXPENSE', 'color': '#29B6F6', 'icon': 'school'},
-    {'name': 'Subscriptions', 'type': 'EXPENSE', 'color': '#7E57C2', 'icon': 'autorenew'},
-    {'name': 'Other', 'type': 'EXPENSE', 'color': '#78909C', 'icon': 'category'},
+    {
+      'name': 'Freelance',
+      'type': 'INCOME',
+      'color': '#26A69A',
+      'icon': 'laptop'
+    },
+    {
+      'name': 'Investment',
+      'type': 'INCOME',
+      'color': '#42A5F5',
+      'icon': 'trending_up'
+    },
+    {
+      'name': 'Other Income',
+      'type': 'INCOME',
+      'color': '#66BB6A',
+      'icon': 'attach_money'
+    },
+    {
+      'name': 'Food',
+      'type': 'EXPENSE',
+      'color': '#FF7043',
+      'icon': 'restaurant'
+    },
+    {
+      'name': 'Transport',
+      'type': 'EXPENSE',
+      'color': '#5C6BC0',
+      'icon': 'directions_car'
+    },
+    {
+      'name': 'Shopping',
+      'type': 'EXPENSE',
+      'color': '#EC407A',
+      'icon': 'shopping_bag'
+    },
+    {
+      'name': 'Bills',
+      'type': 'EXPENSE',
+      'color': '#FFA726',
+      'icon': 'receipt_long'
+    },
+    {
+      'name': 'Entertainment',
+      'type': 'EXPENSE',
+      'color': '#AB47BC',
+      'icon': 'movie'
+    },
+    {
+      'name': 'Health',
+      'type': 'EXPENSE',
+      'color': '#EF5350',
+      'icon': 'favorite'
+    },
+    {
+      'name': 'Education',
+      'type': 'EXPENSE',
+      'color': '#29B6F6',
+      'icon': 'school'
+    },
+    {
+      'name': 'Subscriptions',
+      'type': 'EXPENSE',
+      'color': '#7E57C2',
+      'icon': 'autorenew'
+    },
+    {
+      'name': 'Other',
+      'type': 'EXPENSE',
+      'color': '#78909C',
+      'icon': 'category'
+    },
   ];
 
   Future<void> seedDefaultCategoriesIfEmpty() async {
@@ -259,12 +328,24 @@ class PiggyLocalLedgerRepository {
     String? color,
     String? icon,
   }) async {
+    await seedDefaultCategoriesIfEmpty();
     final trimmed = name.trim();
     if (trimmed.isEmpty) throw ArgumentError('Category name cannot be empty.');
     final type = categoryType.trim().toUpperCase();
     if (type != 'INCOME' && type != 'EXPENSE') {
       throw ArgumentError('Invalid category_type: $categoryType');
     }
+    final dup = await _db.query(
+      'piggy_categories',
+      columns: ['id'],
+      where: 'user_id = ? AND transaction_type = ? AND LOWER(name) = LOWER(?)',
+      whereArgs: [defaultUserId, type, trimmed],
+      limit: 1,
+    );
+    if (dup.isNotEmpty) {
+      throw ArgumentError('Category "$trimmed" already exists.');
+    }
+
     final now = _nowIso();
     final id = _generateId('cat');
     await _db.insert('piggy_categories', {
@@ -289,12 +370,155 @@ class PiggyLocalLedgerRepository {
     );
   }
 
+  Future<CategoryModel> updateCategory(
+    String categoryId, {
+    String? name,
+    String? color,
+    String? icon,
+  }) async {
+    final rows = await _db.query(
+      'piggy_categories',
+      where: 'id = ? AND user_id = ?',
+      whereArgs: [categoryId, defaultUserId],
+      limit: 1,
+    );
+    if (rows.isEmpty) {
+      throw StateError('Category not found: $categoryId');
+    }
+    final existing = rows.first;
+    if ((existing['is_builtin'] as int? ?? 0) != 0) {
+      throw ArgumentError('Built-in categories cannot be modified.');
+    }
+
+    final oldName = existing['name'] as String;
+    final txType = existing['transaction_type'] as String;
+    final newName = name != null ? name.trim() : oldName;
+    if (newName.isEmpty) {
+      throw ArgumentError('Category name cannot be empty.');
+    }
+
+    if (newName.toLowerCase() != oldName.toLowerCase()) {
+      final dup = await _db.query(
+        'piggy_categories',
+        columns: ['id'],
+        where:
+            'user_id = ? AND transaction_type = ? AND LOWER(name) = LOWER(?) AND id != ?',
+        whereArgs: [defaultUserId, txType, newName, categoryId],
+        limit: 1,
+      );
+      if (dup.isNotEmpty) {
+        throw ArgumentError('Category "$newName" already exists.');
+      }
+    }
+
+    final now = _nowIso();
+    final newColor = color ?? (existing['color_hex'] as String? ?? '#F4A6B7');
+    final newIcon = icon ?? (existing['icon_name'] as String? ?? 'category');
+
+    await _dataSource.runInTransaction((txn) async {
+      await txn.update(
+        'piggy_categories',
+        {
+          'name': newName,
+          'color_hex': newColor,
+          'icon_name': newIcon,
+          'updated_at': now,
+        },
+        where: 'id = ? AND user_id = ?',
+        whereArgs: [categoryId, defaultUserId],
+      );
+      if (newName != oldName) {
+        await txn.update(
+          'piggy_transactions',
+          {'category': newName, 'updated_at': now},
+          where: 'user_id = ? AND category = ? AND UPPER(transaction_type) = ?',
+          whereArgs: [defaultUserId, oldName, txType],
+        );
+      }
+    });
+
+    final subs = await listSubcategories(categoryId);
+    return CategoryModel(
+      id: categoryId,
+      name: newName,
+      transactionType: txType,
+      iconName: newIcon,
+      colorHex: newColor,
+      isBuiltin: false,
+      subcategories: subs,
+    );
+  }
+
+  Future<void> deleteCategory(String categoryId) async {
+    final rows = await _db.query(
+      'piggy_categories',
+      where: 'id = ? AND user_id = ?',
+      whereArgs: [categoryId, defaultUserId],
+      limit: 1,
+    );
+    if (rows.isEmpty) {
+      throw StateError('Category not found: $categoryId');
+    }
+    final existing = rows.first;
+    if ((existing['is_builtin'] as int? ?? 0) != 0) {
+      throw ArgumentError('Built-in categories cannot be deleted.');
+    }
+
+    final oldName = existing['name'] as String;
+    final txType = existing['transaction_type'] as String;
+    final fallbackCategory = txType == 'INCOME' ? 'Other' : 'Other';
+    final now = _nowIso();
+
+    await _dataSource.runInTransaction((txn) async {
+      await txn.update(
+        'piggy_transactions',
+        {'category': fallbackCategory, 'updated_at': now},
+        where: 'user_id = ? AND category = ? AND UPPER(transaction_type) = ?',
+        whereArgs: [defaultUserId, oldName, txType],
+      );
+      await txn.delete(
+        'piggy_subcategories',
+        where: 'category_id = ? AND user_id = ?',
+        whereArgs: [categoryId, defaultUserId],
+      );
+      await txn.delete(
+        'piggy_categories',
+        where: 'id = ? AND user_id = ?',
+        whereArgs: [categoryId, defaultUserId],
+      );
+    });
+  }
+
   Future<SubcategoryModel> createSubcategory({
     required String categoryId,
     required String name,
   }) async {
+    final parent = await _db.query(
+      'piggy_categories',
+      columns: ['id'],
+      where: 'id = ? AND user_id = ?',
+      whereArgs: [categoryId, defaultUserId],
+      limit: 1,
+    );
+    if (parent.isEmpty) {
+      throw StateError('Parent category not found: $categoryId');
+    }
     final trimmed = name.trim();
-    if (trimmed.isEmpty) throw ArgumentError('Subcategory name cannot be empty.');
+    if (trimmed.isEmpty) {
+      throw ArgumentError('Subcategory name cannot be empty.');
+    }
+
+    final dup = await _db.query(
+      'piggy_subcategories',
+      columns: ['id'],
+      where: 'category_id = ? AND user_id = ? AND LOWER(name) = LOWER(?)',
+      whereArgs: [categoryId, defaultUserId, trimmed],
+      limit: 1,
+    );
+    if (dup.isNotEmpty) {
+      throw ArgumentError('Subcategory "$trimmed" already exists.');
+    }
+
     final now = _nowIso();
     final id = _generateId('sub');
     await _db.insert('piggy_subcategories', {
@@ -305,6 +529,58 @@ class PiggyLocalLedgerRepository {
       'created_at': now,
     });
     return SubcategoryModel(id: id, categoryId: categoryId, name: trimmed);
+  }
+
+  Future<SubcategoryModel> updateSubcategory(
+    String subcategoryId, {
+    required String name,
+  }) async {
+    final rows = await _db.query(
+      'piggy_subcategories',
+      where: 'id = ? AND user_id = ?',
+      whereArgs: [subcategoryId, defaultUserId],
+      limit: 1,
+    );
+    if (rows.isEmpty) {
+      throw StateError('Subcategory not found: $subcategoryId');
+    }
+    final existing = rows.first;
+    final categoryId = existing['category_id'] as String;
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) {
+      throw ArgumentError('Subcategory name cannot be empty.');
+    }
+    final dup = await _db.query(
+      'piggy_subcategories',
+      columns: ['id'],
+      where:
+          'category_id = ? AND user_id = ? AND LOWER(name) = LOWER(?) AND id != ?',
+      whereArgs: [categoryId, defaultUserId, trimmed, subcategoryId],
+      limit: 1,
+    );
+    if (dup.isNotEmpty) {
+      throw ArgumentError('Subcategory "$trimmed" already exists.');
+    }
+
+    await _db.update(
+      'piggy_subcategories',
+      {'name': trimmed},
+      where: 'id = ? AND user_id = ?',
+      whereArgs: [subcategoryId, defaultUserId],
+    );
+    return SubcategoryModel(
+        id: subcategoryId, categoryId: categoryId, name: trimmed);
+  }
+
+  Future<void> deleteSubcategory(String subcategoryId) async {
+    final deleted = await _db.delete(
+      'piggy_subcategories',
+      where: 'id = ? AND user_id = ?',
+      whereArgs: [subcategoryId, defaultUserId],
+    );
+    if (deleted == 0) {
+      throw StateError('Subcategory not found: $subcategoryId');
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -369,7 +645,55 @@ class PiggyLocalLedgerRepository {
       offset: offset,
     );
 
-    return rows.map(_mapTransaction).toList();
+    final counts = await _loadAttachmentCounts();
+    return rows
+        .map((r) =>
+            _mapTransaction(r, attachmentCount: counts[r['id'] as String] ?? 0))
+        .toList();
+  }
+
+  Future<String> exportTransactionsCsv({
+    String? q,
+    String? transactionType,
+    String? category,
+    String? accountId,
+    String? paymentMethod,
+    String? startDate,
+    String? endDate,
+    String sortBy = 'newest',
+  }) async {
+    final rows = await listTransactions(
+      q: q,
+      transactionType: transactionType,
+      category: category,
+      accountId: accountId,
+      paymentMethod: paymentMethod,
+      startDate: startDate,
+      endDate: endDate,
+      sortBy: sortBy,
+      limit: 10000,
+      offset: 0,
+    );
+    String esc(String v) => '"${v.replaceAll('"', '""')}"';
+    final buf = StringBuffer(
+      'Transaction Date,Transaction Type,Amount,Currency,Category,Subcategory,Description,Payment Method,Notes\n',
+    );
+    for (final tx in rows) {
+      buf.writeln(
+        [
+          esc(tx.transactionDate),
+          esc(tx.transactionType),
+          esc(tx.amount),
+          esc(tx.currency),
+          esc(tx.category),
+          esc(tx.subcategory ?? ''),
+          esc(tx.title),
+          esc(tx.paymentMethod ?? ''),
+          esc(tx.notes ?? ''),
+        ].join(','),
+      );
+    }
+    return buf.toString();
   }
 
   Future<TransactionModel?> getTransaction(String id) async {
@@ -380,7 +704,176 @@ class PiggyLocalLedgerRepository {
       limit: 1,
     );
     if (rows.isEmpty) return null;
-    return _mapTransaction(rows.first);
+    final counts = await _loadAttachmentCounts(transactionId: id);
+    return _mapTransaction(rows.first, attachmentCount: counts[id] ?? 0);
+  }
+
+  Future<Map<String, int>> _loadAttachmentCounts(
+      {String? transactionId}) async {
+    final where = transactionId != null
+        ? 'user_id = ? AND transaction_id = ?'
+        : 'user_id = ?';
+    final args = transactionId != null
+        ? [defaultUserId, transactionId]
+        : [defaultUserId];
+    final rows = await _db.rawQuery(
+      'SELECT transaction_id, COUNT(*) AS cnt FROM piggy_transaction_attachments WHERE $where GROUP BY transaction_id',
+      args,
+    );
+    return {
+      for (final r in rows)
+        r['transaction_id'] as String: (r['cnt'] as int? ?? 0),
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // ATTACHMENTS
+  // ---------------------------------------------------------------------------
+
+  static String _sanitizeFilename(String raw) {
+    final base = p.basename(raw.trim());
+    final cleaned = base.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    if (cleaned.isEmpty || cleaned == '.' || cleaned == '..') {
+      return 'attachment.bin';
+    }
+    return cleaned;
+  }
+
+  static String _inferContentType(String filename) {
+    final lower = filename.toLowerCase();
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    if (lower.endsWith('.gif')) return 'image/gif';
+    if (lower.endsWith('.pdf')) return 'application/pdf';
+    return 'application/octet-stream';
+  }
+
+  String _attachmentsDirPath() {
+    final dbDir = p.dirname(_db.path);
+    return p.join(dbDir, 'piggy_attachments', defaultUserId);
+  }
+
+  Future<AttachmentModel> saveTransactionAttachment({
+    required String transactionId,
+    required String filename,
+    required Uint8List bytes,
+    String? contentType,
+  }) async {
+    if (bytes.isEmpty) {
+      throw ArgumentError('Attachment file cannot be empty.');
+    }
+    final tx = await getTransaction(transactionId);
+    if (tx == null) {
+      throw StateError('Transaction not found: $transactionId');
+    }
+
+    final safeName = _sanitizeFilename(filename);
+    final resolvedType = contentType ?? _inferContentType(safeName);
+    final id = _generateId('att');
+    final dir = Directory(_attachmentsDirPath());
+    await dir.create(recursive: true);
+    final filePath = p.join(dir.path, '${id}_$safeName');
+    await File(filePath).writeAsBytes(bytes, flush: true);
+
+    final now = _nowIso();
+    await _db.insert('piggy_transaction_attachments', {
+      'id': id,
+      'transaction_id': transactionId,
+      'user_id': defaultUserId,
+      'storage_key': filePath,
+      'filename': safeName,
+      'content_type': resolvedType,
+      'size_bytes': bytes.length,
+      'created_at': now,
+    });
+
+    return AttachmentModel(
+      id: id,
+      transactionId: transactionId,
+      filename: safeName,
+      contentType: resolvedType,
+      sizeBytes: bytes.length,
+      createdAt: now,
+    );
+  }
+
+  Future<List<AttachmentModel>> listTransactionAttachments(
+      String transactionId) async {
+    final rows = await _db.query(
+      'piggy_transaction_attachments',
+      where: 'transaction_id = ? AND user_id = ?',
+      whereArgs: [transactionId, defaultUserId],
+      orderBy: 'created_at DESC',
+    );
+    return rows
+        .map(
+          (r) => AttachmentModel(
+            id: r['id'] as String,
+            transactionId: r['transaction_id'] as String,
+            filename: r['filename'] as String,
+            contentType: r['content_type'] as String,
+            sizeBytes: r['size_bytes'] as int? ?? 0,
+            createdAt: r['created_at'] as String,
+          ),
+        )
+        .toList();
+  }
+
+  Future<Uint8List> readAttachmentBytes(String attachmentId) async {
+    final rows = await _db.query(
+      'piggy_transaction_attachments',
+      where: 'id = ? AND user_id = ?',
+      whereArgs: [attachmentId, defaultUserId],
+      limit: 1,
+    );
+    if (rows.isEmpty) {
+      throw StateError('Attachment not found: $attachmentId');
+    }
+    final storageKey = rows.first['storage_key'] as String;
+    final file = File(storageKey);
+    if (!await file.exists()) {
+      throw StateError('Attachment file is missing on disk.');
+    }
+    return file.readAsBytes();
+  }
+
+  Future<void> deleteAttachment(String attachmentId) async {
+    final rows = await _db.query(
+      'piggy_transaction_attachments',
+      where: 'id = ? AND user_id = ?',
+      whereArgs: [attachmentId, defaultUserId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return;
+    final storageKey = rows.first['storage_key'] as String;
+    await _db.delete(
+      'piggy_transaction_attachments',
+      where: 'id = ? AND user_id = ?',
+      whereArgs: [attachmentId, defaultUserId],
+    );
+    final file = File(storageKey);
+    if (await file.exists()) {
+      await file.delete();
+    }
+  }
+
+  /// Current actionable alerts derived from local records. No OS-push scheduler.
+  Future<List<Map<String,dynamic>>> listLocalNotifications({DateTime? referenceDate}) async {
+    final now=referenceDate??DateTime.now();
+    final cutoff=_fmtDate(now.add(const Duration(days:7)));
+    final reminders=await _db.query('piggy_reminders',
+      where:"user_id=? AND status='PENDING' AND reminder_date<=?",
+      whereArgs:[defaultUserId,cutoff],orderBy:'reminder_date ASC');
+    final bills=await _db.query('piggy_bills',
+      where:"user_id=? AND status IN ('SCHEDULED','CONFIRMED','OVERDUE') AND due_date<=?",
+      whereArgs:[defaultUserId,cutoff],orderBy:'due_date ASC');
+    return [
+      ...reminders.map((r)=><String,dynamic>{'id':r['id'],'title':r['title'],
+        'message':'Reminder: ${r['reminder_date']}${r['reminder_time']==null?'':' · ${r['reminder_time']}'}'}),
+      ...bills.map((r)=><String,dynamic>{'id':r['id'],'title':r['name'],
+        'message':'Bill: ₹${r['amount']} due ${r['due_date']}'}),
+    ];
   }
 
   Future<TransactionModel> createTransaction({
@@ -514,7 +1007,10 @@ class PiggyLocalLedgerRepository {
     });
   }
 
-  TransactionModel _mapTransaction(Map<String, Object?> r) {
+  TransactionModel _mapTransaction(
+    Map<String, Object?> r, {
+    int attachmentCount = 0,
+  }) {
     return TransactionModel(
       id: r['id'] as String,
       transactionType: r['transaction_type'] as String,
@@ -524,6 +1020,7 @@ class PiggyLocalLedgerRepository {
       transactionDate: r['transaction_date'] as String,
       paymentMethod: r['payment_method'] as String?,
       notes: r['notes'] as String?,
+      attachmentCount: attachmentCount,
       isSimulated: (r['is_simulated'] as int? ?? 0) != 0,
     );
   }
@@ -532,11 +1029,42 @@ class PiggyLocalLedgerRepository {
   // DASHBOARD AGGREGATION
   // ---------------------------------------------------------------------------
 
+  static const List<String> _monthNames = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+
+  static (int, int) _shiftMonth(int year, int month, int delta) {
+    final total = (year * 12 + (month - 1)) + delta;
+    return (total ~/ 12, (total % 12) + 1);
+  }
+
+  static String _fmtDate(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  static (DateTime, DateTime) _monthBounds(int year, int month) =>
+      (DateTime(year, month, 1), DateTime(year, month + 1, 0));
+
   Future<PiggyDashboardData> fetchDashboardData({
     ReportingPeriod period = ReportingPeriod.thisMonth,
+    DateTime? referenceDate,
   }) async {
-    final now = DateTime.now();
-    final range = _periodRange(period, now);
+    final now = referenceDate ?? DateTime.now();
+    final resolved = _resolvePeriod(period, now);
+    final startStr = _fmtDate(resolved.start);
+    final endStr = _fmtDate(resolved.end);
+    final prevStartStr = _fmtDate(resolved.prevStart);
+    final prevEndStr = _fmtDate(resolved.prevEnd);
 
     final accounts = await listAccounts(activeOnly: true);
     final allTxRows = await _db.query(
@@ -559,16 +1087,56 @@ class PiggyLocalLedgerRepository {
       jarIds: jarIds,
     );
 
+    var openingTotal = Decimal.zero;
+    for (final acc in accounts) {
+      if ((acc['is_active'] as int? ?? 1) == 0) continue;
+      final isEmergency = (acc['is_emergency_fund'] as int? ?? 0) != 0 ||
+          (acc['account_type'] as String? ?? '') == 'EMERGENCY_FUND';
+      if (!isEmergency) {
+        openingTotal +=
+            PiggyLocalCalculations.toDecimal(acc['opening_balance']);
+      }
+    }
+
     final summary = PiggyLocalCalculations.summarizePeriodTransactions(
       transactions: allTxRows,
-      startDate: range.$1,
-      endDate: range.$2,
+      startDate: startStr,
+      endDate: endStr,
+    );
+    final prevSummary = PiggyLocalCalculations.summarizePeriodTransactions(
+      transactions: allTxRows,
+      startDate: prevStartStr,
+      endDate: prevEndStr,
     );
 
+    final chartSeries = <MonthlyChartPoint>[];
+    for (var offset = -(resolved.chartMonths - 1); offset <= 0; offset++) {
+      final (my, mm) =
+          _shiftMonth(resolved.end.year, resolved.end.month, offset);
+      final (ms, me) = _monthBounds(my, mm);
+      final msSum = PiggyLocalCalculations.summarizePeriodTransactions(
+        transactions: allTxRows,
+        startDate: _fmtDate(ms),
+        endDate: _fmtDate(me),
+      );
+      chartSeries.add(
+        MonthlyChartPoint(
+          monthKey:
+              '${my.toString().padLeft(4, '0')}-${mm.toString().padLeft(2, '0')}',
+          label: '${_monthNames[mm - 1]} ${my.toString().substring(2)}',
+          income: msSum.income.toStringAsFixed(2),
+          expenses: msSum.expenses.toStringAsFixed(2),
+          netSavings: msSum.netSavings.toStringAsFixed(2),
+        ),
+      );
+    }
+
+    final counts = await _loadAttachmentCounts();
     final recentRows = allTxRows
-        .where((r) => (r['is_deleted'] as int? ?? 0) == 0)
-        .take(5)
-        .map(_mapTransaction)
+        .where(PiggyLocalCalculations.isEffectiveTransaction)
+        .take(10)
+        .map((r) =>
+            _mapTransaction(r, attachmentCount: counts[r['id'] as String] ?? 0))
         .toList();
 
     final categoryBreakdown = <String, String>{
@@ -576,23 +1144,64 @@ class PiggyLocalLedgerRepository {
         e.key: e.value.toStringAsFixed(2),
     };
 
-    final refDate =
-        '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final jars = await PiggyLocalJarsRepository(_dataSource).listJars();
+    final visibleJars = jars.where((jar) => jar.status != 'ARCHIVED').toList();
+    var totalTarget = Decimal.zero;
+    var totalSaved = Decimal.zero;
+    for (final jar in visibleJars) {
+      totalTarget += PiggyLocalCalculations.toDecimal(jar.targetAmount);
+      totalSaved += PiggyLocalCalculations.toDecimal(jar.savedAmount);
+    }
+    final progress = totalTarget > Decimal.zero
+        ? ((totalSaved * Decimal.fromInt(100)) / totalTarget)
+            .toDecimal(scaleOnInfinitePrecision: 4).round(scale: 2)
+        : Decimal.zero;
+
+    // Only show a plan matching the selected dashboard period exactly.
+    // Never aggregate overlapping plans: this could count the same limit twice.
+    final plans = await PiggyLocalBudgetRepository(_dataSource).listBudgetPlans();
+    final matching = plans.where((plan) =>
+        plan.status == 'ACTIVE' &&
+        plan.startDate == startStr &&
+        plan.endDate == endStr).toList();
+    final plan = matching.length == 1 ? matching.first : null;
+    final budgetOverview = plan == null
+        ? BudgetOverviewModel.fromJson(const {})
+        : BudgetOverviewModel(
+            hasBudget: true,
+            periodMonth: startStr.substring(0, 7),
+            overallBudget: plan.effectiveLimit,
+            actualSpending: plan.actualSpending,
+            remainingAmount: plan.remainingAmount,
+            utilizationPct: plan.utilizationPct,
+            warningState: (double.tryParse(plan.utilizationPct) ?? 0) >= 100
+                ? 'EXCEEDED'
+                : (double.tryParse(plan.utilizationPct) ?? 0) >= 80
+                    ? 'WARNING' : 'NORMAL',
+            categoryHighlights: plan.categorySummaries.map((category) =>
+                BudgetCategoryHighlight(
+                  category: category.category,
+                  budgetAmount: category.effectiveLimit,
+                  actualSpending: category.actualSpending,
+                  utilizationPct: category.utilizationPct,
+                  status: category.status,
+                )).toList(),
+          );
 
     return PiggyDashboardData(
       currency: 'INR',
       locale: 'en-IN',
-      referenceDate: refDate,
+      referenceDate: _fmtDate(now),
       period: PeriodInfo(
         key: period.apiValue,
         label: period.label,
-        startDate: range.$1,
-        endDate: range.$2,
+        startDate: startStr,
+        endDate: endStr,
       ),
       balance: BalanceSummary(
         availableBalance: balances.availableBalance.toStringAsFixed(2),
         emergencyFundBalance: balances.emergencyFundBalance.toStringAsFixed(2),
-        openingBalanceTotal: '0.00',
+        openingBalanceTotal: openingTotal.toStringAsFixed(2),
         totalIncomeAllTime: balances.totalIncomeAllTime.toStringAsFixed(2),
         totalExpenseAllTime: balances.totalExpenseAllTime.toStringAsFixed(2),
       ),
@@ -601,45 +1210,73 @@ class PiggyLocalLedgerRepository {
         expenses: summary.expenses.toStringAsFixed(2),
         netSavings: summary.netSavings.toStringAsFixed(2),
         savingsRate: summary.savingsRate.toStringAsFixed(2),
-        previousPeriodIncome: '0.00',
-        previousPeriodExpenses: '0.00',
+        previousPeriodIncome: prevSummary.income.toStringAsFixed(2),
+        previousPeriodExpenses: prevSummary.expenses.toStringAsFixed(2),
       ),
-      chartSeries: const [],
-      savingsGoals: SavingsGoalsOverview.fromJson(const {}),
-      budget: BudgetOverviewModel.fromJson(const {}),
+      chartSeries: chartSeries,
+      savingsGoals: SavingsGoalsOverview(
+        activeCount: visibleJars.where((jar) => jar.status == 'ACTIVE').length,
+        totalSaved: totalSaved.toStringAsFixed(2),
+        totalTarget: totalTarget.toStringAsFixed(2),
+        overallProgressPct: progress.toStringAsFixed(2),
+        jars: visibleJars,
+      ),
+      budget: budgetOverview,
       upcomingBills: const [],
       recentTransactions: recentRows,
       insights: const [],
-      notificationsUnreadCount: 0,
+      notificationsUnreadCount: (await listLocalNotifications(referenceDate: now)).length,
       categoryBreakdown: categoryBreakdown,
     );
   }
 
-  (String, String) _periodRange(ReportingPeriod period, DateTime now) {
-    String fmt(DateTime d) =>
-        '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-
+  ({
+    DateTime start,
+    DateTime end,
+    DateTime prevStart,
+    DateTime prevEnd,
+    int chartMonths,
+  }) _resolvePeriod(ReportingPeriod period, DateTime now) {
+    final y = now.year;
+    final m = now.month;
     switch (period) {
       case ReportingPeriod.thisMonth:
-        final start = DateTime(now.year, now.month, 1);
-        final end = DateTime(now.year, now.month + 1, 0);
-        return (fmt(start), fmt(end));
+        final (s, e) = _monthBounds(y, m);
+        final (py, pm) = _shiftMonth(y, m, -1);
+        final (ps, pe) = _monthBounds(py, pm);
+        return (start: s, end: e, prevStart: ps, prevEnd: pe, chartMonths: 6);
       case ReportingPeriod.lastMonth:
-        final start = DateTime(now.year, now.month - 1, 1);
-        final end = DateTime(now.year, now.month, 0);
-        return (fmt(start), fmt(end));
+        final (ly, lm) = _shiftMonth(y, m, -1);
+        final (s, e) = _monthBounds(ly, lm);
+        final (py, pm) = _shiftMonth(ly, lm, -1);
+        final (ps, pe) = _monthBounds(py, pm);
+        return (start: s, end: e, prevStart: ps, prevEnd: pe, chartMonths: 6);
       case ReportingPeriod.last3Months:
-        final start = DateTime(now.year, now.month - 2, 1);
-        final end = DateTime(now.year, now.month + 1, 0);
-        return (fmt(start), fmt(end));
+        final (sy, sm) = _shiftMonth(y, m, -2);
+        final (s, _) = _monthBounds(sy, sm);
+        final (_, e) = _monthBounds(y, m);
+        final (psy, psm) = _shiftMonth(sy, sm, -3);
+        final (pey, pem) = _shiftMonth(sy, sm, -1);
+        final (ps, _) = _monthBounds(psy, psm);
+        final (_, pe) = _monthBounds(pey, pem);
+        return (start: s, end: e, prevStart: ps, prevEnd: pe, chartMonths: 3);
       case ReportingPeriod.last6Months:
-        final start = DateTime(now.year, now.month - 5, 1);
-        final end = DateTime(now.year, now.month + 1, 0);
-        return (fmt(start), fmt(end));
+        final (sy, sm) = _shiftMonth(y, m, -5);
+        final (s, _) = _monthBounds(sy, sm);
+        final (_, e) = _monthBounds(y, m);
+        final (psy, psm) = _shiftMonth(sy, sm, -6);
+        final (pey, pem) = _shiftMonth(sy, sm, -1);
+        final (ps, _) = _monthBounds(psy, psm);
+        final (_, pe) = _monthBounds(pey, pem);
+        return (start: s, end: e, prevStart: ps, prevEnd: pe, chartMonths: 6);
       case ReportingPeriod.thisYear:
-        final start = DateTime(now.year, 1, 1);
-        final end = DateTime(now.year, 12, 31);
-        return (fmt(start), fmt(end));
+        return (
+          start: DateTime(y, 1, 1),
+          end: DateTime(y, 12, 31),
+          prevStart: DateTime(y - 1, 1, 1),
+          prevEnd: DateTime(y - 1, 12, 31),
+          chartMonths: m,
+        );
     }
   }
 }

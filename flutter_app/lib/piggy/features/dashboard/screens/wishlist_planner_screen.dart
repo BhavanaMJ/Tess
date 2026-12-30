@@ -1,3 +1,4 @@
+import 'package:tess/piggy/data/local/piggy_local_tools_service.dart';
 import 'package:flutter/material.dart';
 import 'package:tess/piggy/features/dashboard/screens/affordability_checker_screen.dart';
 import 'package:tess/piggy/features/dashboard/controllers/piggy_dashboard_controller.dart';
@@ -29,7 +30,9 @@ class _WishlistPlannerScreenState extends State<WishlistPlannerScreen> {
   @override
   void initState() {
     super.initState();
-    _api = widget.apiService ?? PiggyApiService();
+    _api = widget.controller.localRepository != null
+        ? PiggyLocalToolsService(widget.controller.localRepository!)
+        : widget.apiService ?? PiggyApiService();
     _load();
   }
 
@@ -58,6 +61,8 @@ class _WishlistPlannerScreenState extends State<WishlistPlannerScreen> {
     final nameCtrl = TextEditingController();
     final priceCtrl = TextEditingController();
     String priority = 'MEDIUM';
+    String? plannedDate;
+    bool saving = false;
     final formKey = GlobalKey<FormState>();
 
     await showDialog<void>(
@@ -88,6 +93,17 @@ class _WishlistPlannerScreenState extends State<WishlistPlannerScreen> {
                     return (val == null || val <= 0) ? 'Enter price > 0' : null;
                   },
                 ),
+                TextButton.icon(
+                  icon: const Icon(Icons.calendar_today_outlined),
+                  label: Text(plannedDate ?? 'Choose planned date (optional)'),
+                  onPressed: () async {
+                    final now = DateTime.now();
+                    final chosen = await showDatePicker(context: ctx, initialDate:now,
+                      firstDate:DateTime(now.year,now.month,now.day),lastDate:DateTime(now.year+10));
+                    if (chosen != null && ctx.mounted) setDialogState(() =>
+                      plannedDate=chosen.toIso8601String().split('T').first);
+                  },
+                ),
                 const SizedBox(height: PiggySpacing.sm),
                 DropdownButtonFormField<String>(
                   initialValue: priority,
@@ -110,15 +126,23 @@ class _WishlistPlannerScreenState extends State<WishlistPlannerScreen> {
                 onPressed: () => Navigator.pop(ctx),
                 child: const Text('Cancel')),
             ElevatedButton(
-              onPressed: () async {
+              onPressed: saving ? null : () async {
                 if (!(formKey.currentState?.validate() ?? false)) return;
+                setDialogState(() => saving=true);
+                try {
                 await _api.createWishlistItem(
                   name: nameCtrl.text.trim(),
                   estimatedPrice: priceCtrl.text.trim(),
-                  priority: priority,
+                  priority: priority,desiredPurchaseDate:plannedDate,
                 );
                 if (ctx.mounted) Navigator.pop(ctx);
-                await _load();
+                if (mounted) await _load();
+                } catch (e) {
+                  if (ctx.mounted) {
+                    setDialogState(() => saving=false);
+                    ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content:Text('$e')));
+                  }
+                }
               },
               child: const Text('Add'),
             ),
@@ -280,6 +304,7 @@ class _WishlistPlannerScreenState extends State<WishlistPlannerScreen> {
                                 ),
                                 Text(
                                     '₹${item.actualPrice ?? item.estimatedPrice} • ${item.priority}'),
+                                if (item.desiredPurchaseDate != null) Text('Planned: ${item.desiredPurchaseDate}'),
                                 if (!purchased) ...[
                                   const SizedBox(height: PiggySpacing.sm),
                                   Row(
@@ -308,4 +333,5 @@ class _WishlistPlannerScreenState extends State<WishlistPlannerScreen> {
     );
   }
 }
+
 

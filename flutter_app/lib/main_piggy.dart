@@ -15,7 +15,16 @@ Future<void> main() async {
   await PiggyThemeController.instance.init();
 
   final isAndroidLocal = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
-  final config = PiggyConfig.development(useLocalDatabase: isAndroidLocal);
+  const hosted = bool.fromEnvironment('TESS_HOSTED_PIGGY');
+  final config = hosted ? PiggyConfig.production(useLocalDatabase:false)
+      : PiggyConfig.development(useLocalDatabase:isAndroidLocal);
+  if(hosted) {
+    const url=String.fromEnvironment('BACKEND_URL');
+    if(url.isEmpty || Uri.tryParse(url)?.scheme!='https' || config.coreConfig.supabaseUrl.isEmpty || config.coreConfig.supabaseAnonKey.isEmpty) {
+      runApp(const MaterialApp(home:Scaffold(body:Center(child:Text('Hosted mode requires HTTPS and Supabase configuration.')))));
+      return;
+    }
+  }
 
   PiggyLocalLedgerRepository? localRepository;
   if (config.useLocalDatabase) {
@@ -26,10 +35,15 @@ Future<void> main() async {
     try {
       await AuthService.initialize(config.coreConfig);
     } catch (e) {
+      if(hosted) {
+        runApp(const MaterialApp(home:Scaffold(body:Center(child:Text('Hosted authentication unavailable.')))));
+        return;
+      }
       debugPrint('[PiggyMain] Supabase initialization warning: $e');
     }
   }
 
   runApp(PiggyApp(config: config, localRepository: localRepository));
 }
+
 

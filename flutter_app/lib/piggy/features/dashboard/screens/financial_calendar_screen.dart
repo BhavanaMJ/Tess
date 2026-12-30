@@ -6,6 +6,7 @@ import '../../../utils/currency_formatter.dart';
 import '../../../widgets/piggy_card.dart';
 import '../../../widgets/piggy_state_views.dart';
 import '../controllers/piggy_dashboard_controller.dart';
+import '../../../data/local/piggy_local_calendar_repository.dart';
 import '../models/dashboard_models.dart';
 import '../services/piggy_api_service.dart';
 
@@ -25,6 +26,10 @@ class FinancialCalendarScreen extends StatefulWidget {
 
 class _FinancialCalendarScreenState extends State<FinancialCalendarScreen> {
   late final PiggyApiService _api;
+  PiggyLocalCalendarRepository? get _local {
+    final ledger = widget.controller.localRepository;
+    return ledger == null ? null : PiggyLocalCalendarRepository(ledger.dataSource);
+  }
   DateTime _focusedMonth = DateTime(DateTime.now().year, DateTime.now().month, 1);
   DateTime _selectedDate = DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
   bool _agendaView = false;
@@ -52,12 +57,15 @@ class _FinancialCalendarScreenState extends State<FinancialCalendarScreen> {
     final start = DateTime(_focusedMonth.year, _focusedMonth.month, 1);
     final end = DateTime(_focusedMonth.year, _focusedMonth.month + 1, 0);
     try {
-      final events = await _api.listCalendarEvents(
+      final events = await (_local?.listCalendarEvents(
+        startDate: _iso(start), endDate: _iso(end),
+        eventTypes: _activeFilters.isEmpty ? null : _activeFilters.toList(),
+      ) ?? _api.listCalendarEvents(
         startDate: _iso(start),
         endDate: _iso(end),
         eventTypes: _activeFilters.isEmpty ? null : _activeFilters.toList(),
-      );
-      final day = await _api.getCalendarDaySummary(_iso(_selectedDate));
+      ));
+      final day = await (_local?.getCalendarDaySummary(_iso(_selectedDate)) ?? _api.getCalendarDaySummary(_iso(_selectedDate)));
       if (mounted) {
         setState(() {
           _monthEvents = events;
@@ -74,7 +82,7 @@ class _FinancialCalendarScreenState extends State<FinancialCalendarScreen> {
   Future<void> _selectDate(DateTime d) async {
     setState(() => _selectedDate = d);
     try {
-      final day = await _api.getCalendarDaySummary(_iso(d));
+      final day = await (_local?.getCalendarDaySummary(_iso(d)) ?? _api.getCalendarDaySummary(_iso(d)));
       if (mounted) setState(() => _daySummary = day);
     } catch (_) {}
   }
@@ -111,11 +119,13 @@ class _FinancialCalendarScreenState extends State<FinancialCalendarScreen> {
           ElevatedButton(
             onPressed: () async {
               if (!(formKey.currentState?.validate() ?? false)) return;
-              await _api.createReminder(
+              await (_local?.createReminder(
+                title: titleCtrl.text.trim(), description: descCtrl.text.trim(), reminderDate: _iso(_selectedDate),
+              ) ?? _api.createReminder(
                 title: titleCtrl.text.trim(),
                 description: descCtrl.text.trim().isEmpty ? null : descCtrl.text.trim(),
                 reminderDate: _iso(_selectedDate),
-              );
+              ));
               if (ctx.mounted) Navigator.pop(ctx);
               await _loadMonthAndDay();
             },
@@ -343,7 +353,7 @@ class _FinancialCalendarScreenState extends State<FinancialCalendarScreen> {
                                             tooltip: 'Complete Reminder',
                                             icon: const Icon(Icons.check_circle_outline_rounded, color: PiggyColors.income),
                                             onPressed: () async {
-                                              await _api.completeReminder(ev.sourceEntityId);
+                                              await (_local?.completeReminder(ev.sourceEntityId) ?? _api.completeReminder(ev.sourceEntityId));
                                               await _loadMonthAndDay();
                                             },
                                           ),

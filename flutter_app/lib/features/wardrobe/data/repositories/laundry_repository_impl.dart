@@ -25,6 +25,7 @@ class LaundryRepositoryImpl implements LaundryRepository {
       final model = await _apiService.getLaundryStats();
       return model.toDomain();
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint('[LaundryRepositoryImpl] Remote getLaundryStats notice: $e');
       final garments = _garmentsCache.values.toList();
       final total = garments.length;
@@ -78,6 +79,7 @@ class LaundryRepositoryImpl implements LaundryRepository {
       }
       return items;
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint('[LaundryRepositoryImpl] Remote getLaundryItems notice: $e');
       var list = _garmentsCache.values.toList();
       if (status != null && status.isNotEmpty) {
@@ -125,6 +127,7 @@ class LaundryRepositoryImpl implements LaundryRepository {
       _garmentsCache[garmentId] = domain;
       return domain;
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint(
           '[LaundryRepositoryImpl] Remote updateGarmentLaundryStatus notice: $e');
       final existing = _garmentsCache[garmentId] ??
@@ -193,6 +196,7 @@ class LaundryRepositoryImpl implements LaundryRepository {
       _historyCache[garmentId] = entries;
       return entries;
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint(
           '[LaundryRepositoryImpl] Remote getGarmentLaundryHistory notice: $e');
       return _historyCache[garmentId] ?? [];
@@ -219,6 +223,7 @@ class LaundryRepositoryImpl implements LaundryRepository {
       _batchesCache[domain.id] = domain;
       return domain;
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint('[LaundryRepositoryImpl] Remote createBatch notice: $e');
       final batchId = 'batch_${DateTime.now().millisecondsSinceEpoch}';
       final batchNum = 'BATCH-${_batchesCache.length + 1}'.padLeft(9, '0');
@@ -276,6 +281,7 @@ class LaundryRepositoryImpl implements LaundryRepository {
       }
       return list;
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint('[LaundryRepositoryImpl] Remote getBatches notice: $e');
       final list = _batchesCache.values.toList();
       if (status != null && status.isNotEmpty) {
@@ -295,6 +301,7 @@ class LaundryRepositoryImpl implements LaundryRepository {
       _batchesCache[batchId] = domain;
       return domain;
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint('[LaundryRepositoryImpl] Remote getBatch notice: $e');
       return _batchesCache[batchId];
     }
@@ -315,6 +322,7 @@ class LaundryRepositoryImpl implements LaundryRepository {
         idempotencyKey: idempotencyKey,
       );
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint(
           '[LaundryRepositoryImpl] Remote advanceBatchStatus notice: $e');
       final batch = _batchesCache[batchId];
@@ -390,6 +398,7 @@ class LaundryRepositoryImpl implements LaundryRepository {
       _batchesCache[batchId] = domain;
       return domain;
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint('[LaundryRepositoryImpl] Remote addItemsToBatch notice: $e');
       final batch = _batchesCache[batchId];
       if (batch == null) throw Exception('Batch not found');
@@ -402,6 +411,7 @@ class LaundryRepositoryImpl implements LaundryRepository {
     try {
       return await _apiService.removeItemFromBatch(batchId, garmentId);
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint(
           '[LaundryRepositoryImpl] Remote removeItemFromBatch notice: $e');
       final batch = _batchesCache[batchId];

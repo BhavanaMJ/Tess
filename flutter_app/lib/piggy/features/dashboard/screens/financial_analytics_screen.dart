@@ -12,6 +12,7 @@ import '../../../utils/currency_formatter.dart';
 import '../../../widgets/piggy_card.dart';
 import '../../../widgets/piggy_state_views.dart';
 import '../controllers/piggy_dashboard_controller.dart';
+import '../../../data/local/piggy_local_analytics_repository.dart';
 import '../models/dashboard_models.dart';
 import '../services/piggy_api_service.dart';
 
@@ -31,6 +32,10 @@ class FinancialAnalyticsScreen extends StatefulWidget {
 
 class _FinancialAnalyticsScreenState extends State<FinancialAnalyticsScreen> {
   late final PiggyApiService _api;
+  PiggyLocalAnalyticsRepository? get _local {
+    final ledger=widget.controller.localRepository;
+    return ledger==null?null:PiggyLocalAnalyticsRepository(ledger.dataSource);
+  }
   String _period = 'this_month';
   String? _customStart;
   String? _customEnd;
@@ -53,11 +58,11 @@ class _FinancialAnalyticsScreenState extends State<FinancialAnalyticsScreen> {
       _error = null;
     });
     try {
-      final ov = await _api.getAnalyticsOverview(
+      final ov = await (_local?.getAnalyticsOverview(period:_period,startDate:_customStart,endDate:_customEnd) ?? _api.getAnalyticsOverview(
         period: _period,
         startDate: _customStart,
         endDate: _customEnd,
-      );
+      ));
       if (mounted && seq == _requestSeq) {
         setState(() => _data = ov);
       }
@@ -90,11 +95,11 @@ class _FinancialAnalyticsScreenState extends State<FinancialAnalyticsScreen> {
 
   Future<void> _exportCsv() async {
     try {
-      final csvText = await _api.exportAnalyticsCsv(
+      final csvText = await (_local?.exportAnalyticsCsv(period:_period,startDate:_customStart,endDate:_customEnd) ?? _api.exportAnalyticsCsv(
         period: _period,
         startDate: _customStart,
         endDate: _customEnd,
-      );
+      ));
       final today = DateTime.now().toIso8601String().split('T').first;
       await saveCsvFile('piggy_analytics_$today.csv', csvText);
       await Clipboard.setData(ClipboardData(text: csvText));

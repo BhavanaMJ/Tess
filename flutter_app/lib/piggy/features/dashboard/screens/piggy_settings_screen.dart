@@ -9,8 +9,13 @@ import '../../../widgets/piggy_card.dart';
 
 class PiggySettingsScreen extends StatelessWidget {
   final AuthService? authService;
+  final bool isLocalMode;
 
-  const PiggySettingsScreen({super.key, this.authService});
+  const PiggySettingsScreen({
+    super.key,
+    this.authService,
+    this.isLocalMode = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -35,9 +40,12 @@ class PiggySettingsScreen extends StatelessWidget {
                     const SizedBox(height: PiggySpacing.sm),
                     SegmentedButton<ThemeMode>(
                       segments: const [
-                        ButtonSegment(value: ThemeMode.system, label: Text('System')),
-                        ButtonSegment(value: ThemeMode.light, label: Text('Light')),
-                        ButtonSegment(value: ThemeMode.dark, label: Text('Dark')),
+                        ButtonSegment(
+                            value: ThemeMode.system, label: Text('System')),
+                        ButtonSegment(
+                            value: ThemeMode.light, label: Text('Light')),
+                        ButtonSegment(
+                            value: ThemeMode.dark, label: Text('Dark')),
                       ],
                       selected: {mode},
                       onSelectionChanged: (s) =>
@@ -51,9 +59,11 @@ class PiggySettingsScreen extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Currency & Locale', style: PiggyTypography.title(primary)),
+                    Text('Currency & Locale',
+                        style: PiggyTypography.title(primary)),
                     const SizedBox(height: PiggySpacing.xs),
-                    Text('Indian Rupee (INR ₹) · en-IN', style: PiggyTypography.body(secondary)),
+                    Text('Indian Rupee (INR ₹) · en-IN',
+                        style: PiggyTypography.body(secondary)),
                   ],
                 ),
               ),
@@ -65,22 +75,27 @@ class PiggySettingsScreen extends StatelessWidget {
                     Text('Account', style: PiggyTypography.title(primary)),
                     const SizedBox(height: PiggySpacing.xs),
                     Text(
-                      auth.currentUser?.email ?? 'Authenticated Session',
+                      isLocalMode
+                          ? 'Local Offline Mode (On-Device SQLite)'
+                          : (auth.currentUser?.email ??
+                              'Authenticated Session'),
                       style: PiggyTypography.body(secondary),
                     ),
-                    const SizedBox(height: PiggySpacing.md),
-                    PiggyButton(
-                      label: 'Sign Out',
-                      icon: Icons.logout_rounded,
-                      variant: PiggyButtonVariant.expense,
-                      expanded: true,
-                      onPressed: () async {
-                        await auth.signOut();
-                        if (context.mounted) {
-                          Navigator.of(context).popUntil((r) => r.isFirst);
-                        }
-                      },
-                    ),
+                    if (!isLocalMode) ...[
+                      const SizedBox(height: PiggySpacing.md),
+                      PiggyButton(
+                        label: 'Sign Out',
+                        icon: Icons.logout_rounded,
+                        variant: PiggyButtonVariant.expense,
+                        expanded: true,
+                        onPressed: () async {
+                          await auth.signOut();
+                          if (context.mounted) {
+                            Navigator.of(context).popUntil((r) => r.isFirst);
+                          }
+                        },
+                      ),
+                    ],
                   ],
                 ),
               ),

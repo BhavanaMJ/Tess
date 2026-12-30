@@ -5,11 +5,41 @@ import '../../domain/entities/garment.dart';
 import '../../domain/entities/laundry_status.dart';
 import '../../domain/entities/wardrobe_stats.dart';
 import '../../domain/repositories/wardrobe_repository.dart';
+import '../../domain/repositories/laundry_repository.dart';
+import '../../data/repositories/wardrobe_repository_impl.dart';
 
 /// Presentation Controller for Digital Wardrobe state.
 /// Coordinates reactive inventory, multi-factor filtering, search, sorting, and telemetry.
 class WardrobeController extends ChangeNotifier {
   final WardrobeRepository _repository;
+  bool _disposed = false;
+  bool get supportsCustomCategories {
+    final repository = _repository;
+    return repository is WardrobeRepositoryImpl && repository.supportsCustomCategories;
+  }
+  Future<void> manageCustomCategory({String? id,String? name,bool remove=false}) async {
+    final repository = _repository;
+    if(repository is! WardrobeRepositoryImpl) throw StateError('Local categories unavailable');
+    await repository.manageCustomCategory(id:id,name:name,remove:remove);
+    _selectedCategory = null;
+    await loadInitialData();
+  }
+  LaundryRepository? get standaloneLaundryRepository {
+    final repository = _repository;
+    return repository is WardrobeRepositoryImpl
+      ? repository.standaloneLaundryRepository : null;
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
 
   bool _isLoading = false;
   String? _errorMessage;
@@ -225,6 +255,33 @@ class WardrobeController extends ChangeNotifier {
     }
   }
 
+  AttireWearRepository? get _wearRepository {
+    final repo = _repository;
+    return repo is AttireWearRepository ? repo as AttireWearRepository : null;
+  }
+
+  bool get canLogConfirmedWear => _wearRepository?.canLogConfirmedWear ?? false;
+
+  Future<Garment> recordConfirmedWear(String garmentId) async {
+    final repo = _wearRepository;
+    if (repo == null || !repo.canLogConfirmedWear) {
+      throw StateError('Confirmed wear logging is unavailable.');
+    }
+    final updated = await repo.recordConfirmedWear(garmentId);
+    final index = _garments.indexWhere((g) => g.id == garmentId);
+    if (index != -1) _garments[index] = updated;
+    notifyListeners();
+    return updated;
+  }
+
+  Future<List<DateTime>> listConfirmedWears(String garmentId) async {
+    final repo = _wearRepository;
+    if (repo == null || !repo.canLogConfirmedWear) {
+      throw StateError('Persistent wear history is unavailable.');
+    }
+    return repo.listConfirmedWears(garmentId);
+  }
+
   Future<Garment> updateGarment(Garment garment) async {
     try {
       final updated = await _repository.updateGarment(garment);
@@ -275,6 +332,7 @@ class WardrobeController extends ChangeNotifier {
 
   Future<void> updateLaundryStatus(
       String garmentId, LaundryStatus status) async {
+    _errorMessage = null;
     try {
       final updated = await _repository.updateLaundryStatus(garmentId, status);
       final index = _garments.indexWhere((g) => g.id == garmentId);

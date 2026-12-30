@@ -28,6 +28,7 @@ class InsightsRepositoryImpl implements InsightsRepository {
       );
       return model.toDomain();
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint('[InsightsRepo] Remote getOverview fallback: $e');
       return _generateLocalOverview(period);
     }
@@ -39,6 +40,7 @@ class InsightsRepositoryImpl implements InsightsRepository {
       final models = await _apiService.getCategoryDistribution();
       return models.map((m) => m.toDomain()).toList();
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint('[InsightsRepo] Remote getCategoryDistribution fallback: $e');
       return _generateLocalCategoryDistribution();
     }
@@ -56,6 +58,7 @@ class InsightsRepositoryImpl implements InsightsRepository {
       );
       return models.map((m) => m.toDomain()).toList();
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint('[InsightsRepo] Remote getMostWorn fallback: $e');
       return _generateLocalMostWorn(limit);
     }
@@ -73,6 +76,7 @@ class InsightsRepositoryImpl implements InsightsRepository {
       );
       return models.map((m) => m.toDomain()).toList();
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint('[InsightsRepo] Remote getLeastWorn fallback: $e');
       return _generateLocalLeastWorn(limit);
     }
@@ -90,6 +94,7 @@ class InsightsRepositoryImpl implements InsightsRepository {
       );
       return models.map((m) => m.toDomain()).toList();
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint('[InsightsRepo] Remote getNeglected fallback: $e');
       return _generateLocalNeglected(limit);
     }
@@ -101,6 +106,7 @@ class InsightsRepositoryImpl implements InsightsRepository {
       final models = await _apiService.getColourAnalysis();
       return models.map((m) => m.toDomain()).toList();
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint('[InsightsRepo] Remote getColourAnalysis fallback: $e');
       return _generateLocalColourAnalysis();
     }
@@ -114,6 +120,7 @@ class InsightsRepositoryImpl implements InsightsRepository {
       final models = await _apiService.getCategoryUsage(period: period.queryValue);
       return models.map((m) => m.toDomain()).toList();
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint('[InsightsRepo] Remote getCategoryUsage fallback: $e');
       return _generateLocalCategoryUsage();
     }
@@ -125,6 +132,7 @@ class InsightsRepositoryImpl implements InsightsRepository {
       final models = await _apiService.getOutfitRepetition(limit: limit);
       return models.map((m) => m.toDomain()).toList();
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint('[InsightsRepo] Remote getOutfitRepetition fallback: $e');
       return _generateLocalOutfitRepetition();
     }
@@ -136,6 +144,7 @@ class InsightsRepositoryImpl implements InsightsRepository {
       final model = await _apiService.getCostPerWear();
       return model.toDomain();
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint('[InsightsRepo] Remote getCostPerWear fallback: $e');
       return _generateLocalCostPerWear();
     }
@@ -147,6 +156,7 @@ class InsightsRepositoryImpl implements InsightsRepository {
       final models = await _apiService.getRecommendations();
       return models.map((m) => m.toDomain()).toList();
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint('[InsightsRepo] Remote getRecommendations fallback: $e');
       return _generateLocalRecommendations();
     }
@@ -158,6 +168,7 @@ class InsightsRepositoryImpl implements InsightsRepository {
       final model = await _apiService.getCapsuleIntelligence();
       return model.toDomain();
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint('[InsightsRepo] Remote getCapsuleIntelligence fallback: $e');
       return _generateLocalCapsuleSummary();
     }
@@ -169,6 +180,7 @@ class InsightsRepositoryImpl implements InsightsRepository {
       final model = await _apiService.getStyleMemory();
       return model.toDomain();
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint('[InsightsRepo] Remote getStyleMemory fallback: $e');
       return _generateLocalStyleMemory();
     }
@@ -193,6 +205,7 @@ class InsightsRepositoryImpl implements InsightsRepository {
       final model = await _apiService.updateStyleMemory(body);
       return model.toDomain();
     } catch (e) {
+      if (const bool.fromEnvironment('TESS_HOSTED_ATTIRE')) rethrow;
       debugPrint('[InsightsRepo] Remote updateStyleMemory fallback: $e');
       return StyleMemory(
         userId: 'local_user',
@@ -580,3 +593,4 @@ class InsightsRepositoryImpl implements InsightsRepository {
     );
   }
 }
+
