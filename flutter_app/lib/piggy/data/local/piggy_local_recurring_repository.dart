@@ -66,7 +66,7 @@ class PiggyLocalRecurringRepository {
     if(o['status']!='PENDING_APPROVAL') throw StateError('Occurrence is not pending');
     final oid=o['id'] as String,tid='rec-$oid',now=_now();
     await db.insert('piggy_transactions',{'id':tid,'user_id':user,'title':s['title'],'transaction_type':s['transaction_type'],
-      'amount':o['amount'],'category':s['category'],'category_id':s['category_id'],'account_id':s['account_id'],
+      'amount':o['amount'],'category':s['category'],'account_id':s['account_id'],
       'payment_method':s['payment_method'],'notes':s['notes'],'transaction_date':o['occurrence_date'],
       'created_at':now,'updated_at':now});
     await db.update('piggy_recurring_occurrences',{'status':'POSTED','linked_transaction_id':tid,'posted_at':now,'updated_at':now},
