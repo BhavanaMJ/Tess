@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, 
 
 from app.core.auth import get_current_user, get_user_id
 from app.platform.storage import StorageError
+from fastapi.responses import Response
 from ..repositories.sqlite_repo import OrnaSQLiteRepository
 from ..schemas.models import (
     OrnaCategoryCreate,
@@ -13,6 +14,9 @@ from ..schemas.models import (
     OrnaItemResponse,
     OrnaItemUpdate,
     OrnaPhotoResponse,
+    OrnaWearCreate,
+    OrnaWearUpdate,
+    OrnaWearResponse,
 )
 from ..services.service import OrnaService
 
@@ -128,7 +132,7 @@ async def upload_photo(
     service: OrnaService = Depends(get_orna_service),
 ) -> OrnaPhotoResponse:
     try:
-        content = await file.read()
+        content = await file.read(25 * 1024 * 1024 + 1)
         return service.upload_photo(
             item_id=item_id,
             filename=file.filename or "photo.jpg",
@@ -152,3 +156,45 @@ def remove_photo(
     except KeyError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
+
+
+@router.get("/items/{item_id}/photos/{photo_id}/content")
+def get_photo_content(item_id: str, photo_id: str, service: OrnaService = Depends(get_orna_service)) -> Response:
+    try:
+        data, media_type = service.retrieve_photo(item_id, photo_id)
+        return Response(content=data, media_type=media_type, headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+    except (KeyError, StorageError) as exc:
+        raise HTTPException(status_code=404, detail="Photo not found.") from exc
+
+
+@router.get("/wear-history", response_model=List[OrnaWearResponse])
+def list_wears(item_id: Optional[str] = None, service: OrnaService = Depends(get_orna_service)):
+    return service.list_wears(item_id)
+
+
+@router.post("/wear-history", response_model=List[OrnaWearResponse], status_code=201)
+def create_wear(payload: OrnaWearCreate, service: OrnaService = Depends(get_orna_service)):
+    try:
+        return service.record_wear(payload.event_id, payload.item_ids, payload.worn_at)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Jewellery item not found.") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.patch("/wear-history/{event_id}", response_model=List[OrnaWearResponse])
+def update_wear(event_id: str, payload: OrnaWearUpdate, service: OrnaService = Depends(get_orna_service)):
+    try:
+        return service.update_wear(event_id, payload.worn_at)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Wear event not found.") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/wear-history/{event_id}", status_code=204)
+def delete_wear(event_id: str, service: OrnaService = Depends(get_orna_service)) -> None:
+    try:
+        service.undo_wear(event_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Wear event not found.") from exc

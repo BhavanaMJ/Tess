@@ -148,6 +148,13 @@ class OrnaSQLiteRepository:
                     updated_at TEXT NOT NULL,
                     FOREIGN KEY (item_id) REFERENCES orna_items(id) ON DELETE CASCADE
                 );
+                CREATE TABLE IF NOT EXISTS orna_wear_events (
+                    user_id TEXT NOT NULL, event_id TEXT NOT NULL, item_id TEXT NOT NULL,
+                    item_name TEXT NOT NULL, worn_at TEXT NOT NULL, created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL, is_deleted INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(user_id, event_id, item_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_orna_wear_user_date ON orna_wear_events(user_id, worn_at);
                 """
             )
 
@@ -718,3 +725,73 @@ class OrnaSQLiteRepository:
             items_with_gemstones_count=gems_count,
         )
 
+
+
+    @staticmethod
+    def _wear_time(value: datetime) -> str:
+        if value.tzinfo is None:
+            raise ValueError("Wear timestamp must include a timezone.")
+        value = value.astimezone(timezone.utc)
+        if value > datetime.now(timezone.utc):
+            raise ValueError("A confirmed wear cannot be in the future.")
+        return value.isoformat()
+
+    def list_wears(self, user_id: str, item_id: Optional[str] = None) -> List[dict]:
+        with self._connect() as conn:
+            sql = "SELECT * FROM orna_wear_events WHERE user_id = ? AND is_deleted = 0"
+            args = [user_id]
+            if item_id is not None:
+                sql += " AND item_id = ?"
+                args.append(item_id)
+            return [dict(r) for r in conn.execute(sql + " ORDER BY worn_at DESC, item_name", args)]
+
+    def record_wear(self, user_id: str, event_id: str, item_ids: List[str], worn_at: datetime) -> List[dict]:
+        ids = sorted(set(item_ids))
+        if not ids:
+            raise ValueError("Select at least one item.")
+        stamp = self._wear_time(worn_at)
+        now = _now_iso()
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            existing = conn.execute(
+                "SELECT * FROM orna_wear_events WHERE user_id = ? AND event_id = ?", (user_id, event_id)
+            ).fetchall()
+            if existing:
+                if any(row["is_deleted"] or row["worn_at"] != stamp for row in existing) or sorted(row["item_id"] for row in existing) != ids:
+                    raise ValueError("Wear event ID already used; refresh before retrying.")
+                return [dict(row) for row in existing]
+            for item_id in ids:
+                item = conn.execute(
+                    "SELECT name FROM orna_items WHERE user_id = ? AND id = ? AND is_deleted = 0", (user_id, item_id)
+                ).fetchone()
+                if item is None:
+                    raise KeyError("Jewellery item not found.")
+                conn.execute(
+                    "INSERT INTO orna_wear_events (user_id,event_id,item_id,item_name,worn_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?)",
+                    (user_id,event_id,item_id,item["name"],stamp,now,now)
+                )
+            return [dict(row) for row in conn.execute(
+                "SELECT * FROM orna_wear_events WHERE user_id = ? AND event_id = ?", (user_id,event_id)
+            )]
+
+    def update_wear(self, user_id: str, event_id: str, worn_at: datetime) -> List[dict]:
+        stamp = self._wear_time(worn_at)
+        with self._connect() as conn:
+            updated = conn.execute(
+                "UPDATE orna_wear_events SET worn_at = ?, updated_at = ? WHERE user_id = ? AND event_id = ? AND is_deleted = 0",
+                (stamp, _now_iso(), user_id, event_id)
+            )
+            if updated.rowcount == 0:
+                raise KeyError("Wear event not found.")
+            return [dict(row) for row in conn.execute(
+                "SELECT * FROM orna_wear_events WHERE user_id = ? AND event_id = ? AND is_deleted = 0", (user_id,event_id)
+            )]
+
+    def undo_wear(self, user_id: str, event_id: str) -> None:
+        with self._connect() as conn:
+            updated = conn.execute(
+                "UPDATE orna_wear_events SET is_deleted = 1, updated_at = ? WHERE user_id = ? AND event_id = ? AND is_deleted = 0",
+                (_now_iso(), user_id, event_id)
+            )
+            if updated.rowcount == 0:
+                raise KeyError("Wear event not found.")

@@ -90,3 +90,49 @@ def test_orna_crud_and_user_isolation(orna_client):
     deleted = orna_client.delete(f"/api/v1/orna/items/{item_id}", headers=headers_a)
     assert deleted.status_code == 204
     assert orna_client.get("/api/v1/orna/dashboard", headers=headers_a).json()["total_items"] == 0
+
+
+def test_registered_in_tess():
+    from app.main import app
+    assert TestClient(app).get("/api/v1/orna/health").json() == {"status": "ok", "module": "orna"}
+
+
+def test_wear_history_atomic_idempotent_and_private(orna_client):
+    a = {"Authorization": "Bearer dev-user-a"}
+    b = {"Authorization": "Bearer dev-user-b"}
+    prefix = "/api/v1/orna"
+    ids = [
+        orna_client.post(prefix + "/items", headers=a, json={"name": name}).json()["id"]
+        for name in ["Ring", "Chain"]
+    ]
+    payload = {"event_id": "wear-1", "item_ids": ids, "worn_at": "2025-01-01T12:00:00Z"}
+    assert orna_client.post(prefix + "/wear-history", headers=a, json=payload).status_code == 201
+    assert orna_client.post(prefix + "/wear-history", headers=a, json=payload).status_code == 201
+    assert len(orna_client.get(prefix + "/wear-history", headers=a).json()) == 2
+    assert orna_client.get(prefix + "/wear-history", headers=b).json() == []
+    assert orna_client.post(prefix + "/wear-history", headers=a, json={
+        **payload, "event_id": "invalid", "item_ids": [ids[0], "missing"]
+    }).status_code == 404
+    assert len(orna_client.get(prefix + "/wear-history", headers=a).json()) == 2
+    assert orna_client.patch(prefix + "/wear-history/wear-1", headers=b, json={"worn_at": "2025-02-01T12:00:00Z"}).status_code == 404
+    updated = orna_client.patch(prefix + "/wear-history/wear-1", headers=a, json={"worn_at": "2025-02-01T12:00:00Z"})
+    assert updated.status_code == 200
+    assert all(row["worn_at"].startswith("2025-02-01") for row in updated.json())
+    assert orna_client.delete(prefix + "/wear-history/wear-1", headers=b).status_code == 404
+    assert orna_client.delete(prefix + "/wear-history/wear-1", headers=a).status_code == 204
+    assert orna_client.get(prefix + "/wear-history", headers=a).json() == []
+    assert orna_client.post(prefix + "/wear-history", headers=a, json=payload).status_code == 400
+
+
+def test_photo_content_private(orna_client):
+    a = {"Authorization": "Bearer dev-user-a"}
+    b = {"Authorization": "Bearer dev-user-b"}
+    prefix = "/api/v1/orna"
+    item = orna_client.post(prefix + "/items", headers=a, json={"name": "Private ring"}).json()
+    url = prefix + "/items/" + item["id"] + "/photos"
+    photo = orna_client.post(url, headers=a, files={"file": ("ring.jpg", b"photo-fixture", "image/jpeg")})
+    assert photo.status_code == 201
+    content_url = url + "/" + photo.json()["id"] + "/content"
+    assert orna_client.get(content_url, headers=a).content == b"photo-fixture"
+    assert orna_client.get(content_url, headers=b).status_code == 404
+    assert orna_client.get(content_url).status_code in {401, 403}

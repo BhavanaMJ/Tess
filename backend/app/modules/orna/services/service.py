@@ -1,4 +1,6 @@
 from typing import List, Optional
+from datetime import datetime
+from mimetypes import guess_type
 
 from app.platform.storage import LocalDiskStorage
 from ..config import orna_settings
@@ -57,6 +59,7 @@ class OrnaService:
         self.repository.delete_item(self.user_id, item_id)
 
     def upload_photo(self, item_id: str, filename: str, content: bytes, content_type: str) -> OrnaPhotoResponse:
+        self.repository.get_item(self.user_id, item_id)
         meta = self.storage.save(
             namespace=orna_settings.storage_namespace,
             user_id=self.user_id,
@@ -71,3 +74,25 @@ class OrnaService:
         if orphan_key:
             self.storage.delete(orna_settings.storage_namespace, self.user_id, orphan_key)
 
+
+
+    def retrieve_photo(self, item_id: str, photo_id: str) -> tuple[bytes, str]:
+        item = self.repository.get_item(self.user_id, item_id)
+        photo = next((p for p in item.photos if p.id == photo_id), None)
+        if photo is None:
+            raise KeyError("Photo not found.")
+        data = self.storage.retrieve(orna_settings.storage_namespace, self.user_id, photo.storage_key)
+        mime = guess_type(photo.storage_key)[0] or "application/octet-stream"
+        return data, mime
+
+    def list_wears(self, item_id: Optional[str] = None) -> List[dict]:
+        return self.repository.list_wears(self.user_id, item_id)
+
+    def record_wear(self, event_id: str, item_ids: List[str], worn_at: datetime) -> List[dict]:
+        return self.repository.record_wear(self.user_id, event_id, item_ids, worn_at)
+
+    def update_wear(self, event_id: str, worn_at: datetime) -> List[dict]:
+        return self.repository.update_wear(self.user_id, event_id, worn_at)
+
+    def undo_wear(self, event_id: str) -> None:
+        self.repository.undo_wear(self.user_id, event_id)
