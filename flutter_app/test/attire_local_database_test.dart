@@ -69,6 +69,32 @@ void main() {
     );
   }
 
+  test('confirmed wears count separately, persist, preserve laundry and isolate users', () async {
+    final db = AttireDatabase();
+    await db.open(overridePath: dbPath, factory: ffiFactory);
+    final ds = AttireLocalDataSource(database: db);
+    await ds.upsertGarment(buildGarment(id: 'WEAR-1', name: 'Shirt', price: 300));
+    final time = DateTime.now().toUtc().subtract(const Duration(days: 2));
+    await ds.recordConfirmedWear('WEAR-1', userId: 'user-1', wornAt: time);
+    final updated = await ds.recordConfirmedWear('WEAR-1', userId: 'user-1',
+        wornAt: time.add(const Duration(hours: 1)));
+    expect(updated.wearCount, 2);
+    expect(updated.laundryStatus, LaundryStatus.clean);
+    expect(updated.washCount, 0);
+    expect(await ds.listConfirmedWears('WEAR-1', userId: 'other'), isEmpty);
+    await expectLater(() => ds.recordConfirmedWear('WEAR-1', userId: 'other'),
+        throwsA(isA<AttireDatabaseException>()));
+    await db.close();
+    final reopened = AttireDatabase();
+    await reopened.open(overridePath: dbPath, factory: ffiFactory);
+    final persisted = AttireLocalDataSource(database: reopened);
+    expect((await persisted.getGarmentById('WEAR-1', userId: 'user-1'))!.wearCount, 2);
+    expect(await persisted.listConfirmedWears('WEAR-1', userId: 'user-1'), hasLength(2));
+    await persisted.deleteGarment('WEAR-1', userId: 'user-1');
+    expect(await persisted.listConfirmedWears('WEAR-1', userId: 'user-1'), hasLength(2));
+    await reopened.close();
+  });
+
   group('Attire Local SQLite & Night 1 WRD-01..WRD-09', () {
     test(
         'creates database, seeds 10 default categories idempotently, and reopens cleanly',

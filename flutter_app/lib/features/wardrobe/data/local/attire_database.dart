@@ -75,11 +75,9 @@ class AttireDatabase {
           },
           onCreate: (db, createdVersion) async {
             await _applyMigrations(db, 1, createdVersion);
-            await _seedDefaultCategories(db);
           },
           onUpgrade: (db, oldVersion, newVersion) async {
             await _applyMigrations(db, oldVersion + 1, newVersion);
-            await _seedDefaultCategories(db);
           },
         ),
       );

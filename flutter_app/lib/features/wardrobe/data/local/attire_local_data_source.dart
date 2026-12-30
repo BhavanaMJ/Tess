@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 import 'package:sqflite/sqflite.dart';
 
 import '../../domain/entities/category.dart';
@@ -129,6 +130,87 @@ class AttireLocalDataSource {
   // ---------------------------------------------------------------------------
   // Garments (WRD-01, WRD-03, WRD-04, WRD-05, WRD-06, WRD-08)
   // ---------------------------------------------------------------------------
+
+  /// Log a confirmed wear independently of manual laundry eligibility.
+  /// Each successful operation atomically creates one event and increments
+  /// the existing lifetime count. No same-day deduplication.
+  Future<Garment> recordConfirmedWear(String id, {
+    required String userId,
+    DateTime? wornAt,
+  }) async {
+    final db = await _ensureDb();
+    final now = DateTime.now().toUtc();
+    final worn = (wornAt ?? now).toUtc();
+    if (worn.isAfter(now)) {
+      throw const AttireDatabaseException('A confirmed wear cannot be in the future.');
+    }
+    return db.transaction((txn) async {
+      final rows = await txn.query('wardrobe_items',
+          where: 'id = ? AND user_id = ? AND is_deleted = 0',
+          whereArgs: [id, userId], limit: 1);
+      if (rows.isEmpty) {
+        throw const AttireDatabaseException('Garment not found.');
+      }
+      final garment = _garmentFromRow(rows.single);
+      final previous = garment.lastWornDate;
+      final lastWorn = previous == null || worn.isAfter(previous) ? worn : previous;
+      final random = Random.secure();
+      final suffix = List.generate(4, (_) => random.nextInt(1 << 30).toRadixString(36)).join('-');
+      await txn.insert('attire_wear_events', {
+        'id': 'wear-${now.microsecondsSinceEpoch}-$suffix',
+        'user_id': userId,
+        'garment_id': id,
+        'garment_name': garment.name,
+        'worn_at': worn.toIso8601String(),
+        'created_at': now.toIso8601String(),
+      });
+      final updated = garment.copyWith(
+        wearCount: garment.wearCount + 1,
+        lastWornDate: lastWorn,
+        updatedAt: now,
+      );
+      await txn.update('wardrobe_items', {
+        'wear_count': updated.wearCount,
+        'last_worn_date': lastWorn.toUtc().toIso8601String(),
+        'updated_at': now.toIso8601String(),
+      }, where: 'id = ? AND user_id = ? AND is_deleted = 0',
+         whereArgs: [id, userId]);
+      return updated;
+    });
+  }
+
+  Future<List<DateTime>> listConfirmedWears(String id, {required String userId}) async {
+    final db = await _ensureDb();
+    final rows = await db.query('attire_wear_events',
+      columns: ['worn_at'],
+      where: 'garment_id = ? AND user_id = ?',
+      whereArgs: [id, userId],
+      orderBy: 'worn_at DESC, created_at DESC');
+    return rows.map((row) => DateTime.parse(row['worn_at'] as String)).toList();
+  }
+
+  /// Standalone Night 1 UI used tess_user while its repository used
+  /// tess_default_user. Only adopt this known unauthenticated legacy alias.
+  Future<void> adoptLegacyLocalGarments() async {
+    final db = await _ensureDb();
+    await db.update('wardrobe_items', {'user_id': 'tess_default_user'},
+        where: 'user_id = ?', whereArgs: ['tess_user']);
+  }
+
+  Future<int> importMissingGarments(List<Garment> garments) async {
+    final db = await _ensureDb();
+    return db.transaction((txn) async {
+      var count = 0;
+      for (final garment in garments) {
+        final existing = await txn.query('wardrobe_items', columns: ['id'],
+            where: 'id = ?', whereArgs: [garment.id], limit: 1);
+        if (existing.isNotEmpty) continue;
+        await txn.insert('wardrobe_items', _garmentToRow(garment, isDeleted: false));
+        count++;
+      }
+      return count;
+    });
+  }
 
   Future<Garment> upsertGarment(Garment garment) async {
     final db = await _ensureDb();

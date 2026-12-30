@@ -5,7 +5,7 @@
 class AttireDatabaseSchema {
   AttireDatabaseSchema._();
 
-  static const int currentVersion = 1;
+  static const int currentVersion = 2;
 
   static const Map<int, List<String>> migrations = {
     1: [
@@ -78,6 +78,22 @@ CREATE INDEX IF NOT EXISTS idx_wardrobe_items_user_laundry
       '''
 CREATE INDEX IF NOT EXISTS idx_wardrobe_items_user_fav
     ON wardrobe_items(user_id, is_deleted, is_favorite)
+      ''',
+    ],
+    2: [
+      '''
+CREATE TABLE IF NOT EXISTS attire_wear_events (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    garment_id TEXT NOT NULL,
+    garment_name TEXT NOT NULL,
+    worn_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+)
+      ''',
+      '''
+CREATE INDEX IF NOT EXISTS idx_attire_wear_events_garment
+    ON attire_wear_events(user_id, garment_id, worn_at DESC)
       ''',
     ],
   };

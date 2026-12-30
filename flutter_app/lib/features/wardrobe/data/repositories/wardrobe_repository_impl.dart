@@ -18,7 +18,7 @@ import '../services/wardrobe_api_service.dart';
 /// `/api/v1/wardrobe/...` integration when online.
 /// Falls back to an in-memory map only on platforms/test harnesses where
 /// `sqflite` is unavailable (e.g., Web or uninitialized VM widget tests).
-class WardrobeRepositoryImpl implements WardrobeRepository {
+class WardrobeRepositoryImpl implements WardrobeRepository, AttireWearRepository {
   final WardrobeApiService _apiService;
   final AuthService _authService;
   final AttireLocalDataSource _localDataSource;
@@ -29,6 +29,7 @@ class WardrobeRepositoryImpl implements WardrobeRepository {
   final Map<String, Garment> _localCache = {};
   final Map<String, WardrobeCategory> _categoryCache = {};
   bool _sqliteAvailable = true;
+  bool _legacyAliasAdopted = false;
 
   WardrobeRepositoryImpl({
     WardrobeApiService? apiService,
@@ -45,9 +46,35 @@ class WardrobeRepositoryImpl implements WardrobeRepository {
   String get _currentUserId =>
       _authService.currentUser?.id ?? 'tess_default_user';
 
+  @override
+  bool get canLogConfirmedWear => _useLocalOnly;
+
+  @override
+  Future<Garment> recordConfirmedWear(String garmentId) async {
+    if (!_useLocalOnly || !await _ensureSqlite()) {
+      throw StateError('Confirmed wear logging requires the standalone persistent Attire database.');
+    }
+    final updated = await _localDataSource.recordConfirmedWear(
+      garmentId, userId: _currentUserId,
+    );
+    _localCache[garmentId] = updated;
+    return updated;
+  }
+
+  @override
+  Future<List<DateTime>> listConfirmedWears(String garmentId) async {
+    if (!_useLocalOnly || !await _ensureSqlite()) {
+      throw StateError('Persistent wear history is unavailable.');
+    }
+    return _localDataSource.listConfirmedWears(garmentId, userId: _currentUserId);
+  }
+
   Future<bool> _ensureSqlite() async {
     if (kIsWeb || !_sqliteAvailable) return false;
-    if (_localDataSource.isInitialized) return true;
+    if (_localDataSource.isInitialized) {
+      await _adoptLegacyAliasIfNeeded();
+      return true;
+    }
     // In Flutter widget tests without an injected/initialized FFI data source,
     // platform channels like path_provider hang in fake-async zones.
     if (Platform.environment.containsKey('FLUTTER_TEST')) {
@@ -56,12 +83,20 @@ class WardrobeRepositoryImpl implements WardrobeRepository {
     }
     try {
       await _localDataSource.initialize();
+      await _adoptLegacyAliasIfNeeded();
       return true;
     } catch (e) {
       debugPrint(
           '[WardrobeRepo] SQLite unavailable, using memory fallback: $e');
       _sqliteAvailable = false;
       return false;
+    }
+  }
+
+  Future<void> _adoptLegacyAliasIfNeeded() async {
+    if (_useLocalOnly && !_legacyAliasAdopted && _authService.currentUser == null) {
+      await _localDataSource.adoptLegacyLocalGarments();
+      _legacyAliasAdopted = true;
     }
   }
 
@@ -184,13 +219,16 @@ class WardrobeRepositoryImpl implements WardrobeRepository {
   Future<Garment> saveGarment(Garment garment) async {
     final now = DateTime.now();
     final toSave = garment.copyWith(
-      userId: garment.userId.isEmpty ? _currentUserId : garment.userId,
+      userId: _useLocalOnly || garment.userId.isEmpty ? _currentUserId : garment.userId,
       createdAt: garment.createdAt,
       updatedAt: now,
     );
 
     final hasSqlite = await _ensureSqlite();
     _localCache[toSave.id] = toSave;
+    if (_useLocalOnly && !hasSqlite) {
+      throw StateError('Persistent garment storage is unavailable.');
+    }
     if (hasSqlite) {
       await _localDataSource.upsertGarment(toSave);
     }
@@ -221,8 +259,13 @@ class WardrobeRepositoryImpl implements WardrobeRepository {
         : _localCache[garment.id];
 
     final now = DateTime.now();
+    if (_useLocalOnly && (!hasSqlite || previous == null)) {
+      throw StateError('Cannot update a missing or inaccessible garment.');
+    }
     final updated = garment.copyWith(
-      userId: garment.userId.isEmpty ? _currentUserId : garment.userId,
+      userId: _useLocalOnly || garment.userId.isEmpty ? _currentUserId : garment.userId,
+      wearCount: _useLocalOnly ? previous!.wearCount : garment.wearCount,
+      lastWornDate: _useLocalOnly ? previous!.lastWornDate : garment.lastWornDate,
       updatedAt: now,
     );
     _localCache[updated.id] = updated;
@@ -399,6 +442,11 @@ class WardrobeRepositoryImpl implements WardrobeRepository {
   @override
   Future<int> importInitialInventory(List<Garment> garments) async {
     final hasSqlite = await _ensureSqlite();
+    if (_useLocalOnly) {
+      if (!hasSqlite) throw StateError('Persistent garment storage is unavailable.');
+      return _localDataSource.importMissingGarments(
+          garments.map((g) => g.copyWith(userId: _currentUserId)).toList());
+    }
 
     if (!_useLocalOnly) {
       try {

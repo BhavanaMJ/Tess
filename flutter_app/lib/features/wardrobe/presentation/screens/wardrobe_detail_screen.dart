@@ -31,11 +31,63 @@ class WardrobeDetailScreen extends StatefulWidget {
 class _WardrobeDetailScreenState extends State<WardrobeDetailScreen> {
   late Garment _garment;
   bool _isDeleting = false;
+  bool _isLoggingWear = false;
 
   @override
   void initState() {
     super.initState();
     _garment = widget.initialGarment;
+  }
+
+  Future<void> _recordWear() async {
+    if (_isLoggingWear) return;
+    setState(() => _isLoggingWear = true);
+    try {
+      final updated = await widget.controller.recordConfirmedWear(_garment.id);
+      if (!mounted) return;
+      setState(() => _garment = updated);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Wear recorded. Laundry status unchanged.')),
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not record wear: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isLoggingWear = false);
+    }
+  }
+
+  Future<void> _showConfirmedWearHistory() async {
+    try {
+      final dates = await widget.controller.listConfirmedWears(_garment.id);
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Confirmed wear history'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: dates.isEmpty
+                ? const Text('No newly recorded wear events.')
+                : ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: dates.length,
+                    itemBuilder: (_, index) => ListTile(
+                      title: Text(dates[index].toLocal().toString().split('.').first),
+                    ),
+                  ),
+          ),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
+        ),
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
+      }
+    }
   }
 
   void _showLaundryStatusSheet() {
@@ -295,6 +347,26 @@ class _WardrobeDetailScreenState extends State<WardrobeDetailScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (widget.controller.canLogConfirmedWear) ...[
+                    ElevatedButton.icon(
+                      onPressed: _isLoggingWear ? null : _recordWear,
+                      icon: const Icon(Icons.checkroom),
+                      label: const Text('Log a confirmed wear'),
+                    ),
+                    TextButton(
+                      onPressed: _showConfirmedWearHistory,
+                      child: const Text('View confirmed wear history'),
+                    ),
+                    Text(
+                      _garment.purchasePrice != null &&
+                              _garment.purchasePrice! > 0 &&
+                              _garment.wearCount > 0
+                          ? 'Cost per wear: ₹${(_garment.purchasePrice! / _garment.wearCount).toStringAsFixed(2)}'
+                          : 'Cost per wear: unavailable',
+                      style: TextStyle(color: WardrobeTheme.textSecondary),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   // 1. Studio-White Garment Photography Presentation
                   Container(
                     height: 260,
