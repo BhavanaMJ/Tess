@@ -97,6 +97,13 @@ TABLE_OWNERS: Dict[str, str] = {
     "piggy_emergency_funds": "piggy",
     "piggy_emergency_fund_activities": "piggy",
     "piggy_journal_entries": "piggy",
+    "orna_categories": "orna",
+    "orna_items": "orna",
+    "orna_photos": "orna",
+    "orna_metal_details": "orna",
+    "orna_gemstone_details": "orna",
+    "orna_wear_events": "orna",
+
 }
 
 # Zero API-to-API imports allowed
@@ -252,3 +259,4 @@ def test_no_circular_service_module_dependencies():
             dfs(node, [node])
 
     assert not cycles, f"Circular service dependencies detected: {cycles}"
+

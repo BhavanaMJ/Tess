@@ -38,12 +38,22 @@ void main() {
   });
 
   Future<void> settleDb(WidgetTester tester) async {
-    for (var i = 0; i < 5; i++) {
-      await tester
-          .runAsync(() => Future.delayed(const Duration(milliseconds: 50)));
-      await tester.pump();
+    // SQLite FFI completes on real asynchronous isolates. Keep pumping real
+    // time while route transitions and DB-backed loading indicators settle.
+    // A genuine stuck UI still fails with a bounded timeout.
+    var idleFrames = 0;
+    for (var i = 0; i < 100; i++) {
+      await tester.runAsync(() => Future<void>.delayed(
+          const Duration(milliseconds: 50)));
+      await tester.pump(const Duration(milliseconds: 50));
+      if (!tester.binding.hasScheduledFrame &&
+          find.byType(CircularProgressIndicator).evaluate().isEmpty) {
+        if (++idleFrames >= 5) return;
+      } else {
+        idleFrames = 0;
+      }
     }
-    await tester.pumpAndSettle();
+    fail('Orna database-backed UI did not settle within five seconds');
   }
 
   testWidgets(

@@ -1,0 +1,20 @@
+services:
+  api:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      SUPABASE_URL: ${SUPABASE_URL:?Set the approved Supabase project URL}
+      SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:?Set its publishable or anon key}
+      TESS_ALLOW_DEV_TOKENS: "0"
+      ORNA_SQLITE_PATH: /srv/tess/data/orna.sqlite3
+      PIGGY_SQLITE_DB_PATH: /srv/tess/app/data/piggy.sqlite3
+    volumes:
+      - tess-data:/srv/tess/data
+      - tess-app-data:/srv/tess/app/data
+      - tess-media:/srv/tess/app/media
+    restart: unless-stopped
+volumes:
+  tess-data:
+  tess-app-data:
+  tess-media:

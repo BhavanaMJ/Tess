@@ -7,3 +7,11 @@ supabase==2.5.1
 pytest==8.2.2
 pytest-asyncio==0.23.7
 python-dotenv==1.0.1
+
+# Runtime image processing used by screen and wardrobe services.
+Pillow>=10.4,<13
+numpy>=1.26,<2
+opencv-python-headless>=4.9,<4.12
+scikit-image>=0.24,<0.26
+rembg[cpu]>=2.0.61,<2.0.66
+requests>=2.32.4,<3

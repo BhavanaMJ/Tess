@@ -2,7 +2,7 @@
 class OrnaDatabaseSchema {
   OrnaDatabaseSchema._();
 
-  static const int currentVersion = 1;
+  static const int currentVersion = 2;
 
   static const List<Map<String, Object>> defaultCategories = [
     {
@@ -165,6 +165,23 @@ CREATE TABLE IF NOT EXISTS orna_gemstone_details (
       '''
 CREATE INDEX IF NOT EXISTS idx_orna_gemstones_item
     ON orna_gemstone_details(item_id)
+      ''',
+    ],
+    2: [
+      '''
+CREATE TABLE IF NOT EXISTS orna_wear_events (
+    event_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    item_name TEXT NOT NULL,
+    worn_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (event_id, item_id)
+)
+      ''',
+      '''
+CREATE INDEX IF NOT EXISTS idx_orna_wear_events_user_item
+    ON orna_wear_events(user_id, item_id, worn_at DESC)
       ''',
     ],
   };

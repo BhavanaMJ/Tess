@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import List, Optional
 from pydantic import BaseModel, Field
 
@@ -130,3 +131,22 @@ class OrnaDashboardSummary(BaseModel):
     items_with_photos_count: int
     items_with_gemstones_count: int
 
+
+
+class OrnaWearCreate(BaseModel):
+    event_id: str = Field(..., min_length=1, max_length=128)
+    item_ids: List[str] = Field(..., min_length=1, max_length=100)
+    worn_at: datetime
+
+
+class OrnaWearUpdate(BaseModel):
+    worn_at: datetime
+
+
+class OrnaWearResponse(BaseModel):
+    event_id: str
+    item_id: str
+    item_name: str
+    worn_at: str
+    created_at: str
+    updated_at: str

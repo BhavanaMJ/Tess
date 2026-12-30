@@ -27,6 +27,8 @@ class _OrnaDetailScreenState extends State<OrnaDetailScreen> {
   OrnaItem? _item;
   bool _isLoading = true;
   bool _isDeleting = false;
+  bool _isLoggingWear = false;
+  List<Map<String, Object?>> _wearHistory = const [];
   String? _error;
 
   @override
@@ -42,9 +44,11 @@ class _OrnaDetailScreenState extends State<OrnaDetailScreen> {
     });
     try {
       final loaded = await widget.controller.loadItem(widget.itemId);
+      final history = await widget.controller.listWearHistory(itemId: widget.itemId);
       if (mounted) {
         setState(() {
           _item = loaded;
+          _wearHistory = history;
           _isLoading = false;
         });
       }
@@ -55,6 +59,21 @@ class _OrnaDetailScreenState extends State<OrnaDetailScreen> {
           _isLoading = false;
         });
       }
+    }
+  }
+
+  Future<void> _logWear() async {
+    if (_isLoggingWear || _isDeleting) return;
+    setState(() => _isLoggingWear = true);
+    try {
+      await widget.controller.recordWear([widget.itemId]);
+      await _load();
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not log wear: $error')),
+      );
+    } finally {
+      if (mounted) setState(() => _isLoggingWear = false);
     }
   }
 
@@ -217,6 +236,25 @@ class _OrnaDetailScreenState extends State<OrnaDetailScreen> {
           child: Chip(
             avatar: const Icon(Icons.category_outlined, size: 16),
             label: Text(item.categoryName ?? 'Uncategorized'),
+          ),
+        ),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Confirmed wears: ${_wearHistory.length}'),
+                FilledButton.icon(
+                  onPressed: _isLoggingWear ? null : _logWear,
+                  icon: const Icon(Icons.check),
+                  label: const Text('Log wear now'),
+                ),
+                ..._wearHistory.map((row) => Text(
+                  DateTime.parse(row['worn_at'] as String).toLocal().toString().split('.').first,
+                )),
+              ],
+            ),
           ),
         ),
         if (item.notes != null && item.notes!.isNotEmpty) ...[
