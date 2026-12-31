@@ -1,0 +1,40 @@
+# SQLite sync pilot — explicit opt-in, not production release
+
+Existing local modes and hosted routes are unchanged in standard builds. This
+candidate adds a startup-only synchronization gate for Piggy journal and Orna
+wear history. Neither financial transactions nor wardrobe aggregates nor photos
+are published by the pilot. Do not use the sync-only service as BACKEND_URL.
+
+The pilot uses a bounded, atomic aggregate snapshot (48 KB client limit,
+64 KB server limit) on the existing sync RPC. It stores an immutable pending
+operation ID and payload transactionally; if the HTTP response is lost, retries
+reuse the ID. Account binding is durable. Local rows are filtered by owner;
+incoming owner ID is mapped to the explicit local partition. Incoming changes
+and baseline are committed together. Concurrent divergent local and cloud data
+stop rather than selecting a winner. There is deliberately no destructive reset
+or conflict-resolution override. Existing photos, inventory, financial ledger
+and other users' rows are left untouched. Large scopes require row-level/aggregate
+sync in a future implementation.
+
+## Pilot build
+
+Use dummy data on separate test devices or fresh debug app installations only.
+Compile Piggy or Orna with:
+- TESS_SNAPSHOT_SYNC_PILOT=true
+- TESS_SYNC_URL=https://tess-sync-staging.onrender.com
+- SUPABASE_URL and SUPABASE_ANON_KEY set to the existing project's public URL
+  and publishable key (never use a service role key).
+- distinct Android standalone package IDs via existing Gradle property.
+
+Launch, choose Connect account, sign in to the same test account, explicitly
+confirm Sync now, then Open app offline. Repeat after restarting to transfer
+changes. Verify updates and deletes with a second clean device. Normal builds
+do not activate this experimental UI.
+
+## Remaining release gates
+- Complete Attire consistency groups and media transfer; Piggy financial
+  ledger, balances, jars, budgets and other tools must synchronize atomically;
+  Orna full catalogue/photos; TESS integrated local data adapters.
+- Conflict resolution and larger dataset strategy.
+- Verify authenticated live sync on dedicated test account, backup/restore and
+  cross-app end-to-end on physical phone. Debug APKs are not production releases.

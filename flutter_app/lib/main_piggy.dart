@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'core/auth/auth_service.dart';
+import 'core/sync/snapshot_sync_gate.dart';
+import 'core/sync/sqlite_snapshot_sync.dart';
 import 'piggy/app/piggy_app.dart';
 import 'piggy/config/piggy_config.dart';
 import 'piggy/data/datasources/local_piggy_data_source.dart';
@@ -27,10 +29,12 @@ Future<void> main() async {
   }
 
   PiggyLocalLedgerRepository? localRepository;
+  LocalPiggyDataSource? pilotSource;
   if (config.useLocalDatabase) {
     final localDataSource = LocalPiggyDataSource();
     await localDataSource.initialize();
     localRepository = PiggyLocalLedgerRepository(localDataSource);
+    pilotSource = localDataSource;
   } else {
     try {
       await AuthService.initialize(config.coreConfig);
@@ -43,7 +47,16 @@ Future<void> main() async {
     }
   }
 
-  runApp(PiggyApp(config: config, localRepository: localRepository));
+  final app = PiggyApp(config: config, localRepository: localRepository);
+  final source = pilotSource;
+  if (SnapshotSyncGate.enabled && source != null) {
+    runApp(MaterialApp(home: SnapshotSyncGate(database: source.db,
+      localOwner: PiggyLocalLedgerRepository.defaultUserId,
+      scope: LocalSyncScope.piggyJournal, onContinue: () => runApp(app))));
+  } else {
+    runApp(app);
+  }
 }
+
 
 

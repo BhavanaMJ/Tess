@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'core/auth/auth_service.dart';
+import 'core/sync/snapshot_sync_gate.dart';
+import 'core/sync/sqlite_snapshot_sync.dart';
 import 'core/auth/auth_state.dart';
 import 'core/config/app_config.dart';
 import 'features/auth/screens/login_screen.dart';
@@ -39,12 +41,14 @@ Future<void> main() async {
   final repository = OrnaLocalRepository(database: database);
   await repository.seedDefaultCategories();
 
-  runApp(
-    OrnaApp(
-      config: config,
-      localRepository: repository,
-    ),
-  );
+  final app = OrnaApp(config: config, localRepository: repository);
+  if (SnapshotSyncGate.enabled) {
+    runApp(MaterialApp(home: SnapshotSyncGate(database: database.database,
+      localOwner: repository.userId, scope: LocalSyncScope.ornaWearHistory,
+      onContinue: () => runApp(app))));
+  } else {
+    runApp(app);
+  }
 }
 
 
@@ -67,3 +71,4 @@ class _HostedOrnaApp extends StatelessWidget {
       }));
   }
 }
+
