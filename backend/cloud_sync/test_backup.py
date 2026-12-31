@@ -1,9 +1,13 @@
 import hashlib
 import unittest
+import tempfile
+from pathlib import Path
+import base64
+import json
 from uuid import uuid4
 import httpx
 from cryptography.exceptions import InvalidTag
-from backup import export_cloud, encode_export, decode_export
+from backup import export_cloud, encode_export, decode_export, recover_offline
 
 class BackupTests(unittest.TestCase):
     def test_records_and_photo_roundtrip(self):
@@ -37,6 +41,25 @@ class BackupTests(unittest.TestCase):
             decode_export(archive,"incorrect password")
         with self.assertRaises(InvalidTag):
             decode_export(archive[:-1]+bytes([archive[-1]^1]),"a long test passphrase")
+
+    def test_offline_recovery_and_no_overwrite(self):
+        uid = str(uuid4())
+        b = b"test media"
+        data = {"format":"tess-cloud-sync-v1","owner_id":uid,"created_at":"2026-12-31",
+                "records":{"piggy":[{"revision":1}],"attire":[],"orna":[]},
+                "media":[{"path":uid+"/orna/photo.png","base64":base64.b64encode(b).decode(),
+                          "sha256":hashlib.sha256(b).hexdigest()}]}
+        with tempfile.TemporaryDirectory() as temp:
+            dest = Path(temp)/"recovery"
+            recover_offline(data, dest)
+            self.assertEqual((dest/"orna/media/photo.png").read_bytes(), b)
+            self.assertEqual(json.loads((dest/"piggy/records.json").read_text()), [{"revision":1}])
+            with self.assertRaises(FileExistsError):
+                recover_offline(data, dest)
+            data["media"][0]["path"] = uid+"/orna/.."
+            with self.assertRaises(ValueError):
+                recover_offline(data, Path(temp)/"unsafe")
+            self.assertFalse((Path(temp)/"unsafe").exists())
 
     def test_cloud_failure_stops_export(self):
         with httpx.Client(base_url="https://example.supabase.co",transport=httpx.MockTransport(lambda _:httpx.Response(503))) as client:

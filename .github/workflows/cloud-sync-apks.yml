@@ -2,6 +2,10 @@ name: Cloud sync Android candidates
 on:
   push:
     branches: [review/free-hosting-readiness-2026-12-30]
+    paths:
+      - "flutter_app/lib/**"
+      - "flutter_app/android/**"
+      - "flutter_app/pubspec.*"
 permissions:
   contents: read
 jobs:

@@ -43,7 +43,7 @@ class _Cloud extends CloudSyncTransport {
 }
 
 Future<Database> _database(LocalSyncScope scope) async {
-  final db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
+  final db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath, options: OpenDatabaseOptions(singleInstance: false));
   final migrations = scope == LocalSyncScope.piggyJournal
       ? PiggyDatabaseSchema.migrations : OrnaDatabaseSchema.migrations;
   final statement = migrations.values.expand((x) => x).firstWhere(

@@ -38,3 +38,12 @@ do not activate this experimental UI.
 - Conflict resolution and larger dataset strategy.
 - Verify authenticated live sync on dedicated test account, backup/restore and
   cross-app end-to-end on physical phone. Debug APKs are not production releases.
+
+## Independent recovery
+The existing encrypted cloud export can now be recovered offline without
+writing anything to Supabase:
+`python backend/cloud_sync/backup.py recover-offline /path/to/archive --destination /new/private/location`.
+It verifies the encrypted envelope and checksums, refuses existing destinations
+and unsafe media paths, then extracts separate module record JSON and media.
+This is offline data recovery, not an application database import or a scheduled
+backup. Keep the recovered plaintext directory private.

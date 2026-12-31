@@ -108,20 +108,73 @@ def export_cloud(client):
     return result
 
 
+def recover_offline(data, destination):
+    """Recover verified records and media into a NEW private directory.
+
+    No database mutation, account switch, remote upload, or overwrite.
+    The returned directory contains sensitive plaintext; keep it private.
+    """
+    destination = Path(destination)
+    uid = str(UUID(data["owner_id"]))
+    checked_media = []
+    seen = set()
+    for item in data["media"]:
+        parts = item["path"].split("/")
+        if (len(parts) != 3 or parts[0] != uid or parts[1] not in MODULES
+                or not parts[2] or parts[2] in (".", "..")
+                or "\\" in parts[2] or any(ord(c) < 32 for c in parts[2])
+                or item["path"] in seen):
+            raise ValueError("Unsafe or duplicate recovery media path.")
+        seen.add(item["path"])
+        binary = base64.b64decode(item["base64"], validate=True)
+        if len(binary) > MAX_PHOTO or hashlib.sha256(binary).hexdigest() != item["sha256"]:
+            raise ValueError("Invalid recoverable photo.")
+        checked_media.append((parts[1], parts[2], binary))
+    # The destination must not exist; no preexisting symlinks can be traversed.
+    destination.mkdir(mode=0o700)
+    def write_new(path, contents):
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        with os.fdopen(fd, "wb") as output:
+            output.write(contents)
+            output.flush()
+            os.fsync(output.fileno())
+    for module in MODULES:
+        folder = destination / module
+        folder.mkdir(mode=0o700)
+        (folder / "media").mkdir(mode=0o700)
+        write_new(folder / "records.json", json.dumps(data["records"][module],
+            ensure_ascii=False, indent=2, allow_nan=False).encode())
+    for module, name, binary in checked_media:
+        write_new(destination / module / "media" / name, binary)
+    write_new(destination / "manifest.json", json.dumps({
+        "format": data["format"], "owner_id": uid, "created_at": data["created_at"],
+        "record_counts": {module: len(data["records"][module]) for module in MODULES},
+        "media_count": len(checked_media),
+    }, indent=2).encode())
+    return destination
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("action",choices=["create","verify"])
+    p.add_argument("action",choices=["create","verify","recover-offline"])
     p.add_argument("archive",type=Path)
     p.add_argument("--writers-stopped",action="store_true")
+    p.add_argument("--destination", type=Path)
     args = p.parse_args()
     password = getpass.getpass("Backup passphrase: ")
     if not password:
         p.error("Passphrase required.")
-    if args.action=="verify":
+    if args.action in ("verify", "recover-offline"):
         if args.archive.stat().st_size>MAX_ARCHIVE+64:
             p.error("Archive exceeds safe memory limit.")
         data = decode_export(args.archive.read_bytes(),password)
-        print("Verified:",sum(map(len,data["records"].values())),"records,",len(data["media"]),"media files")
+        if args.action == "recover-offline":
+            if args.destination is None:
+                p.error("Provide a new private --destination directory.")
+            recover_offline(data, args.destination)
+            print("Recovered verified records and media to a new private directory. No cloud changes.")
+        else:
+            print("Verified:",sum(map(len,data["records"].values())),"records,",len(data["media"]),"media files")
         return
     if not args.writers_stopped:
         p.error("Stop all sync writers and pass --writers-stopped.")
