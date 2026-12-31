@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import '../../core/auth/auth_service.dart';
+import '../../core/auth/auth_state.dart';
+import '../../core/sync/snapshot_sync_gate.dart';
+import '../../core/sync/sqlite_snapshot_sync.dart';
 import '../../core/config/app_config.dart';
 import '../data/remote/orna_hosted_repository.dart';
 import '../data/local/orna_database.dart';
@@ -20,6 +23,7 @@ class OrnaModuleScreen extends StatefulWidget {
 class _OrnaModuleScreenState extends State<OrnaModuleScreen> {
   final _database = OrnaDatabase();
   late Future<OrnaLocalRepository> _opening;
+  bool _pilotContinued = false;
 
   @override
   void initState() {
@@ -69,10 +73,28 @@ class _OrnaModuleScreenState extends State<OrnaModuleScreen> {
               ]));
             }
             if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
-            return OrnaShellScreen(localRepository: snapshot.data!);
+            final repo = snapshot.data!;
+            if (!widget.hosted && SnapshotSyncGate.enabled) {
+              final auth = AuthService();
+              return StreamBuilder<TessAuthState>(stream: auth.authStateChanges,
+                builder: (context, state) {
+                  if (auth.currentUser?.id != repo.userId) {
+                    return const Center(child: Text('Account changed. Reopen Orna.'));
+                  }
+                  if (!_pilotContinued) {
+                    return SnapshotSyncGate(database: _database.database,
+                      scope: LocalSyncScope.ornaWearHistory, localOwner: repo.userId,
+                      existingAuth: auth, expectedCloudOwner: repo.userId,
+                      onContinue: () => setState(() => _pilotContinued = true));
+                  }
+                  return OrnaShellScreen(localRepository: repo);
+                });
+            }
+            return OrnaShellScreen(localRepository: repo);
           },
         ),
       ),
     );
   }
 }
+

@@ -1,3 +1,8 @@
+from app.core.hosting_guard import require_supported_hosting
+
+# Fail before routers initialize any ephemeral data stores on Render.
+require_supported_hosting()
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.logging_config import setup_logging

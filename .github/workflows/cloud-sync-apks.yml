@@ -1,0 +1,58 @@
+name: Cloud sync Android candidates
+on:
+  push:
+    branches: [review/free-hosting-readiness-2026-12-30]
+    paths:
+      - "flutter_app/lib/**"
+      - "flutter_app/android/**"
+      - "flutter_app/pubspec.*"
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [tess, attire, piggy, orna]
+    defaults:
+      run:
+        working-directory: flutter_app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Build verified package
+        env:
+          APP: ${{ matrix.app }}
+        run: |
+          set -euo pipefail
+          package=ai.tess.companion.flutter
+          target=lib/main.dart
+          if [[ "$APP" != tess ]]; then
+            export ORG_GRADLE_PROJECT_tessStandaloneApp="$APP"
+            package="$package.$APP"
+            target="lib/main_$APP.dart"
+          fi
+          flutter build apk --debug --target "$target"
+          mkdir -p standalone_artifacts
+          cp build/app/outputs/flutter-apk/app-debug.apk "standalone_artifacts/$APP-debug.apk"
+          aapt=$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)
+          "$aapt" dump badging "standalone_artifacts/$APP-debug.apk" > standalone_artifacts/badging.txt
+          grep -F "package: name='$package'" standalone_artifacts/badging.txt
+          sha256sum "standalone_artifacts/$APP-debug.apk" > standalone_artifacts/sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.app }}-sync-debug-apk
+          path: flutter_app/standalone_artifacts/
+          retention-days: 14
