@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import zipfile
 
@@ -129,12 +130,16 @@ def main():
     parser.add_argument("--serial")
     parser.add_argument("--apps-stopped", action="store_true")
     parser.add_argument("--destination", type=Path)
+    parser.add_argument("--password-stdin", action="store_true",
+                        help="Read an explicitly configured OS-keyring secret from stdin.")
     args = parser.parse_args()
-    password = getpass.getpass("Backup passphrase: ")
+    password = sys.stdin.readline(4097).rstrip("\r\n") if args.password_stdin else getpass.getpass("Backup passphrase: ")
+    if not password or len(password) > 4096:
+        parser.error("Valid backup passphrase required.")
     if args.action == "create":
         if not args.serial or not args.apps_stopped or args.archive.exists():
             parser.error("Use --serial and --apps-stopped, and choose a new archive.")
-        if len(password) < 12 or getpass.getpass("Confirm passphrase: ") != password:
+        if len(password) < 12 or (not args.password_stdin and getpass.getpass("Confirm passphrase: ") != password):
             parser.error("Use a matching passphrase of at least 12 characters.")
         databases = {name: consolidate(read_profile(args.serial, name)) for name in APPS}
         archive = seal(databases, password)

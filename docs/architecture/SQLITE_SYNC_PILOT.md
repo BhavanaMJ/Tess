@@ -71,3 +71,24 @@ local catalogue opens the same explicit wear-history sync gate with the signed-i
 TESS user's partition mapped to the standalone's local partition. Both pilot
 routes guard account changes. This covers only these two data scopes; it does
 not synchronize full TESS modules, and the physical two-app transfer must be tested.
+
+### Optional daily laptop automation
+After **successful real phone backup and recovery**, use the provided
+`scripts/backup_tess_android.sh`. It needs ADB, Python dependencies from
+`requirements-backup.txt`, and an unlocked Linux Secret Service keyring
+(`secret-tool`). Create a strong passphrase in your desktop keyring once:
+`secret-tool store --label="TESS Android backup" app tess purpose android-backup`.
+Enter the passphrase interactively; record it independently in a password
+manager. Do not put it into Git, systemd, or a shell command argument.
+
+Set `TESS_DEVICE_SERIAL`, `TESS_BACKUP_DIR` (private path outside repo), and
+optionally `TESS_BACKUP_PYTHON` to the dedicated environment interpreter.
+Run `bash scripts/backup_tess_android.sh` manually once. For automation, create
+a user systemd oneshot service with these non-secret Environment values and
+`ExecStart=/bin/bash /absolute/repo/scripts/backup_tess_android.sh`, and a
+matching timer with `OnCalendar=*-*-* 23:30:00`, `Persistent=true`; enable
+the timer only after the manual rehearsal. The laptop must be running, USB
+debugging authorized, apps stopped, and keyring unlocked at execution time.
+If not, the command fails safely. Do not use a timer to stop the apps or delete
+old backups automatically. This is an automation-ready script; no actual
+timer, phone configuration, or secret was created by the implementation.
