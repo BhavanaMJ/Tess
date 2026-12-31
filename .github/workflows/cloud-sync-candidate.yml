@@ -19,7 +19,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install -r requirements.txt cryptography==50.0.0
-      - run: python -m unittest -v test_sync test_backup
+      - run: python -m unittest -v test_sync test_backup test_android_backup
   flutter:
     runs-on: ubuntu-latest
     timeout-minutes: 15

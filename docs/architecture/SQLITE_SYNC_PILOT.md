@@ -47,3 +47,19 @@ It verifies the encrypted envelope and checksums, refuses existing destinations
 and unsafe media paths, then extracts separate module record JSON and media.
 This is offline data recovery, not an application database import or a scheduled
 backup. Keep the recovered plaintext directory private.
+
+For independent on-device **debug** SQLite backup with USB debugging on:
+```bash
+# First stop all three apps and leave them stopped during backup.
+adb devices
+python backend/cloud_sync/android_backup.py create ~/tess-2026-12-31.tessdb \
+  --serial YOUR_DEVICE_SERIAL --apps-stopped
+python backend/cloud_sync/android_backup.py verify ~/tess-2026-12-31.tessdb
+python backend/cloud_sync/android_backup.py recover-offline ~/tess-2026-12-31.tessdb \
+  --destination ~/tess-recovery
+```
+The tool checks for stopped processes, reads each database and sidecar twice,
+consolidates WAL/journal using SQLite's backup API on a temporary laptop copy,
+checks integrity, encrypts, verifies, and never writes to the phone. It includes
+only standalone SQLite databases (not photos, auth sessions, or TESS shell
+records). The USB/ADB flow must still be validated on the actual device.
