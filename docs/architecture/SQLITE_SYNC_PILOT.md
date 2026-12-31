@@ -63,3 +63,11 @@ consolidates WAL/journal using SQLite's backup API on a temporary laptop copy,
 checks integrity, encrypts, verifies, and never writes to the phone. It includes
 only standalone SQLite databases (not photos, auth sessions, or TESS shell
 records). The USB/ADB flow must still be validated on the actual device.
+
+TESS pilot build: use the same three Dart defines and public auth configuration.
+The home screen provides a separate **Piggy journal · Sync pilot** tile with an
+account-specific test database (the original hosted Piggy is untouched). Orna's
+local catalogue opens the same explicit wear-history sync gate with the signed-in
+TESS user's partition mapped to the standalone's local partition. Both pilot
+routes guard account changes. This covers only these two data scopes; it does
+not synchronize full TESS modules, and the physical two-app transfer must be tested.

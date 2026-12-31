@@ -13,12 +13,15 @@ import 'sqlite_snapshot_sync.dart';
 /// never show this gate or initialize cloud authentication for local mode.
 class SnapshotSyncGate extends StatefulWidget {
   const SnapshotSyncGate({super.key, required this.database,
-    required this.localOwner, required this.scope, required this.onContinue});
+    required this.localOwner, required this.scope, required this.onContinue,
+    this.existingAuth, this.expectedCloudOwner});
 
   final Database database;
   final String localOwner;
   final LocalSyncScope scope;
   final VoidCallback onContinue;
+  final AuthService? existingAuth;
+  final String? expectedCloudOwner;
 
   static const enabled = bool.fromEnvironment('TESS_SNAPSHOT_SYNC_PILOT');
 
@@ -31,6 +34,12 @@ class _SnapshotSyncGateState extends State<SnapshotSyncGate> {
   bool _busy = false;
   String _status = '';
   static const _origin = String.fromEnvironment('TESS_SYNC_URL');
+
+  @override
+  void initState() {
+    super.initState();
+    _auth = widget.existingAuth;
+  }
 
   Future<void> _connect() async {
     setState(() => _busy = true);
@@ -53,7 +62,10 @@ class _SnapshotSyncGateState extends State<SnapshotSyncGate> {
   Future<void> _sync() async {
     final auth = _auth!;
     final account = auth.currentUser?.id;
-    if (account == null) return;
+    if (account == null || (widget.expectedCloudOwner != null && account != widget.expectedCloudOwner)) {
+      setState(() => _status = 'Account changed. Close the module and sign in again.');
+      return;
+    }
     final approved = await showDialog<bool>(context: context, builder: (ctx) =>
       AlertDialog(title: const Text('Sync this local data?'),
         content: const Text('This shares only the named pilot scope with the signed-in account. '
@@ -96,7 +108,7 @@ class _SnapshotSyncGateState extends State<SnapshotSyncGate> {
       const SizedBox(height: 12),
       const Text('Optional. Other records and media remain local.'),
       if (auth?.isAuthenticated == true) ...[
-        Text('Account: ${auth!.currentUser?.email ?? auth?.currentUser?.id}'),
+        Text('Account: ${auth!.currentUser?.email ?? auth.currentUser?.id ?? 'Unknown'}'),
         FilledButton(onPressed: _busy ? null : _sync, child: const Text('Sync now')),
       ] else if (auth == null)
         FilledButton(onPressed: _busy ? null : _connect, child: const Text('Connect account')),

@@ -124,8 +124,10 @@ void main() {
         'created_at': '2026-12-31'});
     }
     expect(await _sync(a, cloud, wear).sync(), LocalSyncOutcome.uploaded);
-    expect(await _sync(b, cloud, wear).sync(), LocalSyncOutcome.downloaded);
-    expect((await b.query(wear.table)).length, 2);
+    expect(await _sync(b, cloud, wear, owner: 'tess-authenticated-owner').sync(), LocalSyncOutcome.downloaded);
+    final rows = await b.query(wear.table);
+    expect(rows.length, 2);
+    expect(rows.every((r) => r['user_id'] == 'tess-authenticated-owner'), isTrue);
   });
 
   test('oversize local aggregate is rejected before network write', () async {

@@ -1,4 +1,6 @@
 import '../../../piggy/app/piggy_shell_screen.dart';
+import '../../../piggy/app/piggy_sync_pilot_screen.dart';
+import '../../../core/sync/snapshot_sync_gate.dart';
 import '../../../piggy/theme/piggy_theme.dart';
 import '../../../orna/app/orna_module_screen.dart';
 import 'package:flutter/material.dart';
@@ -315,6 +317,18 @@ class _HomeScreenState extends State<HomeScreen> {
                   Icon(Icons.chevron_right_rounded),
                 ]),
               ),
+              if (SnapshotSyncGate.enabled) ...[
+                const SizedBox(height: 16),
+                TessCard(
+                  onTap: () => Navigator.push(context, MaterialPageRoute(
+                    builder: (_) => const PiggySyncPilotScreen())),
+                  child: const ListTile(
+                    leading: Icon(Icons.sync),
+                    title: Text('Piggy journal · Sync pilot'),
+                    subtitle: Text('Separate local test workspace'),
+                  ),
+                ),
+              ],
               const SizedBox(height:16),
               TessCard(
                 onTap: () => Navigator.push(context,
@@ -336,4 +350,5 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 }
+
 
